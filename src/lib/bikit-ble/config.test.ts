@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   BikitDevice,
   BikitDeviceError,
+  parseRemoteFound,
   parseRemoteLine,
   parseGpsStatus,
   parseLiveSag,
@@ -71,7 +72,84 @@ describe("CONFIG / SET", () => {
       JSON.stringify({ available: false }),
       JSON.stringify({ connected: false }),
       JSON.stringify({ battery: null }),
+      JSON.stringify({ state: "BLOCKED" }),
     ]);
+  });
+
+  it("reads the pairing lines", () => {
+    expect(parseRemoteLine("REMOTE_PAIRED 1")).toEqual({ paired: true });
+    expect(parseRemoteLine("REMOTE_NAME AB Shutter3")).toEqual({ name: "AB Shutter3" });
+    expect(parseRemoteLine("REMOTE_NAME -")).toEqual({ name: null });
+    expect(parseRemoteLine("REMOTE_MAC 2A:07:98:22:05:BD")).toEqual({
+      mac: "2A:07:98:22:05:BD",
+    });
+    expect(parseRemoteLine("REMOTE_STATE PAIRING")).toEqual({ state: "PAIRING" });
+    expect(parseRemoteLine("REMOTE_STATE SOMETHING")).toBeNull();
+    expect(parseRemoteFound("REMOTE_FOUND 2 -74 F4:12:FA:3C:08:91 BT Remote")).toEqual({
+      id: "2",
+      rssi: -74,
+      mac: "F4:12:FA:3C:08:91",
+      name: "BT Remote",
+    });
+    expect(parseRemoteFound("REMOTE_FOUND 3 NA AA:BB:CC:DD:EE:FF -")).toEqual({
+      id: "3",
+      rssi: null,
+      mac: "AA:BB:CC:DD:EE:FF",
+      name: null,
+    });
+    expect(parseRemoteFound("REMOTE_FOUND 3")).toBeNull();
+  });
+
+  it("unpairs, pairs, selects and connects a remote", async () => {
+    const device = await BikitDevice.connect(new SimulatedLoggerTransport(0));
+    await device.setConfig("LINEAR_ENABLED", "0");
+    await device.setConfig("SHOCK_ENABLED", "0");
+    expect(await device.remoteStatus()).toMatchObject({
+      paired: true,
+      name: "AB Shutter3",
+    });
+    await device.remoteCommand("UNPAIR");
+    expect(await device.remoteStatus()).toMatchObject({
+      paired: false,
+      connected: false,
+      name: null,
+      state: "UNPAIRED",
+    });
+    await expect(device.remoteCommand("RECONNECT")).rejects.toThrow(
+      "Não há nenhum comando emparelhado.",
+    );
+    const found: string[] = [];
+    device.watchRemoteFound((f) => found.push(f.id));
+    await device.remoteCommand("PAIR");
+    await new Promise((r) => setTimeout(r, 2800));
+    expect(found).toEqual(["1", "2"]);
+    expect((await device.remoteList()).map((f) => f.name)).toEqual([
+      "AB Shutter3",
+      "BT Remote",
+    ]);
+    await expect(device.remoteCommand({ select: "9" })).rejects.toThrow(
+      "Esse comando já não está ao alcance",
+    );
+    await device.remoteCommand({ select: "2" });
+    expect((await device.remoteStatus())?.state).toBe("CONNECTING");
+    await new Promise((r) => setTimeout(r, 1900));
+    expect(await device.remoteStatus()).toMatchObject({
+      paired: true,
+      connected: true,
+      name: "BT Remote",
+      mac: "F4:12:FA:3C:08:91",
+      state: "CONNECTED",
+    });
+    device.disconnect();
+  });
+
+  it("refuses pairing while a suspension sensor is on, and has no status on older firmware", async () => {
+    const device = await BikitDevice.connect(new SimulatedLoggerTransport(0));
+    await expect(device.remoteCommand("PAIR")).rejects.toThrow(
+      "sensores de suspensão ligados",
+    );
+    const older = await BikitDevice.connect(scripted({}));
+    expect(await older.remoteStatus()).toBeNull();
   });
 
   it("reads the remote's preference apart from its availability", async () => {

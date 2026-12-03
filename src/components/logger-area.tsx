@@ -11,8 +11,11 @@ import {
   Check,
   ChevronDown,
   Loader2,
+  Plus,
+  RefreshCw,
   TriangleAlert,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LoggerDeviceCard } from "@/components/logger-device-card";
 import { BIKE_ICON_FALLBACK, MotorbikeIcon } from "@/components/bike-type-icon";
@@ -46,6 +49,8 @@ import {
   type BikitDeviceConfig,
   type BikitDeviceInfo,
   type BikitGpsStatus,
+  type BikitRemoteAction,
+  type BikitRemoteFound,
   type BikitRemoteLive,
   type BikitSensorType,
   type BikitVehicleType,
@@ -98,15 +103,23 @@ export function LoggerArea({ simulate }: { simulate: boolean }) {
    * accepted — the logger sends them right after it, before INFO answers. */
   const [remoteLive, setRemoteLive] = useState<BikitRemoteLive>({});
   const stopRemoteRef = useRef<(() => void) | null>(null);
+  /** The pairing commands (2026-12-03): whether this firmware has them
+   * (REMOTE STATUS answered; null: not asked yet), and the remotes found by
+   * the current REMOTE PAIR. */
+  const [pairingSupported, setPairingSupported] = useState<boolean | null>(null);
+  const [remoteFound, setRemoteFound] = useState<BikitRemoteFound[]>([]);
   /** A fresh CONFIG is newer than any notification for the keys it sent. */
   const takeConfig = (read: BikitDeviceConfig) => {
     setRemoteLive((live) => ({
+      ...live,
       available: read.remoteAvailable !== null ? undefined : live.available,
       connected: read.remoteConnected !== null ? undefined : live.connected,
       battery: read.remoteBattery !== null ? undefined : live.battery,
     }));
     setConfig({ kind: "ready", config: read });
   };
+  const addFound = (f: BikitRemoteFound) =>
+    setRemoteFound((list) => [...list.filter((x) => x.id !== f.id), f]);
   function serial<T>(fn: () => Promise<T>): Promise<T> {
     const next = queueRef.current.then(fn, fn);
     queueRef.current = next.catch(() => undefined);
@@ -123,17 +136,38 @@ export function LoggerArea({ simulate }: { simulate: boolean }) {
     onAuthenticated: async (device) => {
       stopRemoteRef.current?.();
       setRemoteLive({});
-      stopRemoteRef.current = device.watchRemote((live) =>
+      setPairingSupported(null);
+      setRemoteFound([]);
+      const offLive = device.watchRemote((live) =>
         setRemoteLive((r) => ({ ...r, ...live })),
       );
+      const offFound = device.watchRemoteFound(addFound);
+      stopRemoteRef.current = () => {
+        offLive();
+        offFound();
+      };
       setInfo(await serial(() => device.info()));
       setConfig({ kind: "loading" });
+      let read: BikitDeviceConfig | null = null;
       try {
-        const read = await serial(() => device.readConfig());
+        read = await serial(() => device.readConfig());
         if (read) takeConfig(read);
         else setConfig({ kind: "unsupported" });
       } catch (e) {
         setConfig({ kind: "error", message: describe(e) });
+      }
+      // The remote's whole state, on firmware with the pairing commands —
+      // and, if a pairing was left running, what it has found so far.
+      if (read?.remoteEnabled != null) {
+        try {
+          const status = await serial(() => device.remoteStatus());
+          setPairingSupported(status !== null);
+          if (status?.state === "PAIRING")
+            for (const f of await serial(() => device.remoteList())) addFound(f);
+        } catch {
+          // Unanswered: the card keeps the fixed remote's line.
+          setPairingSupported(false);
+        }
       }
     },
     onLost: () => {
@@ -141,6 +175,8 @@ export function LoggerArea({ simulate }: { simulate: boolean }) {
       stopRemoteRef.current?.();
       stopRemoteRef.current = null;
       setRemoteLive({});
+      setRemoteFound([]);
+      setPairingSupported(null);
     },
   });
   const { phase, error, notice, deviceName, supported } = link;
@@ -169,6 +205,15 @@ export function LoggerArea({ simulate }: { simulate: boolean }) {
     if (!device) throw new Error(td.deviceDisconnected);
     const read = await serial(() => device.readConfig({ strict: true }));
     if (read) takeConfig(read);
+  }
+
+  /** One pairing command (2026-12-03). A new REMOTE PAIR starts an empty
+   * list; what it finds comes as REMOTE_FOUND. */
+  async function remoteCommand(action: BikitRemoteAction) {
+    const device = linkedDevice();
+    if (!device) throw new Error(td.deviceDisconnected);
+    if (action === "PAIR") setRemoteFound([]);
+    await serial(() => device.remoteCommand(action));
   }
 
   const connected = phase.kind !== "idle" && phase.kind !== "connecting";
@@ -273,6 +318,11 @@ export function LoggerArea({ simulate }: { simulate: boolean }) {
             save={save}
             resync={resync}
             remoteLive={remoteLive}
+            pairing={
+              pairingSupported
+                ? { found: remoteFound, run: remoteCommand }
+                : null
+            }
           />
         </TabsContent>
       </Tabs>
@@ -421,12 +471,15 @@ function LoggerSettings({
   save,
   resync,
   remoteLive,
+  pairing,
 }: {
   connected: boolean;
   state: ConfigState;
   save: SaveFn;
   resync: () => Promise<void>;
   remoteLive: BikitRemoteLive;
+  /** Null on firmware without the pairing commands (2026-12-03). */
+  pairing: RemotePairing | null;
 }) {
   const t = useProDict().logger.settings;
   const config = connected && state.kind === "ready" ? state.config : null;
@@ -554,8 +607,12 @@ function LoggerSettings({
             <RemoteRow
               config={config}
               live={remoteLive}
+              pairing={pairing}
               onSave={async (on) => {
-                await save("REMOTE_ENABLE", on ? "1" : "0");
+                // With the pairing commands, the switch is REMOTE ON / OFF
+                // (2026-12-03); before them, SET REMOTE_ENABLE.
+                if (pairing) await pairing.run(on ? "ON" : "OFF");
+                else await save("REMOTE_ENABLE", on ? "1" : "0");
                 try {
                   await resync();
                 } catch (e) {
@@ -681,11 +738,13 @@ function LoggerSettings({
 function RemoteRow({
   config,
   live,
+  pairing,
   onSave,
 }: {
   /** Null until CONFIG is read: the switch is drawn off and disabled. */
   config: BikitDeviceConfig | null;
   live: BikitRemoteLive;
+  pairing: RemotePairing | null;
   onSave: (on: boolean) => Promise<void>;
 }) {
   const t = useProDict().logger.settings.connectivity;
@@ -747,7 +806,12 @@ function RemoteRow({
       {/* The remote itself (REMOTE_CONNECTED / REMOTE_BATTERY): drawn once
           the logger has said, never guessed from REMOTE_AVAILABLE. The
           firmware sends no name, so the line names the state alone. */}
-      {shown === true && !blocked && remoteConnected !== null && (
+      {/* With the pairing commands (2026-12-03) the remote has a panel of
+          its own: pair, pick, reconnect, replace, unpair. */}
+      {pairing && shown === true && !blocked && !saving && (
+        <RemotePairingPanel live={live} pairing={pairing} />
+      )}
+      {!pairing && shown === true && !blocked && remoteConnected !== null && (
         <div className="mt-6 flex items-center justify-between gap-4 border-t border-border pt-5">
           {/* A green dot, the text in ink (by request, 2026-11-26); grey
               dot and muted text with no remote. */}
@@ -771,7 +835,7 @@ function RemoteRow({
           )}
         </div>
       )}
-      {shown === true && !blocked && (
+      {shown === true && !blocked && (!pairing || live.paired === true) && (
         <div className="mt-6 border-t border-border pt-5">
           <p className="text-xs font-medium text-muted-foreground">{t.actions}</p>
           <dl className="mt-3 space-y-3">
@@ -784,6 +848,236 @@ function RemoteRow({
           </dl>
         </div>
       )}
+    </div>
+  );
+}
+
+/** What the remote's panel needs from the page (2026-12-03). */
+interface RemotePairing {
+  found: BikitRemoteFound[];
+  run: (action: BikitRemoteAction) => Promise<void>;
+}
+
+type RemotePhase = "unpaired" | "pairing" | "connecting" | "connected" | "disconnected";
+
+/** The panel's state from the logger's: REMOTE_STATE where it says so,
+ * else the paired / connected flags. Null: nothing said yet. */
+function remotePhase(live: BikitRemoteLive): RemotePhase | null {
+  if (live.state === "PAIRING") return "pairing";
+  if (live.state === "CONNECTING") return "connecting";
+  if (live.connected === true || live.state === "CONNECTED") return "connected";
+  if (live.paired === false || live.state === "UNPAIRED") return "unpaired";
+  if (live.paired === true || live.state === "DISCONNECTED") return "disconnected";
+  return null;
+}
+
+/**
+ * The Bluetooth remote's own panel (by request, 2026-12-03, from the
+ * sketches): not paired → Pair remote; searching → the remotes found, one
+ * to Select, or Cancel; connecting; connected → device, battery, Active,
+ * with Replace remote and Unpair; disconnected → device, pairing Saved,
+ * Reconnect and Unpair remote. Every button is one REMOTE command; the
+ * panel moves when the logger's notifications say so, not on REMOTE_OK.
+ */
+function RemotePairingPanel({
+  live,
+  pairing,
+}: {
+  live: BikitRemoteLive;
+  pairing: RemotePairing;
+}) {
+  const t = useProDict().logger.settings.connectivity.pairing;
+  const phase = remotePhase(live);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [askUnpair, setAskUnpair] = useState(false);
+  async function run(action: BikitRemoteAction) {
+    const key = typeof action === "string" ? action : `SELECT ${action.select}`;
+    setBusy(key);
+    setError(null);
+    try {
+      await pairing.run(action);
+    } catch (e) {
+      setError(describe(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+  const name = live.name ?? t.unnamed;
+  const badge = phase ? t.badge[phase] : null;
+  const spin = (action: string) =>
+    busy === action ? (
+      <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />
+    ) : null;
+  const row = (label: string, value: ReactNode) => (
+    <div className="flex items-center justify-between gap-4">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 truncate text-right font-semibold">{value}</dd>
+    </div>
+  );
+
+  return (
+    <div className="mt-6 rounded-[20px] border border-border p-5">
+      <WarningDialog
+        open={askUnpair}
+        onClose={() => setAskUnpair(false)}
+        title={t.unpairTitle}
+        text={t.unpairText}
+        cancel={t.cancel}
+        confirm={t.unpairConfirm}
+        onConfirm={() => {
+          setAskUnpair(false);
+          void run("UNPAIR");
+        }}
+      />
+      <div className="flex items-center justify-between gap-3">
+        <p className="min-w-0 text-base font-semibold">{t.title}</p>
+        {badge && (
+          <span
+            className={cn(
+              "shrink-0 rounded-full px-3 py-1 text-sm font-medium",
+              phase === "connected"
+                ? "bg-success/15 text-success"
+                : "bg-muted text-foreground",
+            )}
+          >
+            {badge}
+          </span>
+        )}
+      </div>
+
+      {phase === null && (
+        <p className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />
+        </p>
+      )}
+
+      {phase === "unpaired" && (
+        <>
+          <p className="mt-3 text-sm text-muted-foreground">{t.unpairedText}</p>
+          <Button
+            variant="outline"
+            className="mt-4 w-full"
+            disabled={busy !== null}
+            onClick={() => void run("PAIR")}
+          >
+            {spin("PAIR") ?? <Plus aria-hidden />}
+            {t.pair}
+          </Button>
+        </>
+      )}
+
+      {phase === "pairing" && (
+        <div className="mt-4 border-t border-border pt-4">
+          <p className="flex items-start gap-2 text-sm text-muted-foreground">
+            <Loader2 className="mt-0.5 size-4 shrink-0 motion-safe:animate-spin" aria-hidden />
+            {t.searching}
+          </p>
+          {pairing.found.length > 0 && (
+            <ul className="mt-4 divide-y divide-border rounded-[16px] border border-border">
+              {pairing.found.map((f) => (
+                <li key={f.id} className="flex items-center justify-between gap-3 p-3 pl-4">
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold">{f.name ?? t.unnamed}</p>
+                    <p className="truncate text-xs text-muted-foreground tabular-nums">
+                      {f.mac}
+                      {f.rssi !== null && ` · ${f.rssi} dBm`}
+                    </p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy !== null}
+                    onClick={() => void run({ select: f.id })}
+                  >
+                    {spin(`SELECT ${f.id}`)}
+                    {t.select}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {live.paired === true && (
+            <p className="mt-3 text-xs text-muted-foreground">{t.keepSaved}</p>
+          )}
+          <Button
+            variant="outline"
+            className="mt-4 w-full"
+            disabled={busy !== null}
+            onClick={() => void run("CANCEL")}
+          >
+            {spin("CANCEL")}
+            {t.cancel}
+          </Button>
+        </div>
+      )}
+
+      {phase === "connecting" && (
+        <p className="mt-4 flex items-center gap-2 border-t border-border pt-4 text-sm text-muted-foreground">
+          <Loader2 className="size-4 shrink-0 motion-safe:animate-spin" aria-hidden />
+          {t.connectingTo(name)}
+        </p>
+      )}
+
+      {phase === "connected" && (
+        <>
+          <dl className="mt-4 space-y-4 border-t border-border pt-4 text-base">
+            {row(t.device, name)}
+            {live.battery != null && row(t.battery, <RemoteBattery percent={live.battery} label={t.battery} />)}
+            {row(t.connection, <span className="font-medium text-success">{t.active}</span>)}
+          </dl>
+          <div className="mt-4 grid grid-cols-2 gap-3 border-t border-border pt-4">
+            <Button
+              variant="outline"
+              disabled={busy !== null}
+              onClick={() => void run("PAIR")}
+            >
+              {spin("PAIR")}
+              {t.replace}
+            </Button>
+            <Button
+              variant="outline"
+              className="text-destructive hover:text-destructive"
+              disabled={busy !== null}
+              onClick={() => setAskUnpair(true)}
+            >
+              {spin("UNPAIR")}
+              {t.unpair}
+            </Button>
+          </div>
+        </>
+      )}
+
+      {phase === "disconnected" && (
+        <>
+          <dl className="mt-4 space-y-4 border-t border-border pt-4 text-base">
+            {row(t.device, name)}
+            {row(t.pairingRow, t.saved)}
+          </dl>
+          <Button
+            variant="outline"
+            className="mt-4 w-full"
+            disabled={busy !== null}
+            onClick={() => void run("RECONNECT")}
+          >
+            {spin("RECONNECT") ?? <RefreshCw aria-hidden />}
+            {t.reconnect}
+          </Button>
+          <div className="mt-2 flex justify-center">
+            <Button
+              variant="ghost"
+              className="text-destructive hover:text-destructive"
+              disabled={busy !== null}
+              onClick={() => setAskUnpair(true)}
+            >
+              {spin("UNPAIR")}
+              {t.unpairRemote}
+            </Button>
+          </div>
+        </>
+      )}
+
+      {error && <p className="mt-3 text-sm text-destructive">{error}</p>}
     </div>
   );
 }

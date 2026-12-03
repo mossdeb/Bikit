@@ -40,10 +40,72 @@ export class SimulatedLoggerTransport implements BikitTransport {
    * being so — sent as the firmware's notifications. */
   private remoteConnected = false;
   private remoteTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The pairing commands (2026-12-03): the saved remote (one to start
+   * with, as on the bench), and the scan REMOTE PAIR runs. Two remotes are
+   * "in range": the saved one and another, found a moment apart. */
+  private remotePaired: { name: string; mac: string } | null = {
+    name: "AB Shutter3",
+    mac: "2A:07:98:22:05:BD",
+  };
+  private remotePairing = false;
+  private remoteConnecting = false;
+  private remoteFound: string[] = [];
+  private pairTimers: ReturnType<typeof setTimeout>[] = [];
+  /** The remote falls asleep after a while, as the AB Shutter3 does —
+   * so "Disconnected" and Reconnect can be seen. */
+  private static readonly REMOTE_SLEEP_MS = 45_000;
+  private static readonly IN_RANGE = [
+    "REMOTE_FOUND 1 -52 2A:07:98:22:05:BD AB Shutter3",
+    "REMOTE_FOUND 2 -74 F4:12:FA:3C:08:91 BT Remote",
+  ];
 
   private remoteAvailable() {
     const s = this.settings;
     return s.REMOTE_ENABLE === "1" && s.LINEAR_ENABLED === "0" && s.SHOCK_ENABLED === "0";
+  }
+
+  private remoteState() {
+    if (this.settings.REMOTE_ENABLE !== "1") return "OFF";
+    if (!this.remoteAvailable()) return "BLOCKED";
+    if (this.remotePairing) return "PAIRING";
+    if (this.remoteConnecting) return "CONNECTING";
+    if (!this.remotePaired) return "UNPAIRED";
+    return this.remoteConnected ? "CONNECTED" : "DISCONNECTED";
+  }
+
+  private remoteStatusLines() {
+    const p = this.remotePaired;
+    return [
+      `REMOTE_AVAILABLE ${this.remoteAvailable() ? 1 : 0}`,
+      `REMOTE_STATE ${this.remoteState()}`,
+      `REMOTE_PAIRED ${p ? 1 : 0}`,
+      `REMOTE_CONNECTED ${this.remoteConnected ? 1 : 0}`,
+      `REMOTE_BATTERY ${this.remoteConnected ? 99 : -1}`,
+      `REMOTE_NAME ${p?.name ?? "-"}`,
+      `REMOTE_MAC ${p?.mac ?? "-"}`,
+    ];
+  }
+
+  private stopPairing() {
+    for (const t of this.pairTimers) clearTimeout(t);
+    this.pairTimers = [];
+    this.remotePairing = false;
+    this.remoteFound = [];
+  }
+
+  /** The saved remote links, a moment later, and later falls asleep. */
+  private scheduleConnect(ms = 1500) {
+    if (this.remoteTimer) clearTimeout(this.remoteTimer);
+    this.remoteTimer = setTimeout(() => {
+      this.remoteConnecting = false;
+      if (!this.remotePaired || !this.remoteAvailable()) return;
+      this.remoteConnected = true;
+      this.send("REMOTE_CONNECTED 1", "REMOTE_BATTERY 99", "REMOTE_STATE CONNECTED");
+      this.remoteTimer = setTimeout(() => {
+        this.remoteConnected = false;
+        this.send("REMOTE_CONNECTED 0", "REMOTE_BATTERY -1", "REMOTE_STATE DISCONNECTED");
+      }, SimulatedLoggerTransport.REMOTE_SLEEP_MS);
+    }, ms);
   }
 
   /** After a change: notify what moved, as the firmware does. */
@@ -57,15 +119,114 @@ export class SimulatedLoggerTransport implements BikitTransport {
       if (this.remoteConnected || wasAvailable)
         lines.push("REMOTE_CONNECTED 0", "REMOTE_BATTERY -1");
       this.remoteConnected = false;
+      this.remoteConnecting = false;
+      this.stopPairing();
+      if (wasAvailable) lines.push(`REMOTE_STATE ${this.remoteState()}`);
       if (lines.length) setTimeout(() => this.send(...lines), this.delayMs);
       return;
     }
-    if (!wasAvailable) setTimeout(() => this.send("REMOTE_AVAILABLE 1"), this.delayMs);
-    if (!this.remoteConnected)
-      this.remoteTimer = setTimeout(() => {
-        this.remoteConnected = true;
-        this.send("REMOTE_CONNECTED 1", "REMOTE_BATTERY 99");
-      }, 1500);
+    if (!wasAvailable)
+      setTimeout(
+        () => this.send("REMOTE_AVAILABLE 1", `REMOTE_STATE ${this.remoteState()}`),
+        this.delayMs,
+      );
+    if (!this.remoteConnected && this.remotePaired) this.scheduleConnect();
+  }
+
+  /** REMOTE <action> (2026-12-03): REMOTE_OK, then the notifications. */
+  private answerRemote(action: string, arg: string) {
+    const ok = (word: string, ...after: string[]) =>
+      this.send(word === "SELECT" ? `REMOTE_OK SELECT ${arg}` : `REMOTE_OK ${word}`, ...after);
+    switch (action) {
+      case "STATUS":
+        return this.send(...this.remoteStatusLines(), "REMOTE_END");
+      case "LIST":
+        return this.send(...this.remoteFound, "REMOTE_LIST_END");
+      case "ON":
+      case "OFF": {
+        const was = this.remoteAvailable();
+        this.settings.REMOTE_ENABLE = action === "ON" ? "1" : "0";
+        ok(action);
+        if (this.remoteAvailable() !== was) this.updateRemote(was);
+        return;
+      }
+    }
+    if (this.settings.REMOTE_ENABLE !== "1") return this.send("ERROR REMOTE_OFF");
+    if (!this.remoteAvailable()) return this.send("ERROR REMOTE_BLOCKED");
+    switch (action) {
+      case "PAIR": {
+        // The saved remote stays until another is selected (Replace).
+        this.stopPairing();
+        if (this.remoteTimer) clearTimeout(this.remoteTimer);
+        if (this.remoteConnected)
+          this.send("REMOTE_CONNECTED 0", "REMOTE_BATTERY -1");
+        this.remoteConnected = false;
+        this.remoteConnecting = false;
+        this.remotePairing = true;
+        ok("PAIR", "REMOTE_STATE PAIRING");
+        SimulatedLoggerTransport.IN_RANGE.forEach((line, i) =>
+          this.pairTimers.push(
+            setTimeout(() => {
+              this.remoteFound.push(line);
+              this.send(line);
+            }, 1200 + i * 1400),
+          ),
+        );
+        return;
+      }
+      case "CANCEL":
+        if (!this.remotePairing) return this.send("ERROR REMOTE_NOT_PAIRING");
+        this.stopPairing();
+        ok("CANCEL", `REMOTE_STATE ${this.remoteState()}`);
+        if (this.remotePaired) this.scheduleConnect();
+        return;
+      case "SELECT": {
+        const line = this.remoteFound.find((l) => l.split(/\s+/)[1] === arg);
+        if (!this.remotePairing) return this.send("ERROR REMOTE_NOT_PAIRING");
+        if (!line) return this.send("ERROR REMOTE_NOT_FOUND");
+        const [, , , mac = "", ...name] = line.split(/\s+/);
+        this.stopPairing();
+        this.remotePaired = { name: name.join(" ") || "-", mac };
+        this.remoteConnecting = true;
+        ok("SELECT", "REMOTE_STATE CONNECTING");
+        setTimeout(
+          () =>
+            this.send(
+              "REMOTE_PAIRED 1",
+              `REMOTE_NAME ${this.remotePaired?.name ?? "-"}`,
+              `REMOTE_MAC ${mac}`,
+            ),
+          this.delayMs,
+        );
+        this.scheduleConnect(1800);
+        return;
+      }
+      case "UNPAIR":
+        if (!this.remotePaired) return this.send("ERROR REMOTE_NOT_PAIRED");
+        if (this.remoteTimer) clearTimeout(this.remoteTimer);
+        this.stopPairing();
+        this.remotePaired = null;
+        this.remoteConnected = false;
+        this.remoteConnecting = false;
+        return ok(
+          "UNPAIR",
+          "REMOTE_CONNECTED 0",
+          "REMOTE_BATTERY -1",
+          "REMOTE_PAIRED 0",
+          "REMOTE_NAME -",
+          "REMOTE_MAC -",
+          "REMOTE_STATE UNPAIRED",
+        );
+      case "RECONNECT":
+        if (!this.remotePaired) return this.send("ERROR REMOTE_NOT_PAIRED");
+        if (this.remoteConnected) return ok("RECONNECT");
+        this.remoteConnecting = true;
+        ok("RECONNECT", "REMOTE_STATE CONNECTING");
+        this.scheduleConnect(1800);
+        return;
+      default:
+        return this.send("ERROR UNKNOWN_COMMAND");
+    }
   }
 
   constructor(private readonly delayMs = 250) {}
@@ -79,6 +240,7 @@ export class SimulatedLoggerTransport implements BikitTransport {
   disconnect() {
     this.stopSag();
     if (this.remoteTimer) clearTimeout(this.remoteTimer);
+    this.stopPairing();
     for (const d of [...this.disconnects]) d();
   }
 
@@ -172,6 +334,8 @@ export class SimulatedLoggerTransport implements BikitTransport {
         return this.send("ERROR UNKNOWN_COMMAND");
       case "SESSIONS":
         return this.send("LIST_BEGIN 0", "LIST_END");
+      case "REMOTE":
+        return this.answerRemote(key.toUpperCase(), value);
       case "CONFIG":
       {
         const s = this.settings;
