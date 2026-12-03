@@ -347,8 +347,8 @@ export function LoggerArea({ simulate }: { simulate: boolean }) {
             resync={resync}
             remoteLive={remoteLive}
             pairing={
-              pairingSupported
-                ? { found: remoteFound, run: remoteCommand }
+              pairingSupported !== null
+                ? { found: remoteFound, run: remoteCommand, supported: pairingSupported }
                 : null
             }
           />
@@ -642,7 +642,7 @@ function LoggerSettings({
               onSave={async (on) => {
                 // With the pairing commands, the switch is REMOTE ON / OFF
                 // (2026-12-03); before them, SET REMOTE_ENABLE.
-                if (pairing) await pairing.run(on ? "ON" : "OFF");
+                if (pairing?.supported) await pairing.run(on ? "ON" : "OFF");
                 else await save("REMOTE_ENABLE", on ? "1" : "0");
                 try {
                   await resync();
@@ -790,6 +790,16 @@ function RemoteRow({
     blocked ? false : (config?.remoteEnabled ?? null),
     onSave,
   );
+  /** The panel's view of the remote: the notifications where they came,
+   * else CONFIG's — all a firmware without REMOTE STATUS gives. */
+  const panelLive: BikitRemoteLive = {
+    ...live,
+    paired: live.paired ?? config?.remotePaired,
+    name: live.name !== undefined ? live.name : config?.remoteName,
+    mac: live.mac !== undefined ? live.mac : config?.remoteMac,
+    connected: remoteConnected ?? undefined,
+    battery: battery,
+  };
   const hint = blocked
     ? t.blocked
     : shown === true && !saving && available === false
@@ -840,7 +850,7 @@ function RemoteRow({
       {/* With the pairing commands (2026-12-03) the remote has a panel of
           its own: pair, pick, reconnect, replace, unpair. */}
       {pairing && shown === true && !blocked && !saving && (
-        <RemotePairingPanel live={live} pairing={pairing} />
+        <RemotePairingPanel live={panelLive} pairing={pairing} />
       )}
       {!pairing && shown === true && !blocked && remoteConnected !== null && (
         <div className="mt-6 flex items-center justify-between gap-4 border-t border-border pt-5">
@@ -866,7 +876,7 @@ function RemoteRow({
           )}
         </div>
       )}
-      {shown === true && !blocked && (!pairing || live.paired === true) && (
+      {shown === true && !blocked && (!pairing || panelLive.paired === true) && (
         <div className="mt-6 border-t border-border pt-5">
           <p className="text-xs font-medium text-muted-foreground">{t.actions}</p>
           <dl className="mt-3 space-y-3">
@@ -887,6 +897,10 @@ function RemoteRow({
 interface RemotePairing {
   found: BikitRemoteFound[];
   run: (action: BikitRemoteAction) => Promise<void>;
+  /** Whether the logger answered REMOTE STATUS. Without it (by request,
+   * 2026-12-03) the panel is still drawn, from CONFIG, with a note: its
+   * commands are refused until the firmware takes them over Bluetooth. */
+  supported: boolean;
 }
 
 type RemotePhase =
@@ -1055,6 +1069,10 @@ function RemotePairingPanel({
           </span>
         )}
       </div>
+
+      {!pairing.supported && (
+        <p className="mt-3 text-sm text-muted-foreground">{t.unsupported}</p>
+      )}
 
       {phase === null && (
         <p className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">

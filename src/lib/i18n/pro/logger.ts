@@ -171,6 +171,8 @@ const en = {
           disconnected: "Disconnected",
         },
         unpairedText: "Pair a Bluetooth remote to control your BIKIT device.",
+        unsupported:
+          "This logger's firmware does not take these commands from the app yet: the buttons below will be refused.",
         pair: "Pair remote",
         searching:
           "Looking for remotes for 2 minutes… Press a button on the remote to wake it up. You can select one as soon as it shows up.",
@@ -371,6 +373,8 @@ const pt: typeof en = {
           disconnected: "Desligado",
         },
         unpairedText: "Emparelha um comando Bluetooth para controlar o teu BIKIT.",
+        unsupported:
+          "O firmware deste logger ainda não aceita estes comandos pela app: os botões abaixo vão ser recusados.",
         pair: "Emparelhar comando",
         searching:
           "À procura de comandos durante 2 minutos… Prime um botão do comando para o acordar. Podes selecioná-lo assim que aparecer.",

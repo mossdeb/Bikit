@@ -20,5 +20,6 @@ export default async function LoggerPage({
   const { data } = await supabase.auth.getClaims();
   if (!hasLabAccess(data?.claims?.email as string | undefined)) notFound();
   const { simulate } = await searchParams;
-  return <LoggerArea simulate={simulate === "1"} />;
+  // `v21`: the simulated logger without the REMOTE commands over Bluetooth.
+  return <LoggerArea simulate={simulate === "1" || simulate === "v21"} />;
 }

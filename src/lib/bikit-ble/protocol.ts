@@ -122,6 +122,12 @@ export interface BikitDeviceConfig {
    * values come as notifications (see BikitRemoteLive). Null: not sent. */
   remoteConnected: boolean | null;
   remoteBattery: number | null;
+  /** REMOTE_PAIRED / REMOTE_NAME / REMOTE_MAC (V21.2.3+): the saved
+   * remote, so its panel can be drawn from CONFIG alone. Undefined: not
+   * sent; null name / MAC: NONE. */
+  remotePaired?: boolean;
+  remoteName?: string | null;
+  remoteMac?: string | null;
 }
 
 export type BikitSensorType = "LINEAR" | "INFRARED";
@@ -201,10 +207,17 @@ function applyConfigLine(
       if (v === "BICYCLE" || v === "MOTORCYCLE") config.vehicle = v;
       return;
     case "REMOTE_CONNECTED":
-    case "REMOTE_BATTERY": {
-      const live = parseRemoteLine(`${key} ${v}`);
+    case "REMOTE_BATTERY":
+    case "REMOTE_PAIRED":
+    case "REMOTE_NAME":
+    case "REMOTE_MAC": {
+      // The value as sent: the name keeps its case and spaces.
+      const live = parseRemoteLine(`${key} ${value}`);
       if (live?.connected !== undefined) config.remoteConnected = live.connected;
       if (live?.battery !== undefined) config.remoteBattery = live.battery;
+      if (live?.paired !== undefined) config.remotePaired = live.paired;
+      if (live?.name !== undefined) config.remoteName = live.name;
+      if (live?.mac !== undefined) config.remoteMac = live.mac;
       return;
     }
     case "LINEAR_TYPE":
@@ -1110,8 +1123,9 @@ export class BikitDevice {
           return;
         }
         if (m.startsWith("CONFIG ")) {
-          const [, key = "", value = ""] = m.split(/\s+/);
-          applyConfigLine(config, key.toUpperCase(), value);
+          // The value is the rest of the line: REMOTE_NAME may have spaces.
+          const [, key = "", ...rest] = m.trim().split(/\s+/);
+          applyConfigLine(config, key.toUpperCase(), rest.join(" "));
           seen = true;
           arm();
           return;
