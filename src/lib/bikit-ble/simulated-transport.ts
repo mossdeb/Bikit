@@ -276,14 +276,10 @@ export class SimulatedLoggerTransport implements BikitTransport {
     }
   }
 
-  /** `pairMs`: the pairing's windows, shorter in tests. `remoteOverBle`:
-   * false plays firmware up to V21.3.3, whose REMOTE commands are USB-only
-   * (ERROR UNKNOWN_COMMAND over Bluetooth); on the page, `?simulate=v21`. */
+  /** `pairMs`: the pairing's windows, shorter in tests. */
   constructor(
     private readonly delayMs = 250,
     private readonly pairMs: Record<keyof typeof REMOTE_PAIR_WINDOWS_MS, number> = REMOTE_PAIR_WINDOWS_MS,
-    private readonly remoteOverBle = typeof window === "undefined" ||
-      new URLSearchParams(window.location.search).get("simulate") !== "v21",
   ) {}
 
   connect() {
@@ -390,7 +386,6 @@ export class SimulatedLoggerTransport implements BikitTransport {
       case "SESSIONS":
         return this.send("LIST_BEGIN 0", "LIST_END");
       case "REMOTE":
-        if (!this.remoteOverBle) return this.send("ERROR UNKNOWN_COMMAND");
         return this.answerRemote(key.toUpperCase(), value);
       case "CONFIG":
       {
@@ -400,10 +395,6 @@ export class SimulatedLoggerTransport implements BikitTransport {
         return this.send(
           ...Object.entries(s).map(([k, v]) => `CONFIG ${k} ${v}`),
           `CONFIG REMOTE_AVAILABLE ${available ? "1" : "0"}`,
-          // The saved remote, as V21.2.3+ sends it in CONFIG.
-          ...this.remoteStatusLines()
-            .filter((l) => !/^REMOTE_(STATE|AVAILABLE) /.test(l))
-            .map((l) => `CONFIG ${l}`),
           "CONFIG_END",
         );
       }

@@ -42,11 +42,8 @@ describe("CONFIG / SET", () => {
       shockType: "LINEAR",
       remoteEnabled: true,
       remoteAvailable: false,
-      remoteConnected: false,
+      remoteConnected: null,
       remoteBattery: null,
-      remotePaired: true,
-      remoteName: "HID remote",
-      remoteMac: "2A:07:98:22:05:BD",
     });
   });
 
@@ -162,25 +159,6 @@ describe("CONFIG / SET", () => {
     );
     device.disconnect();
   }, 10_000);
-
-  it("reads the saved remote from CONFIG, name with its spaces", async () => {
-    const older = await BikitDevice.connect(
-      scripted({
-        CONFIG: [
-          "CONFIG REMOTE_ENABLE 1",
-          "CONFIG REMOTE_PAIRED 1",
-          "CONFIG REMOTE_NAME HID remote",
-          "CONFIG REMOTE_MAC 2A:07:98:22:05:BD",
-          "CONFIG_END",
-        ],
-      }),
-    );
-    expect(await older.readConfig()).toMatchObject({
-      remotePaired: true,
-      remoteName: "HID remote",
-      remoteMac: "2A:07:98:22:05:BD",
-    });
-  });
 
   it("keeps the saved remote when a pairing is cancelled", async () => {
     const device = await BikitDevice.connect(new SimulatedLoggerTransport(0));
