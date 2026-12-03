@@ -158,7 +158,7 @@ const en = {
       appBluetooth: "App Bluetooth",
       calibration: "Calibration",
       /** The remote's panel (REMOTE STATUS / PAIR / LIST / SELECT / CANCEL /
-       * UNPAIR / RECONNECT, firmware V21.3.3, 2026-12-03). */
+       * UNPAIR / RECONNECT over GATT, firmware V21.4.0, 2026-12-03). */
       pairing: {
         title: "BLE Remote",
         badge: {
@@ -184,6 +184,8 @@ const en = {
         pairEnd: {
           CANCELLED: "Pairing cancelled.",
           CANCELLED_BY_D3: "Pairing cancelled with the logger's button.",
+          APP_LINK_LOST: "The link to the app dropped before the remote was saved. Pair again.",
+          RADIO_FAILED: "The logger could not turn on its radio for the search. Try again.",
           DISCOVERY_EXPIRED:
             "No remote was found. Press a button on the remote to wake it up and pair again.",
           SELECTION_EXPIRED: "No remote was selected in time. Pair again.",
@@ -218,6 +220,8 @@ const en = {
         unpair: "Unpair",
         unpairRemote: "Unpair remote",
         reconnect: "Reconnect",
+        reconnectDeferred:
+          "Request saved. While the app is connected, the logger does not look for the remote: it will reconnect once the logger's app Bluetooth is turned off.",
         unpairTitle: "Unpair the remote?",
         unpairText:
           "The logger forgets this remote. To use it again you will have to pair it again.",
@@ -383,6 +387,8 @@ const pt: typeof en = {
         pairEnd: {
           CANCELLED: "Emparelhamento cancelado.",
           CANCELLED_BY_D3: "Emparelhamento cancelado com o botão do logger.",
+          APP_LINK_LOST: "A ligação à app caiu antes de o comando ficar guardado. Emparelha outra vez.",
+          RADIO_FAILED: "O logger não conseguiu ligar o rádio para a procura. Tenta outra vez.",
           DISCOVERY_EXPIRED:
             "Não foi encontrado nenhum comando. Prime um botão do comando para o acordar e emparelha outra vez.",
           SELECTION_EXPIRED: "Nenhum comando foi selecionado a tempo. Emparelha outra vez.",
@@ -417,6 +423,8 @@ const pt: typeof en = {
         unpair: "Desemparelhar",
         unpairRemote: "Desemparelhar comando",
         reconnect: "Reconectar",
+        reconnectDeferred:
+          "Pedido registado. Enquanto a app estiver ligada, o logger não procura o comando: volta a ligá-lo quando o Bluetooth da app for desligado no logger.",
         unpairTitle: "Desemparelhar o comando?",
         unpairText:
           "O logger esquece este comando. Para o voltar a usar, tens de o emparelhar outra vez.",

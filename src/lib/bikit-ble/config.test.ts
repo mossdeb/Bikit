@@ -56,74 +56,77 @@ describe("CONFIG / SET", () => {
     expect(parseRemoteLine("CONFIG_END")).toBeNull();
   });
 
-  it("hears the remote pair once it becomes available, and drop", async () => {
+  it("hears the remote become available, and stop being so", async () => {
     const device = await BikitDevice.connect(new SimulatedLoggerTransport(0));
     const heard: string[] = [];
     device.watchRemote((l) => heard.push(JSON.stringify(l)));
     await device.setConfig("LINEAR_ENABLED", "0");
     await device.setConfig("SHOCK_ENABLED", "0");
-    await new Promise((r) => setTimeout(r, 1600));
-    expect(heard).toContain(JSON.stringify({ connected: true }));
-    expect(heard).toContain(JSON.stringify({ battery: 99 }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(heard).toEqual([JSON.stringify({ available: true })]);
     heard.length = 0;
     await device.setConfig("SHOCK_ENABLED", "1");
     await new Promise((r) => setTimeout(r, 10));
-    expect(heard).toEqual([
-      JSON.stringify({ available: false }),
-      JSON.stringify({ connected: false }),
-      JSON.stringify({ battery: null }),
-      JSON.stringify({ state: "BLOCKED" }),
-    ]);
+    expect(heard).toEqual([JSON.stringify({ available: false })]);
   });
 
-  it("reads the remote's pairing lines", () => {
+  it("reads the remote's pairing lines (V21.4.0)", () => {
     expect(parseRemoteLine("REMOTE_PAIRED 1")).toEqual({ paired: true });
     expect(parseRemoteLine("REMOTE_NAME HID remote")).toEqual({ name: "HID remote" });
     expect(parseRemoteLine("REMOTE_NAME NONE")).toEqual({ name: null });
     expect(parseRemoteLine("REMOTE_MAC NONE")).toEqual({ mac: null });
-    expect(parseRemoteLine("REMOTE_STATE CONFIRMING")).toEqual({ state: "CONFIRMING" });
-    expect(parseRemoteLine("REMOTE_STATE SOMETHING")).toBeNull();
-    expect(parseRemoteLine("REMOTE_STATE SELECTING")).toEqual({ state: "SELECTING" });
-    expect(parseRemoteLine("REMOTE_PAIR_END CANCELLED BY D3")).toEqual({
+    expect(parseRemoteLine("REMOTE_PAIR_STATE 0")).toEqual({ state: null });
+    expect(parseRemoteLine("REMOTE_PAIR_STATE 4")).toEqual({ state: "SELECTING" });
+    expect(parseRemoteLine("REMOTE_PAIR_STATE 9")).toBeNull();
+    expect(parseRemoteLine("REMOTE_PAIR DISCOVERY 120s")).toEqual({ state: "PAIRING" });
+    expect(parseRemoteLine("REMOTE_PAIR SELECTION 60s")).toEqual({ state: "SELECTING" });
+    expect(parseRemoteLine("REMOTE_PAIR CONNECTING")).toEqual({ state: "CONNECTING" });
+    expect(parseRemoteLine("REMOTE_PAIR PRESS_BUTTON 30s")).toEqual({ state: "CONFIRMING" });
+    expect(parseRemoteLine("REMOTE_PAIR CANCELLED BY D3")).toEqual({
+      state: null,
       pairEnd: "CANCELLED_BY_D3",
     });
-    expect(parseRemoteLine("REMOTE_PAIR_END ABORTED POLICY")).toEqual({
-      pairEnd: "ABORTED_POLICY",
-    });
-    expect(parseRemoteFound("REMOTE_FOUND 1 -52 2A:07:98:22:05:BD AB Shutter3")).toEqual({
+    expect(parseRemoteLine("REMOTE_PAIR ABORTED POLICY")?.pairEnd).toBe("ABORTED_POLICY");
+    expect(parseRemoteLine("REMOTE_PAIR ERROR INVALID_ID")).toBeNull();
+    expect(parseRemoteLine("REMOTE_PAIR NOT_ACTIVE")).toBeNull();
+    expect(parseRemoteFound("REMOTE_FOUND 1 2A:07:98:22:05:BD -52 AB Shutter3")).toEqual({
       id: "1",
       rssi: -52,
       mac: "2A:07:98:22:05:BD",
       name: "AB Shutter3",
     });
-    expect(parseRemoteFound("REMOTE_FOUND 2 -74 F4:12:FA:3C:08:91 UNKNOWN")?.name).toBeNull();
+    expect(parseRemoteFound("REMOTE_FOUND 2 F4:12:FA:3C:08:91 -74 UNKNOWN")?.name).toBeNull();
     expect(parseRemoteFound("REMOTE_FOUND 2")).toBeNull();
   });
 
-  it("scans, lists, selects and confirms a remote", async () => {
+  it("scans, hears the finds, selects and confirms a remote", async () => {
     const device = await BikitDevice.connect(new SimulatedLoggerTransport(0));
     await device.setConfig("LINEAR_ENABLED", "0");
     await device.setConfig("SHOCK_ENABLED", "0");
     const heard: string[] = [];
+    const found: string[] = [];
     device.watchRemote((l) => l.pairEnd && heard.push(l.pairEnd));
+    device.watchRemoteFound((f) => found.push(f.id));
     await device.remoteCommand("UNPAIR");
-    expect(await device.remoteStatus()).toMatchObject({ paired: false, state: "UNPAIRED" });
+    expect(await device.remoteStatus()).toMatchObject({ paired: false, state: null });
     await expect(device.remoteCommand("CANCEL")).rejects.toThrow("já não está à procura");
     await device.remoteCommand("PAIR");
     expect((await device.remoteStatus())?.state).toBe("PAIRING");
-    // While it scans, only STATUS / LIST / SELECT / CANCEL are taken.
+    // While it scans, only the pairing's own commands are taken.
     await expect(device.remoteCommand("RECONNECT")).rejects.toThrow("a emparelhar");
+    await expect(device.setConfig("AUTO_STOP", "0")).rejects.toThrow("a emparelhar");
     expect(await device.remoteList()).toEqual([]);
     await new Promise((r) => setTimeout(r, 2800));
+    expect(found).toEqual(["1", "2"]);
     const list = await device.remoteList();
-    expect(list.map((f) => [f.id, f.name])).toEqual([
-      ["1", "AB Shutter3"],
-      ["2", null],
+    expect(list.map((f) => [f.id, f.mac, f.name])).toEqual([
+      ["1", "2A:07:98:22:05:BD", "AB Shutter3"],
+      ["2", "F4:12:FA:3C:08:91", null],
     ]);
-    await expect(device.remoteCommand({ select: "9" })).rejects.toThrow(
-      "não está na lista",
-    );
+    await expect(device.remoteCommand({ select: "9" })).rejects.toThrow("não está na lista");
     await device.remoteCommand({ select: "2" });
+    expect((await device.remoteStatus())?.state).toBe("CONNECTING");
+    await new Promise((r) => setTimeout(r, 1300));
     expect((await device.remoteStatus())?.state).toBe("CONFIRMING");
     await new Promise((r) => setTimeout(r, 4200));
     expect(heard).toEqual(["COMPLETE"]);
@@ -132,7 +135,7 @@ describe("CONFIG / SET", () => {
       connected: true,
       name: "HID remote",
       mac: "F4:12:FA:3C:08:91",
-      state: "CONNECTED",
+      state: null,
     });
     device.disconnect();
   }, 15_000);
@@ -154,13 +157,11 @@ describe("CONFIG / SET", () => {
     expect(await device.remoteList()).toHaveLength(2);
     await new Promise((r) => setTimeout(r, 700));
     expect(heard).toEqual(["SELECTING", "SELECTION_EXPIRED"]);
-    await expect(device.remoteCommand({ select: "1" })).rejects.toThrow(
-      "já não está à procura",
-    );
+    await expect(device.remoteCommand({ select: "1" })).rejects.toThrow("A procura terminou");
     device.disconnect();
   }, 10_000);
 
-  it("keeps the saved remote when a pairing is cancelled", async () => {
+  it("keeps the saved remote when a pairing is cancelled, and defers a reconnect", async () => {
     const device = await BikitDevice.connect(new SimulatedLoggerTransport(0));
     await device.setConfig("LINEAR_ENABLED", "0");
     await device.setConfig("SHOCK_ENABLED", "0");
@@ -171,16 +172,17 @@ describe("CONFIG / SET", () => {
     expect(heard).toEqual(["CANCELLED"]);
     expect(await device.remoteStatus()).toMatchObject({
       paired: true,
+      connected: false,
       mac: "2A:07:98:22:05:BD",
     });
+    await device.remoteCommand("RECONNECT");
     device.disconnect();
   });
 
   it("refuses pairing while a suspension sensor is on, and has no status on older firmware", async () => {
     const device = await BikitDevice.connect(new SimulatedLoggerTransport(0));
-    await expect(device.remoteCommand("PAIR")).rejects.toThrow(
-      "sensores de suspensão ligados",
-    );
+    await expect(device.remoteCommand("PAIR")).rejects.toThrow("sensores de suspensão desligados");
+    await expect(device.remoteCommand("RECONNECT")).rejects.toThrow("não há nenhum emparelhado");
     const older = await BikitDevice.connect(scripted({}));
     expect(await older.remoteStatus()).toBeNull();
   });

@@ -137,9 +137,23 @@ export function LoggerArea({ simulate }: { simulate: boolean }) {
       setRemoteLive({});
       setRemoteFound([]);
       setPairingSupported(null);
-      stopRemoteRef.current = device.watchRemote((live) =>
-        setRemoteLive((r) => ({ ...r, ...live })),
+      const stopLive = device.watchRemote((live) => {
+        setRemoteLive((r) => ({ ...r, ...live }));
+        // A pairing's end tells the association, not the link: the
+        // firmware asks for REMOTE STATUS after it (V21.4.0).
+        if (live.pairEnd)
+          void serial(() => device.remoteStatus())
+            .then((status) => status && setRemoteLive((r) => ({ ...r, ...status })))
+            .catch(() => {});
+      });
+      // The scan's finds, announced as they come.
+      const stopFound = device.watchRemoteFound((f) =>
+        setRemoteFound((list) => [...list.filter((x) => x.id !== f.id), f]),
       );
+      stopRemoteRef.current = () => {
+        stopLive();
+        stopFound();
+      };
       setInfo(await serial(() => device.info()));
       setConfig({ kind: "loading" });
       let read: BikitDeviceConfig | null = null;
@@ -210,10 +224,10 @@ export function LoggerArea({ simulate }: { simulate: boolean }) {
     await serial(() => device.remoteCommand(action));
   }
 
-  // While the scan runs, REMOTE LIST every 1.5 s: the firmware does not
-  // tell a find on its own (V21.3.3). Once the scan ends with remotes
-  // found (SELECTING), the list is fixed: asked once, for a page that
-  // joined late.
+  // The finds come as notifications (V21.4.0), best effort: while the scan
+  // runs, REMOTE LIST every few seconds recovers a lost one. Once the scan
+  // ends with remotes found (SELECTING), the list is fixed: asked once,
+  // for a page that joined late.
   const listing =
     phase.kind !== "connected"
       ? null
@@ -359,7 +373,7 @@ export function LoggerArea({ simulate }: { simulate: boolean }) {
 }
 
 /** How often the remote's scan is asked for its finds, ms. */
-const REMOTE_LIST_POLL_MS = 1500;
+const REMOTE_LIST_POLL_MS = 5000;
 
 /* ───────────────────────── GPS details ───────────────────────── */
 
@@ -792,7 +806,7 @@ function RemoteRow({
   );
   const hint = blocked
     ? t.blocked
-    : shown === true && !saving && available === false
+    : shown === true && !saving && available === false && !(pairing && live.paired === false)
       ? t.unavailable
       : t.remoteHint;
   /** The locked switch explains itself when clicked (by request,
@@ -898,16 +912,17 @@ type RemotePhase =
   | "connected"
   | "disconnected";
 
-/** The panel's state from the logger's: REMOTE_STATE where it says so,
- * else the paired / connected flags. Null: nothing said yet. */
+/** The panel's state from the logger's: the pairing's step while one
+ * runs (CONNECTING: linking to the remote picked), else the paired /
+ * connected flags. Null: nothing said yet. */
 function remotePhase(live: BikitRemoteLive): RemotePhase | null {
   if (live.state === "PAIRING") return "pairing";
   if (live.state === "SELECTING") return "selecting";
   if (live.state === "CONFIRMING") return "confirming";
   if (live.state === "CONNECTING") return "connecting";
-  if (live.connected === true || live.state === "CONNECTED") return "connected";
-  if (live.paired === false || live.state === "UNPAIRED") return "unpaired";
-  if (live.paired === true || live.state === "DISCONNECTED") return "disconnected";
+  if (live.connected === true) return "connected";
+  if (live.paired === false) return "unpaired";
+  if (live.paired === true) return "disconnected";
   return null;
 }
 
@@ -972,11 +987,15 @@ function RemotePairingPanel({
   const [askUnpair, setAskUnpair] = useState(false);
   /** The remote picked in the list, named on the confirm step. */
   const [picked, setPicked] = useState<BikitRemoteFound | null>(null);
+  /** REMOTE RECONNECT taken: deferred until the app Bluetooth is off. */
+  const [deferred, setDeferred] = useState(false);
   async function run(key: string, action: BikitRemoteAction) {
     setBusy(key);
     setError(null);
+    setDeferred(false);
     try {
       await pairing.run(action);
+      if (action === "RECONNECT") setDeferred(true);
     } catch (e) {
       setError(describe(e));
     } finally {
@@ -1134,7 +1153,7 @@ function RemotePairingPanel({
       {phase === "connecting" && (
         <p className="mt-4 flex items-center gap-2 border-t border-border pt-4 text-sm text-muted-foreground">
           <Loader2 className="size-4 shrink-0 motion-safe:animate-spin" aria-hidden />
-          {t.connectingTo(live.mac ?? name)}
+          {t.connectingTo(picked ? (picked.name ?? picked.mac) : (live.mac ?? name))}
         </p>
       )}
 
@@ -1170,15 +1189,25 @@ function RemotePairingPanel({
             {deviceRows}
             {row(t.pairingRow, t.saved)}
           </dl>
-          <Button
-            variant="outline"
-            className="mt-4 w-full"
-            disabled={busy !== null}
-            onClick={() => void run("RECONNECT", "RECONNECT")}
-          >
-            {spin("RECONNECT") ?? <RefreshCw aria-hidden />}
-            {t.reconnect}
-          </Button>
+          {/* With the app linked the logger does not look for its saved
+              remote (V21.4.0), so this is where a pairing starts too. */}
+          <div className="mt-4 grid grid-cols-2 gap-3 border-t border-border pt-4">
+            <Button
+              variant="outline"
+              disabled={busy !== null}
+              onClick={() => void run("RECONNECT", "RECONNECT")}
+            >
+              {spin("RECONNECT") ?? <RefreshCw aria-hidden />}
+              {t.reconnect}
+            </Button>
+            <Button variant="outline" disabled={busy !== null} onClick={pair}>
+              {spin("PAIR")}
+              {t.replace}
+            </Button>
+          </div>
+          {deferred && (
+            <p className="mt-3 text-sm text-muted-foreground">{t.reconnectDeferred}</p>
+          )}
           <div className="mt-2 flex justify-center">
             <Button
               variant="ghost"
