@@ -241,16 +241,29 @@ export interface BikitRemoteLive {
   /** `REMOTE_STATE <state>`, optional: what the logger is doing with the
    * remote. Without it the panel goes by PAIRED / CONNECTED. */
   state?: BikitRemoteState;
+  /** `REMOTE_PAIR_END <reason>`: how a REMOTE PAIR ended — COMPLETE, or
+   * why not (CANCELLED, DISCOVERY_EXPIRED, HID_VALIDATION_FAILED,
+   * LINK_LOST, …), in the firmware's own words (finishRemotePair), with
+   * spaces made underscores: "CANCELLED BY D3" → CANCELLED_BY_D3. */
+  pairEnd?: string;
 }
 
-/** `REMOTE_STATE` (2026-12-03). OFF: REMOTE_ENABLE 0. BLOCKED: a
- * suspension sensor is on. UNPAIRED: nothing bound. CONNECTING: after
- * REMOTE BIND or REMOTE RECONNECT, while the scanner looks for it.
- * CONNECTED / DISCONNECTED: a bound remote, linked or not. */
+/** `REMOTE_STATE` (2026-12-03, timings of firmware V21.3.3). OFF:
+ * REMOTE_ENABLE 0. BLOCKED: a suspension sensor is on. UNPAIRED: nothing
+ * saved. PAIRING: the 120 s scan after REMOTE PAIR, during which a found
+ * remote can already be selected (firmware pair state 1). SELECTING: the
+ * scan ended with remotes found; the list is fixed and one can be selected
+ * for 60 s more (state 4). CONFIRMING: after REMOTE SELECT, the logger
+ * links to the remote and waits 30 s for its button to be pressed and
+ * released (states 2–3). CONNECTING: after REMOTE RECONNECT. CONNECTED /
+ * DISCONNECTED: a saved remote, linked or not. */
 export type BikitRemoteState =
   | "OFF"
   | "BLOCKED"
   | "UNPAIRED"
+  | "PAIRING"
+  | "SELECTING"
+  | "CONFIRMING"
   | "CONNECTING"
   | "CONNECTED"
   | "DISCONNECTED";
@@ -259,19 +272,22 @@ const REMOTE_STATES: readonly BikitRemoteState[] = [
   "OFF",
   "BLOCKED",
   "UNPAIRED",
+  "PAIRING",
+  "SELECTING",
+  "CONFIRMING",
   "CONNECTING",
   "CONNECTED",
   "DISCONNECTED",
 ];
 
-/** A MAC as REMOTE BIND takes it (firmware V21.2.4, parseRemoteMac): six
- * hex pairs. The rider may type it with `:`, `-`, spaces or none; this
- * gives `AA:BB:CC:DD:EE:FF`, or null when it is not one. */
-export function normalizeRemoteMac(input: string): string | null {
-  const hex = input.replace(/[\s:.-]/g, "").toUpperCase();
-  if (!/^[0-9A-F]{12}$/.test(hex)) return null;
-  return hex.match(/../g)!.join(":");
-}
+/** The pairing's windows in firmware V21.3.3 (PAIR_DISCOVERY_MS,
+ * PAIR_SELECTION_MS, PAIR_CONFIRM_MS): scan, then choose from what the scan
+ * found, then press the remote's button. */
+export const REMOTE_PAIR_WINDOWS_MS = {
+  PAIRING: 120_000,
+  SELECTING: 60_000,
+  CONFIRMING: 30_000,
+} as const;
 
 export function parseRemoteLine(line: string): BikitRemoteLive | null {
   const trimmed = line.trim();
@@ -304,18 +320,50 @@ export function parseRemoteLine(line: string): BikitRemoteLive | null {
     const s = value.toUpperCase() as BikitRemoteState;
     return REMOTE_STATES.includes(s) ? { state: s } : null;
   }
+  if (head === "REMOTE_PAIR_END" && value !== "") {
+    // "ABORTED POLICY" and "CANCELLED BY D3" come with spaces.
+    const reason = trimmed.slice(head.length).trim().toUpperCase();
+    return { pairEnd: reason.replace(/\s+/g, "_") };
+  }
   return null;
 }
 
-/** The remote commands the app sends (firmware V21.2.4's list,
- * 2026-12-03): the remote is bound by its MAC, no scan for a list. REMOTE
- * DIRECT stays a USB diagnostic and is not sent from here. */
+/** One remote seen by REMOTE PAIR's scan (2026-12-03): `REMOTE_FOUND <id>
+ * <rssi> <mac> <name…>`, one per candidate in REMOTE LIST's answer. The
+ * id counts from 1, for REMOTE SELECT; a name the remote did not send is
+ * `UNKNOWN` (or `-`): null. */
+export interface BikitRemoteFound {
+  id: string;
+  rssi: number | null;
+  mac: string;
+  name: string | null;
+}
+
+export function parseRemoteFound(line: string): BikitRemoteFound | null {
+  const parts = line.trim().split(/\s+/);
+  if (parts[0] !== "REMOTE_FOUND" || parts.length < 4) return null;
+  const [, id = "", rssi = "", mac = ""] = parts;
+  const name = parts.slice(4).join(" ");
+  const n = Number(rssi);
+  return {
+    id,
+    rssi: rssi !== "" && Number.isFinite(n) ? n : null,
+    mac,
+    name: name === "" || name === "-" || name.toUpperCase() === "UNKNOWN" ? null : name,
+  };
+}
+
+/** The remote commands the app sends (firmware V21.2.4, 2026-12-03): the
+ * scan with a list to pick from. REMOTE BIND <MAC> and REMOTE DIRECT stay
+ * USB tools and are not sent from here. */
 export type BikitRemoteAction =
+  | "PAIR"
+  | "CANCEL"
   | "UNPAIR"
   | "RECONNECT"
   | "ON"
   | "OFF"
-  | { bind: string };
+  | { select: string };
 
 /** `GPS_STATUS` (firmware V18.10): the receiver's readiness for START, as
  * GPS Fix Protection judges it. Each number is null where the logger sent
@@ -481,15 +529,16 @@ export function describeDeviceMessage(raw: string): string {
         return "O comando Bluetooth está desligado no logger.";
       case "REMOTE_NOT_PAIRED":
         return "Não há nenhum comando emparelhado.";
-      // REMOTE BIND's refusals (firmware V21.2.4).
-      case "INVALID_MAC":
-        return "Esse endereço MAC não é válido. Usa o formato AA:BB:CC:DD:EE:FF.";
-      case "UNPAIR_FIRST":
-        return "Já há um comando associado. Desemparelha-o primeiro.";
-      case "LINK_ACTIVE":
-        return "O logger ainda está ligado a um comando. Espera um momento e tenta outra vez.";
-      case "DISCONNECT_FAILED":
-        return "O logger não conseguiu desligar o comando atual.";
+      // The pairing's refusals (firmware V21.3.3).
+      case "INVALID_ID":
+        return "Esse comando não está na lista. Escolhe outro, ou procura outra vez.";
+      case "NOT_ACTIVE":
+      case "NOT_ACTIVE_OR_BUSY":
+        return "O logger já não está à procura de comandos.";
+      case "DISCOVERY_EXPIRED":
+        return "A procura terminou sem nenhum comando escolhido. Procura outra vez.";
+      case "PAIR_BUSY":
+        return "O logger está a emparelhar um comando. Espera que termine ou cancela.";
       case "REMOTE_CONNECT_FAILED":
         return "O logger não conseguiu ligar-se ao comando. Prime um botão do comando e tenta outra vez.";
       default:
@@ -1131,17 +1180,30 @@ export class BikitDevice {
     }).then((r) => ("unsupported" in r ? null : r.status));
   }
 
+  /** `REMOTE LIST` → the candidates REMOTE PAIR's scan has found so far,
+   * one `REMOTE_FOUND` line each, then `REMOTE_LIST_END`. The firmware does
+   * not announce a find, so the panel asks again while the scan runs. */
+  remoteList(): Promise<BikitRemoteFound[]> {
+    const found: BikitRemoteFound[] = [];
+    return this.request("REMOTE LIST", (m) => {
+      if (m === "REMOTE_LIST_END") return found;
+      const f = parseRemoteFound(m);
+      if (f) found.push(f);
+      return undefined;
+    });
+  }
+
   /**
-   * One remote command (firmware V21.2.4's list, 2026-12-03): `REMOTE
-   * BIND <MAC>|UNPAIR|RECONNECT|ON|OFF` → `REMOTE_OK <ACTION>` once the
-   * logger has taken it. What follows (the scan, the connection) comes as
-   * notifications; a refusal is the logger's ERROR / BUSY line, as every
-   * command (BIND: ERROR INVALID_MAC, UNPAIR_FIRST, LINK_ACTIVE).
+   * One remote command (firmware V21.2.4, 2026-12-03): `REMOTE PAIR|
+   * CANCEL|SELECT <id>|UNPAIR|RECONNECT|ON|OFF` → `REMOTE_OK <ACTION>` once
+   * the logger has taken it. What follows (REMOTE_STATE, REMOTE_PAIR_END,
+   * the connection) comes as notifications; a refusal is the logger's
+   * ERROR / BUSY line, as every command.
    */
   async remoteCommand(action: BikitRemoteAction): Promise<void> {
-    const word = typeof action === "string" ? action : "BIND";
+    const word = typeof action === "string" ? action : "SELECT";
     const command =
-      typeof action === "string" ? `REMOTE ${action}` : `REMOTE BIND ${action.bind}`;
+      typeof action === "string" ? `REMOTE ${action}` : `REMOTE SELECT ${action.select}`;
     await this.request(command, (m) => {
       const [head, what] = m.split(/\s+/);
       return head === "REMOTE_OK" && what?.toUpperCase() === word ? true : undefined;

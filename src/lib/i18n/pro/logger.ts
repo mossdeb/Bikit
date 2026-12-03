@@ -157,25 +157,53 @@ const en = {
       startStop: "Start / Stop",
       appBluetooth: "App Bluetooth",
       calibration: "Calibration",
-      /** The remote's panel (REMOTE STATUS / BIND / UNPAIR / RECONNECT,
-       * firmware V21.2.4, 2026-12-03). */
+      /** The remote's panel (REMOTE STATUS / PAIR / LIST / SELECT / CANCEL /
+       * UNPAIR / RECONNECT, firmware V21.3.3, 2026-12-03). */
       pairing: {
         title: "BLE Remote",
         badge: {
           unpaired: "Not paired",
+          pairing: "Searching",
+          selecting: "Choose",
+          confirming: "Confirm",
           connecting: "Connecting",
           connected: "Connected",
           disconnected: "Disconnected",
         },
         unpairedText: "Pair a Bluetooth remote to control your BIKIT device.",
         pair: "Pair remote",
-        macLabel: "Remote's MAC address",
-        macHint:
-          "Six pairs of characters, as AA:BB:CC:DD:EE:FF. The logger then looks for that remote and connects to it.",
-        macHintReplace:
-          "The current remote is unpaired first, and the logger then looks for the new one.",
-        macInvalid: "That is not a MAC address. Use the format AA:BB:CC:DD:EE:FF.",
-        bind: "Pair",
+        searching:
+          "Looking for remotes for 2 minutes… Press a button on the remote to wake it up. You can select one as soon as it shows up.",
+        choose: "The search has ended. Select one of the remotes found within 60 seconds.",
+        select: "Select",
+        keepSaved: "The saved remote stays paired unless you confirm another.",
+        pressTitle: "Press the remote's button",
+        pressText: (name: string): string =>
+          `The logger is linked to ${name}. Press and release its button within 30 seconds to confirm the pairing.`,
+        /** REMOTE_PAIR_END: why a pairing did not finish. */
+        pairEnd: {
+          CANCELLED: "Pairing cancelled.",
+          CANCELLED_BY_D3: "Pairing cancelled with the logger's button.",
+          DISCOVERY_EXPIRED:
+            "No remote was found. Press a button on the remote to wake it up and pair again.",
+          SELECTION_EXPIRED: "No remote was selected in time. Pair again.",
+          CONFIRMATION_EXPIRED:
+            "The remote's button was not pressed in time. Pair again and press it within 30 seconds.",
+          CONNECTION_FAILED:
+            "The logger could not link to that remote. Press a button on it and pair again.",
+          HID_VALIDATION_FAILED:
+            "That device does not work as a remote. Pick another, or pair again.",
+          INVALID_ADDRESS: "That remote's address is not valid. Pick another, or pair again.",
+          LINK_LOST: "The link to the remote dropped before it was confirmed. Pair again.",
+          ABORTED_POLICY: "Pairing stopped: the logger got busy, or a suspension sensor was turned on.",
+          STORAGE_FAILED: "The logger could not save the remote. Pair again.",
+          SCAN_FAILED: "The logger could not start the search. Try again.",
+          SCAN_RESTART_FAILED:
+            "The logger's search stopped working. Restart the logger and pair again.",
+          DISCONNECT_FAILED:
+            "The logger could not let go of the current remote. Restart the logger and pair again.",
+        } as Record<string, string>,
+        pairEndOther: (reason: string): string => `Pairing did not finish (${reason}).`,
         mac: "MAC",
         cancel: "Cancel",
         unnamed: "Unnamed remote",
@@ -335,19 +363,46 @@ const pt: typeof en = {
         title: "Comando BLE",
         badge: {
           unpaired: "Não emparelhado",
+          pairing: "A procurar",
+          selecting: "Escolher",
+          confirming: "Confirmar",
           connecting: "A ligar",
           connected: "Ligado",
           disconnected: "Desligado",
         },
         unpairedText: "Emparelha um comando Bluetooth para controlar o teu BIKIT.",
         pair: "Emparelhar comando",
-        macLabel: "Endereço MAC do comando",
-        macHint:
-          "Seis pares de caracteres, como AA:BB:CC:DD:EE:FF. O logger procura depois esse comando e liga-se a ele.",
-        macHintReplace:
-          "O comando atual é desemparelhado primeiro, e o logger procura depois o novo.",
-        macInvalid: "Isso não é um endereço MAC. Usa o formato AA:BB:CC:DD:EE:FF.",
-        bind: "Emparelhar",
+        searching:
+          "À procura de comandos durante 2 minutos… Prime um botão do comando para o acordar. Podes selecioná-lo assim que aparecer.",
+        choose: "A procura terminou. Seleciona um dos comandos encontrados nos próximos 60 segundos.",
+        select: "Selecionar",
+        keepSaved: "O comando guardado continua emparelhado, a não ser que confirmes outro.",
+        pressTitle: "Prime o botão do comando",
+        pressText: (name) =>
+          `O logger está ligado a ${name}. Prime e solta o botão do comando nos próximos 30 segundos para confirmar o emparelhamento.`,
+        pairEnd: {
+          CANCELLED: "Emparelhamento cancelado.",
+          CANCELLED_BY_D3: "Emparelhamento cancelado com o botão do logger.",
+          DISCOVERY_EXPIRED:
+            "Não foi encontrado nenhum comando. Prime um botão do comando para o acordar e emparelha outra vez.",
+          SELECTION_EXPIRED: "Nenhum comando foi selecionado a tempo. Emparelha outra vez.",
+          CONFIRMATION_EXPIRED:
+            "O botão do comando não foi premido a tempo. Emparelha outra vez e prime-o nos 30 segundos.",
+          CONNECTION_FAILED:
+            "O logger não conseguiu ligar-se a esse comando. Prime um botão do comando e emparelha outra vez.",
+          HID_VALIDATION_FAILED:
+            "Esse dispositivo não funciona como comando. Escolhe outro, ou emparelha outra vez.",
+          INVALID_ADDRESS: "O endereço desse comando não é válido. Escolhe outro, ou emparelha outra vez.",
+          LINK_LOST: "A ligação ao comando caiu antes da confirmação. Emparelha outra vez.",
+          ABORTED_POLICY: "O emparelhamento parou: o logger ficou ocupado, ou foi ligado um sensor de suspensão.",
+          STORAGE_FAILED: "O logger não conseguiu guardar o comando. Emparelha outra vez.",
+          SCAN_FAILED: "O logger não conseguiu começar a procura. Tenta outra vez.",
+          SCAN_RESTART_FAILED:
+            "A procura do logger deixou de funcionar. Reinicia o logger e emparelha outra vez.",
+          DISCONNECT_FAILED:
+            "O logger não conseguiu largar o comando atual. Reinicia o logger e emparelha outra vez.",
+        },
+        pairEndOther: (reason) => `O emparelhamento não terminou (${reason}).`,
         mac: "MAC",
         cancel: "Cancelar",
         unnamed: "Comando sem nome",

@@ -1,3 +1,4 @@
+import { REMOTE_PAIR_WINDOWS_MS } from "./protocol";
 import type { BikitTransport } from "./transport";
 
 /**
@@ -40,11 +41,24 @@ export class SimulatedLoggerTransport implements BikitTransport {
    * being so — sent as the firmware's notifications. */
   private remoteConnected = false;
   private remoteTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The remote commands (firmware V21.2.4's list, 2026-12-03): the bound
-   * remote, by MAC — one to start with, as on the bench. The firmware does
-   * not read the remote's name: it says "HID remote" for any. */
+  /** The remote commands (firmware V21.2.4, 2026-12-03): the saved
+   * remote — one to start with, as on the bench. The firmware does not
+   * read the remote's name: it says "HID remote" for any. */
   private remotePaired: { mac: string } | null = { mac: "2A:07:98:22:05:BD" };
   private remoteConnecting = false;
+  /** REMOTE PAIR, as firmware V21.3.3 runs it: a 120 s scan whose finds
+   * are only told by REMOTE LIST (two remotes "in range", a moment apart)
+   * and can be selected at once; if none is, 60 s more to choose from the
+   * fixed list. REMOTE SELECT links to one and waits 30 s for its button,
+   * here pressed for the rider 4 s later. */
+  private pairing: "scan" | "select" | "confirm" | null = null;
+  private pairCandidates: string[] = [];
+  private pairTimers: ReturnType<typeof setTimeout>[] = [];
+  private static readonly IN_RANGE = [
+    "2A:07:98:22:05:BD -52 AB Shutter3",
+    "F4:12:FA:3C:08:91 -74 UNKNOWN",
+  ];
+  private static readonly CONFIRM_AFTER_MS = 4_000;
   /** The remote falls asleep after a while, as the AB Shutter3 does —
    * so "Disconnected" and Reconnect can be seen. */
   private static readonly REMOTE_SLEEP_MS = 45_000;
@@ -57,6 +71,9 @@ export class SimulatedLoggerTransport implements BikitTransport {
   private remoteState() {
     if (this.settings.REMOTE_ENABLE !== "1") return "OFF";
     if (!this.remoteAvailable()) return "BLOCKED";
+    if (this.pairing === "scan") return "PAIRING";
+    if (this.pairing === "select") return "SELECTING";
+    if (this.pairing === "confirm") return "CONFIRMING";
     if (this.remoteConnecting) return "CONNECTING";
     if (!this.remotePaired) return "UNPAIRED";
     return this.remoteConnected ? "CONNECTED" : "DISCONNECTED";
@@ -75,19 +92,35 @@ export class SimulatedLoggerTransport implements BikitTransport {
     ];
   }
 
+  /** The firmware's finishRemotePair: the scan stops, the reason is told,
+   * and a saved remote is looked for again. */
+  private finishPair(reason: string, ...before: string[]) {
+    for (const t of this.pairTimers) clearTimeout(t);
+    this.pairTimers = [];
+    this.pairing = null;
+    this.send(...before, `REMOTE_PAIR_END ${reason}`, `REMOTE_STATE ${this.remoteState()}`);
+    if (reason !== "COMPLETE" && this.remotePaired && this.remoteAvailable())
+      this.scheduleConnect();
+  }
+
   /** The saved remote links, a moment later, and later falls asleep. */
   private scheduleConnect(ms = 1500) {
     if (this.remoteTimer) clearTimeout(this.remoteTimer);
     this.remoteTimer = setTimeout(() => {
       this.remoteConnecting = false;
-      if (!this.remotePaired || !this.remoteAvailable()) return;
+      if (!this.remotePaired || !this.remoteAvailable() || this.pairing) return;
       this.remoteConnected = true;
       this.send("REMOTE_CONNECTED 1", "REMOTE_BATTERY 99", "REMOTE_STATE CONNECTED");
-      this.remoteTimer = setTimeout(() => {
-        this.remoteConnected = false;
-        this.send("REMOTE_CONNECTED 0", "REMOTE_BATTERY -1", "REMOTE_STATE DISCONNECTED");
-      }, SimulatedLoggerTransport.REMOTE_SLEEP_MS);
+      this.scheduleSleep();
     }, ms);
+  }
+
+  private scheduleSleep() {
+    if (this.remoteTimer) clearTimeout(this.remoteTimer);
+    this.remoteTimer = setTimeout(() => {
+      this.remoteConnected = false;
+      this.send("REMOTE_CONNECTED 0", "REMOTE_BATTERY -1", "REMOTE_STATE DISCONNECTED");
+    }, SimulatedLoggerTransport.REMOTE_SLEEP_MS);
   }
 
   /** After a change: notify what moved, as the firmware does. */
@@ -102,6 +135,13 @@ export class SimulatedLoggerTransport implements BikitTransport {
         lines.push("REMOTE_CONNECTED 0", "REMOTE_BATTERY -1");
       this.remoteConnected = false;
       this.remoteConnecting = false;
+      if (this.pairing) {
+        for (const t of this.pairTimers) clearTimeout(t);
+        this.pairTimers = [];
+        this.pairing = null;
+        // With a space, as the firmware words it.
+        lines.push("REMOTE_PAIR_END ABORTED POLICY");
+      }
       if (wasAvailable) lines.push(`REMOTE_STATE ${this.remoteState()}`);
       if (lines.length) setTimeout(() => this.send(...lines), this.delayMs);
       return;
@@ -114,15 +154,25 @@ export class SimulatedLoggerTransport implements BikitTransport {
     if (!this.remoteConnected && this.remotePaired) this.scheduleConnect();
   }
 
-  /** REMOTE <action> (firmware V21.2.4's list, 2026-12-03): REMOTE_OK,
-   * then the notifications. BIND and UNPAIR go whatever the policy, as on
-   * the firmware; RECONNECT needs the remote available. */
+  /** REMOTE <action> (firmware V21.3.3, 2026-12-03): REMOTE_OK, then the
+   * notifications. While a pairing runs, only STATUS, LIST, SELECT and
+   * CANCEL are taken (the firmware's "[REMOTE PAIR] BUSY"). */
   private answerRemote(action: string, arg: string) {
     const ok = (word: string, ...after: string[]) =>
-      this.send(`REMOTE_OK ${word}`, ...after);
+      this.send(word === "SELECT" ? `REMOTE_OK SELECT ${arg}` : `REMOTE_OK ${word}`, ...after);
+    if (this.pairing && !["STATUS", "LIST", "SELECT", "CANCEL"].includes(action))
+      return this.send("ERROR PAIR_BUSY");
     switch (action) {
       case "STATUS":
         return this.send(...this.remoteStatusLines(), "REMOTE_END");
+      case "LIST":
+        return this.send(
+          ...this.pairCandidates.map((c, i) => {
+            const [mac, rssi, ...name] = c.split(" ");
+            return `REMOTE_FOUND ${i + 1} ${rssi} ${mac} ${name.join(" ")}`;
+          }),
+          "REMOTE_LIST_END",
+        );
       case "ON":
       case "OFF": {
         const was = this.remoteAvailable();
@@ -131,22 +181,70 @@ export class SimulatedLoggerTransport implements BikitTransport {
         if (this.remoteAvailable() !== was) this.updateRemote(was);
         return;
       }
-      case "BIND": {
-        const hex = arg.replace(/:/g, "").toUpperCase();
-        if (!/^[0-9A-F]{12}$/.test(hex)) return this.send("ERROR INVALID_MAC");
-        if (this.remotePaired) return this.send("ERROR UNPAIR_FIRST");
-        const mac = hex.match(/../g)!.join(":");
-        this.remotePaired = { mac };
-        const available = this.remoteAvailable();
-        this.remoteConnecting = available;
-        ok(
-          "BIND",
-          "REMOTE_PAIRED 1",
-          "REMOTE_NAME HID remote",
-          `REMOTE_MAC ${mac}`,
-          `REMOTE_STATE ${this.remoteState()}`,
+      case "PAIR": {
+        if (this.settings.REMOTE_ENABLE !== "1") return this.send("ERROR REMOTE_OFF");
+        if (!this.remoteAvailable()) return this.send("ERROR REMOTE_BLOCKED");
+        // The saved remote is let go for the scan, and kept saved unless
+        // another is confirmed.
+        if (this.remoteTimer) clearTimeout(this.remoteTimer);
+        const drop = this.remoteConnected ? ["REMOTE_CONNECTED 0", "REMOTE_BATTERY -1"] : [];
+        this.remoteConnected = false;
+        this.remoteConnecting = false;
+        this.pairing = "scan";
+        this.pairCandidates = [];
+        ok("PAIR", ...drop, "REMOTE_STATE PAIRING");
+        SimulatedLoggerTransport.IN_RANGE.forEach((c, i) =>
+          this.pairTimers.push(
+            setTimeout(() => this.pairCandidates.push(c), 1200 + i * 1400),
+          ),
         );
-        if (available) this.scheduleConnect(1800);
+        // The scan ends: nothing found, or the list is fixed for choosing.
+        this.pairTimers.push(
+          setTimeout(() => {
+            if (!this.pairCandidates.length) return this.finishPair("DISCOVERY_EXPIRED");
+            this.pairing = "select";
+            this.send("REMOTE_STATE SELECTING");
+            this.pairTimers.push(
+              setTimeout(() => this.finishPair("SELECTION_EXPIRED"), this.pairMs.SELECTING),
+            );
+          }, this.pairMs.PAIRING),
+        );
+        return;
+      }
+      case "CANCEL":
+        if (!this.pairing) return this.send("ERROR NOT_ACTIVE");
+        this.send("REMOTE_OK CANCEL");
+        return this.finishPair("CANCELLED");
+      case "SELECT": {
+        const n = Number(arg);
+        const candidate = this.pairCandidates[n - 1];
+        if (this.pairing !== "scan" && this.pairing !== "select")
+          return this.send("ERROR NOT_ACTIVE_OR_BUSY");
+        if (!Number.isInteger(n) || !candidate) return this.send("ERROR INVALID_ID");
+        for (const t of this.pairTimers) clearTimeout(t);
+        this.pairTimers = [];
+        this.pairing = "confirm";
+        ok("SELECT", "REMOTE_STATE CONFIRMING");
+        const mac = candidate.split(" ")[0];
+        this.pairTimers.push(
+          setTimeout(() => {
+            this.remotePaired = { mac };
+            this.remoteConnected = true;
+            this.finishPair(
+              "COMPLETE",
+              "REMOTE_PAIRED 1",
+              "REMOTE_NAME HID remote",
+              `REMOTE_MAC ${mac}`,
+              "REMOTE_CONNECTED 1",
+              "REMOTE_BATTERY 99",
+            );
+            this.scheduleSleep();
+          }, SimulatedLoggerTransport.CONFIRM_AFTER_MS),
+          setTimeout(
+            () => this.finishPair("CONFIRMATION_EXPIRED"),
+            this.pairMs.CONFIRMING,
+          ),
+        );
         return;
       }
       case "UNPAIR":
@@ -178,7 +276,11 @@ export class SimulatedLoggerTransport implements BikitTransport {
     }
   }
 
-  constructor(private readonly delayMs = 250) {}
+  /** `pairMs`: the pairing's windows, shorter in tests. */
+  constructor(
+    private readonly delayMs = 250,
+    private readonly pairMs: Record<keyof typeof REMOTE_PAIR_WINDOWS_MS, number> = REMOTE_PAIR_WINDOWS_MS,
+  ) {}
 
   connect() {
     return new Promise<{ name: string }>((resolve) =>
@@ -189,6 +291,7 @@ export class SimulatedLoggerTransport implements BikitTransport {
   disconnect() {
     this.stopSag();
     if (this.remoteTimer) clearTimeout(this.remoteTimer);
+    for (const t of this.pairTimers) clearTimeout(t);
     for (const d of [...this.disconnects]) d();
   }
 
