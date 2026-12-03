@@ -157,22 +157,26 @@ const en = {
       startStop: "Start / Stop",
       appBluetooth: "App Bluetooth",
       calibration: "Calibration",
-      /** The remote's pairing panel (REMOTE STATUS / PAIR / SELECT /
-       * UNPAIR / RECONNECT, 2026-12-03). */
+      /** The remote's panel (REMOTE STATUS / BIND / UNPAIR / RECONNECT,
+       * firmware V21.2.4, 2026-12-03). */
       pairing: {
         title: "BLE Remote",
         badge: {
           unpaired: "Not paired",
-          pairing: "Searching",
           connecting: "Connecting",
           connected: "Connected",
           disconnected: "Disconnected",
         },
         unpairedText: "Pair a Bluetooth remote to control your BIKIT device.",
         pair: "Pair remote",
-        searching: "Looking for remotes… Press a button on the remote to wake it up.",
-        keepSaved: "The saved remote stays paired until you pick another.",
-        select: "Select",
+        macLabel: "Remote's MAC address",
+        macHint:
+          "Six pairs of characters, as AA:BB:CC:DD:EE:FF. The logger then looks for that remote and connects to it.",
+        macHintReplace:
+          "The current remote is unpaired first, and the logger then looks for the new one.",
+        macInvalid: "That is not a MAC address. Use the format AA:BB:CC:DD:EE:FF.",
+        bind: "Pair",
+        mac: "MAC",
         cancel: "Cancel",
         unnamed: "Unnamed remote",
         connectingTo: (name: string): string => `Connecting to ${name}…`,
@@ -331,16 +335,20 @@ const pt: typeof en = {
         title: "Comando BLE",
         badge: {
           unpaired: "Não emparelhado",
-          pairing: "A procurar",
           connecting: "A ligar",
           connected: "Ligado",
           disconnected: "Desligado",
         },
         unpairedText: "Emparelha um comando Bluetooth para controlar o teu BIKIT.",
         pair: "Emparelhar comando",
-        searching: "À procura de comandos… Prime um botão do comando para o acordar.",
-        keepSaved: "O comando guardado continua emparelhado até escolheres outro.",
-        select: "Selecionar",
+        macLabel: "Endereço MAC do comando",
+        macHint:
+          "Seis pares de caracteres, como AA:BB:CC:DD:EE:FF. O logger procura depois esse comando e liga-se a ele.",
+        macHintReplace:
+          "O comando atual é desemparelhado primeiro, e o logger procura depois o novo.",
+        macInvalid: "Isso não é um endereço MAC. Usa o formato AA:BB:CC:DD:EE:FF.",
+        bind: "Emparelhar",
+        mac: "MAC",
         cancel: "Cancelar",
         unnamed: "Comando sem nome",
         connectingTo: (name) => `A ligar a ${name}…`,

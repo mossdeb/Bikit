@@ -40,24 +40,14 @@ export class SimulatedLoggerTransport implements BikitTransport {
    * being so — sent as the firmware's notifications. */
   private remoteConnected = false;
   private remoteTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The pairing commands (2026-12-03): the saved remote (one to start
-   * with, as on the bench), and the scan REMOTE PAIR runs. Two remotes are
-   * "in range": the saved one and another, found a moment apart. */
-  private remotePaired: { name: string; mac: string } | null = {
-    name: "AB Shutter3",
-    mac: "2A:07:98:22:05:BD",
-  };
-  private remotePairing = false;
+  /** The remote commands (firmware V21.2.4's list, 2026-12-03): the bound
+   * remote, by MAC — one to start with, as on the bench. The firmware does
+   * not read the remote's name: it says "HID remote" for any. */
+  private remotePaired: { mac: string } | null = { mac: "2A:07:98:22:05:BD" };
   private remoteConnecting = false;
-  private remoteFound: string[] = [];
-  private pairTimers: ReturnType<typeof setTimeout>[] = [];
   /** The remote falls asleep after a while, as the AB Shutter3 does —
    * so "Disconnected" and Reconnect can be seen. */
   private static readonly REMOTE_SLEEP_MS = 45_000;
-  private static readonly IN_RANGE = [
-    "REMOTE_FOUND 1 -52 2A:07:98:22:05:BD AB Shutter3",
-    "REMOTE_FOUND 2 -74 F4:12:FA:3C:08:91 BT Remote",
-  ];
 
   private remoteAvailable() {
     const s = this.settings;
@@ -67,7 +57,6 @@ export class SimulatedLoggerTransport implements BikitTransport {
   private remoteState() {
     if (this.settings.REMOTE_ENABLE !== "1") return "OFF";
     if (!this.remoteAvailable()) return "BLOCKED";
-    if (this.remotePairing) return "PAIRING";
     if (this.remoteConnecting) return "CONNECTING";
     if (!this.remotePaired) return "UNPAIRED";
     return this.remoteConnected ? "CONNECTED" : "DISCONNECTED";
@@ -81,16 +70,9 @@ export class SimulatedLoggerTransport implements BikitTransport {
       `REMOTE_PAIRED ${p ? 1 : 0}`,
       `REMOTE_CONNECTED ${this.remoteConnected ? 1 : 0}`,
       `REMOTE_BATTERY ${this.remoteConnected ? 99 : -1}`,
-      `REMOTE_NAME ${p?.name ?? "-"}`,
-      `REMOTE_MAC ${p?.mac ?? "-"}`,
+      `REMOTE_NAME ${p ? "HID remote" : "NONE"}`,
+      `REMOTE_MAC ${p?.mac ?? "NONE"}`,
     ];
-  }
-
-  private stopPairing() {
-    for (const t of this.pairTimers) clearTimeout(t);
-    this.pairTimers = [];
-    this.remotePairing = false;
-    this.remoteFound = [];
   }
 
   /** The saved remote links, a moment later, and later falls asleep. */
@@ -120,7 +102,6 @@ export class SimulatedLoggerTransport implements BikitTransport {
         lines.push("REMOTE_CONNECTED 0", "REMOTE_BATTERY -1");
       this.remoteConnected = false;
       this.remoteConnecting = false;
-      this.stopPairing();
       if (wasAvailable) lines.push(`REMOTE_STATE ${this.remoteState()}`);
       if (lines.length) setTimeout(() => this.send(...lines), this.delayMs);
       return;
@@ -133,15 +114,15 @@ export class SimulatedLoggerTransport implements BikitTransport {
     if (!this.remoteConnected && this.remotePaired) this.scheduleConnect();
   }
 
-  /** REMOTE <action> (2026-12-03): REMOTE_OK, then the notifications. */
+  /** REMOTE <action> (firmware V21.2.4's list, 2026-12-03): REMOTE_OK,
+   * then the notifications. BIND and UNPAIR go whatever the policy, as on
+   * the firmware; RECONNECT needs the remote available. */
   private answerRemote(action: string, arg: string) {
     const ok = (word: string, ...after: string[]) =>
-      this.send(word === "SELECT" ? `REMOTE_OK SELECT ${arg}` : `REMOTE_OK ${word}`, ...after);
+      this.send(`REMOTE_OK ${word}`, ...after);
     switch (action) {
       case "STATUS":
         return this.send(...this.remoteStatusLines(), "REMOTE_END");
-      case "LIST":
-        return this.send(...this.remoteFound, "REMOTE_LIST_END");
       case "ON":
       case "OFF": {
         const was = this.remoteAvailable();
@@ -150,61 +131,27 @@ export class SimulatedLoggerTransport implements BikitTransport {
         if (this.remoteAvailable() !== was) this.updateRemote(was);
         return;
       }
-    }
-    if (this.settings.REMOTE_ENABLE !== "1") return this.send("ERROR REMOTE_OFF");
-    if (!this.remoteAvailable()) return this.send("ERROR REMOTE_BLOCKED");
-    switch (action) {
-      case "PAIR": {
-        // The saved remote stays until another is selected (Replace).
-        this.stopPairing();
-        if (this.remoteTimer) clearTimeout(this.remoteTimer);
-        if (this.remoteConnected)
-          this.send("REMOTE_CONNECTED 0", "REMOTE_BATTERY -1");
-        this.remoteConnected = false;
-        this.remoteConnecting = false;
-        this.remotePairing = true;
-        ok("PAIR", "REMOTE_STATE PAIRING");
-        SimulatedLoggerTransport.IN_RANGE.forEach((line, i) =>
-          this.pairTimers.push(
-            setTimeout(() => {
-              this.remoteFound.push(line);
-              this.send(line);
-            }, 1200 + i * 1400),
-          ),
+      case "BIND": {
+        const hex = arg.replace(/:/g, "").toUpperCase();
+        if (!/^[0-9A-F]{12}$/.test(hex)) return this.send("ERROR INVALID_MAC");
+        if (this.remotePaired) return this.send("ERROR UNPAIR_FIRST");
+        const mac = hex.match(/../g)!.join(":");
+        this.remotePaired = { mac };
+        const available = this.remoteAvailable();
+        this.remoteConnecting = available;
+        ok(
+          "BIND",
+          "REMOTE_PAIRED 1",
+          "REMOTE_NAME HID remote",
+          `REMOTE_MAC ${mac}`,
+          `REMOTE_STATE ${this.remoteState()}`,
         );
-        return;
-      }
-      case "CANCEL":
-        if (!this.remotePairing) return this.send("ERROR REMOTE_NOT_PAIRING");
-        this.stopPairing();
-        ok("CANCEL", `REMOTE_STATE ${this.remoteState()}`);
-        if (this.remotePaired) this.scheduleConnect();
-        return;
-      case "SELECT": {
-        const line = this.remoteFound.find((l) => l.split(/\s+/)[1] === arg);
-        if (!this.remotePairing) return this.send("ERROR REMOTE_NOT_PAIRING");
-        if (!line) return this.send("ERROR REMOTE_NOT_FOUND");
-        const [, , , mac = "", ...name] = line.split(/\s+/);
-        this.stopPairing();
-        this.remotePaired = { name: name.join(" ") || "-", mac };
-        this.remoteConnecting = true;
-        ok("SELECT", "REMOTE_STATE CONNECTING");
-        setTimeout(
-          () =>
-            this.send(
-              "REMOTE_PAIRED 1",
-              `REMOTE_NAME ${this.remotePaired?.name ?? "-"}`,
-              `REMOTE_MAC ${mac}`,
-            ),
-          this.delayMs,
-        );
-        this.scheduleConnect(1800);
+        if (available) this.scheduleConnect(1800);
         return;
       }
       case "UNPAIR":
         if (!this.remotePaired) return this.send("ERROR REMOTE_NOT_PAIRED");
         if (this.remoteTimer) clearTimeout(this.remoteTimer);
-        this.stopPairing();
         this.remotePaired = null;
         this.remoteConnected = false;
         this.remoteConnecting = false;
@@ -213,11 +160,13 @@ export class SimulatedLoggerTransport implements BikitTransport {
           "REMOTE_CONNECTED 0",
           "REMOTE_BATTERY -1",
           "REMOTE_PAIRED 0",
-          "REMOTE_NAME -",
-          "REMOTE_MAC -",
-          "REMOTE_STATE UNPAIRED",
+          "REMOTE_NAME NONE",
+          "REMOTE_MAC NONE",
+          `REMOTE_STATE ${this.remoteState()}`,
         );
       case "RECONNECT":
+        if (this.settings.REMOTE_ENABLE !== "1") return this.send("ERROR REMOTE_OFF");
+        if (!this.remoteAvailable()) return this.send("ERROR REMOTE_BLOCKED");
         if (!this.remotePaired) return this.send("ERROR REMOTE_NOT_PAIRED");
         if (this.remoteConnected) return ok("RECONNECT");
         this.remoteConnecting = true;
@@ -240,7 +189,6 @@ export class SimulatedLoggerTransport implements BikitTransport {
   disconnect() {
     this.stopSag();
     if (this.remoteTimer) clearTimeout(this.remoteTimer);
-    this.stopPairing();
     for (const d of [...this.disconnects]) d();
   }
 
