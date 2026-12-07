@@ -384,6 +384,9 @@ const en = {
         `${name ? `"${name}"` : "A setup of this bike"} already has these values. Change at least one to make a new setup.`,
       sessionNotFound: "Session not found.",
       noResponse: "No response.",
+      /** The request itself failed (network, a page older than the
+       * deploy): nothing was answered, so nothing is known saved. */
+      requestFailed: "Could not reach the server. Reload the page and try again.",
     },
   },
 
@@ -771,6 +774,7 @@ const pt: typeof en = {
         `${name ? `O setup "${name}"` : "Um setup desta bicicleta"} já tem estes valores. Muda pelo menos um para criar um setup novo.`,
       sessionNotFound: "Sessão não encontrada.",
       noResponse: "Sem resposta.",
+      requestFailed: "Não foi possível falar com o servidor. Recarrega a página e tenta outra vez.",
     },
   },
 

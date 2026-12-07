@@ -342,26 +342,36 @@ export function ImuSessionSetup({
     if (busy) return;
     setBusy(true);
     setError(null);
-    const result = bikeSetup
-      ? await updateImuBikeSetup({
-          bikeId: bikeSetup.bikeId,
-          rowIds: bikeSetup.rowIds,
-          values: fromDraft(draft),
-          note: draftNote,
-          name: draftName,
-        })
-      : bikeId
-        ? await createImuBikeSetup({
-            bikeId,
+    // A request that throws (the network, a page older than the deploy)
+    // must still let the button go: it sat on "A guardar…" for good
+    // (2026-12-07).
+    let result: Awaited<ReturnType<typeof createImuBikeSetup>>;
+    try {
+      result = bikeSetup
+        ? await updateImuBikeSetup({
+            bikeId: bikeSetup.bikeId,
+            rowIds: bikeSetup.rowIds,
             values: fromDraft(draft),
             note: draftNote,
             name: draftName,
           })
-        : await saveImuSessionSetup({
-            sessionId,
-            values: fromDraft(draft),
-            note: draftNote,
-          });
+        : bikeId
+          ? await createImuBikeSetup({
+              bikeId,
+              values: fromDraft(draft),
+              note: draftNote,
+              name: draftName,
+            })
+          : await saveImuSessionSetup({
+              sessionId,
+              values: fromDraft(draft),
+              note: draftNote,
+            });
+    } catch {
+      setBusy(false);
+      setError(dict.report.setup.errors.requestFailed);
+      return;
+    }
     setBusy(false);
     if (result.status === "error") {
       setError(result.message);
@@ -387,10 +397,17 @@ export function ImuSessionSetup({
     if (busy || !bikeSetup) return;
     setBusy(true);
     setError(null);
-    const result = await deleteImuBikeSetup({
-      bikeId: bikeSetup.bikeId,
-      rowIds: bikeSetup.rowIds,
-    });
+    let result: Awaited<ReturnType<typeof deleteImuBikeSetup>>;
+    try {
+      result = await deleteImuBikeSetup({
+        bikeId: bikeSetup.bikeId,
+        rowIds: bikeSetup.rowIds,
+      });
+    } catch {
+      setBusy(false);
+      setError(dict.report.setup.errors.requestFailed);
+      return;
+    }
     setBusy(false);
     if (result.status === "error") {
       setError(result.message);
