@@ -57,6 +57,7 @@ import {
   REMOTE_PAIR_WINDOWS_MS,
 } from "@/lib/bikit-ble/protocol";
 import { BikitPinForm, useBikitLink } from "@/components/use-bikit-link";
+import { useAdminUi } from "@/components/admin-ui";
 
 /**
  * The Logger area (2026-11-08): connect to the logger, see it in the header
@@ -528,6 +529,8 @@ function LoggerSettings({
 }) {
   const t = useProDict().logger.settings;
   const config = connected && state.kind === "ready" ? state.config : null;
+  /** The bench-test card is a tool for the owner: Dev info only. */
+  const adminUi = useAdminUi();
   /** A firmware with the remote works REMOTE_AVAILABLE out from the
    * suspension's switches, so a change to them is read back — quietly: the
    * sensor's own SET_OK already counted, and the remote's lock follows the
@@ -664,6 +667,21 @@ function LoggerSettings({
                   throw new Error(t.connectivity.syncError(describe(e)));
                 }
               }}
+            />
+          </SettingsCard>
+        )}
+        {/* Calibration's bench tests (2026-12-07): a temporary flag,
+            CAL_BENCH, kept on the SD card. In the Dev info view only;
+            hidden once a CONFIG without the key says the firmware lacks
+            it. A refused SET (ERROR STORAGE_FAILED) leaves the switch on
+            the value last confirmed. */}
+        {adminUi && (config === null || config.calBench !== null) && (
+          <SettingsCard title={t.calBench.title}>
+            <ToggleRow
+              label={t.calBench.label}
+              hint={(on) => (on === true ? t.calBench.on : t.calBench.off)}
+              value={config ? config.calBench : null}
+              onSave={(on) => save("CAL_BENCH", on ? "1" : "0")}
             />
           </SettingsCard>
         )}

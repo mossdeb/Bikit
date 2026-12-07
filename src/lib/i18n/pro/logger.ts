@@ -122,6 +122,13 @@ const en = {
       shockOn: "The shock sensor is read and recorded in every session.",
       shockOff: "The shock sensor is neither read nor recorded.",
     },
+    /** Calibration's bench tests (CAL_BENCH, 2026-12-07), temporary. */
+    calBench: {
+      title: "Calibration",
+      label: "Bench test mode",
+      on: "On: the logger runs the calibration in bench-test mode.",
+      off: "Off: the calibration runs as usual.",
+    },
     /** The Bluetooth remote (REMOTE_ENABLE / REMOTE_AVAILABLE, 2026-11-26). */
     connectivity: {
       title: "Connectivity",
@@ -334,6 +341,12 @@ const pt: typeof en = {
       shock: "Sensor do amortecedor",
       shockOn: "O sensor do amortecedor é lido e gravado em todas as sessões.",
       shockOff: "O sensor do amortecedor não é lido nem gravado.",
+    },
+    calBench: {
+      title: "Calibração",
+      label: "Modo de teste de bancada",
+      on: "Ligado: o logger faz a calibração em modo de teste de bancada.",
+      off: "Desligado: a calibração funciona como habitualmente.",
     },
     connectivity: {
       title: "Conectividade",

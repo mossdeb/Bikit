@@ -122,6 +122,10 @@ export interface BikitDeviceConfig {
    * values come as notifications (see BikitRemoteLive). Null: not sent. */
   remoteConnected: boolean | null;
   remoteBattery: number | null;
+  /** CAL_BENCH (2026-12-07): a temporary flag for bench tests of the
+   * calibration, off by default, kept on the SD card. Null: this firmware
+   * does not have it (CONFIG_END without the key). */
+  calBench: boolean | null;
 }
 
 export type BikitSensorType = "LINEAR" | "INFRARED";
@@ -142,6 +146,7 @@ export function emptyDeviceConfig(): BikitDeviceConfig {
     remoteAvailable: null,
     remoteConnected: null,
     remoteBattery: null,
+    calBench: null,
   };
 }
 
@@ -155,7 +160,8 @@ export type BikitConfigKey =
   | "SHOCK_ENABLED"
   | "LINEAR_TYPE"
   | "SHOCK_TYPE"
-  | "REMOTE_ENABLE";
+  | "REMOTE_ENABLE"
+  | "CAL_BENCH";
 
 /** A sensor type as SET sends it, and back. */
 export const SENSOR_TYPE_VALUE: Record<BikitSensorType, string> = {
@@ -180,7 +186,8 @@ function applyConfigLine(
     case "LINEAR_ENABLED":
     case "SHOCK_ENABLED":
     case "REMOTE_ENABLE":
-    case "REMOTE_AVAILABLE": {
+    case "REMOTE_AVAILABLE":
+    case "CAL_BENCH": {
       const on = v === "1" || v === "ON" ? true : v === "0" || v === "OFF" ? false : null;
       if (on === null) return;
       if (key === "AUTO_STOP") config.autoStop = on;
@@ -189,6 +196,7 @@ function applyConfigLine(
       else if (key === "LINEAR_ENABLED") config.forkEnabled = on;
       else if (key === "REMOTE_ENABLE") config.remoteEnabled = on;
       else if (key === "REMOTE_AVAILABLE") config.remoteAvailable = on;
+      else if (key === "CAL_BENCH") config.calBench = on;
       else config.shockEnabled = on;
       return;
     }

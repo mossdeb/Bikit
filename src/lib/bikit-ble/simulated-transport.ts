@@ -31,6 +31,8 @@ export class SimulatedLoggerTransport implements BikitTransport {
     // The Bluetooth remote's preference (2026-11-26). REMOTE_AVAILABLE is
     // not stored: CONFIG works it out, as the firmware does.
     REMOTE_ENABLE: "1",
+    // The calibration's bench-test flag (2026-12-07), off by default.
+    CAL_BENCH: "0",
   };
 
   private readonly bornAt = Date.now();
@@ -385,7 +387,8 @@ export class SimulatedLoggerTransport implements BikitTransport {
             k === "SHOCK_ENABLED" ||
             k === "LINEAR_TYPE" ||
             k === "SHOCK_TYPE" ||
-            k === "REMOTE_ENABLE") &&
+            k === "REMOTE_ENABLE" ||
+            k === "CAL_BENCH") &&
             (v === "0" || v === "1")) ||
           (k === "SLEEP_MIN" && ["5", "10", "15"].includes(v)) ||
           (k === "VEHICLE" && (v === "BICYCLE" || v === "MOTORCYCLE"));

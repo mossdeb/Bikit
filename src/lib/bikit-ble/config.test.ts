@@ -44,6 +44,7 @@ describe("CONFIG / SET", () => {
       remoteAvailable: false,
       remoteConnected: null,
       remoteBattery: null,
+      calBench: false,
     });
   });
 
@@ -269,7 +270,21 @@ describe("CONFIG / SET", () => {
       remoteAvailable: null,
       remoteConnected: null,
       remoteBattery: null,
+      calBench: null,
     });
+  });
+
+  it("reads, stores and keeps the bench-test flag, and none on older firmware", async () => {
+    const device = await BikitDevice.connect(new SimulatedLoggerTransport(0));
+    expect((await device.readConfig())?.calBench).toBe(false);
+    expect((await device.setConfig("CAL_BENCH", "1")).calBench).toBe(true);
+    expect((await device.readConfig())?.calBench).toBe(true);
+    const full = await BikitDevice.connect(scripted({ SET: ["ERROR STORAGE_FAILED"] }));
+    await expect(full.setConfig("CAL_BENCH", "1")).rejects.toThrow("guardar a definição");
+    const older = await BikitDevice.connect(
+      scripted({ CONFIG: ["CONFIG AUTO_STOP 1", "CONFIG_END"] }),
+    );
+    expect((await older.readConfig())?.calBench).toBeNull();
   });
 
   it("stores a value and reads it back", async () => {
