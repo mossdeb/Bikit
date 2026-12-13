@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { format } from "date-fns";
+import { pt as datePt } from "date-fns/locale";
 import { Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -170,6 +172,18 @@ const formatBytes = (n: number, locale: Locale) =>
 const SESSIONS_PAGE = 15;
 
 const sessionLabel = (id: number) => `S${String(id).padStart(4, "0")}`;
+
+/** When a listed recording began, short: "13 dez, 14:32" — the year only
+ * when it is not this one, as the sessions list writes dates (date-fns,
+ * formatDate). In the reader's own time zone. */
+const formatRecordedAt = (ms: number, locale: Locale) =>
+  format(
+    ms,
+    new Date(ms).getFullYear() === new Date().getFullYear()
+      ? "d MMM, HH:mm"
+      : "d MMM yyyy, HH:mm",
+    locale === "pt" ? { locale: datePt } : undefined,
+  );
 
 export function BikitDeviceImport({
   userId,
@@ -801,6 +815,13 @@ export function BikitDeviceImport({
                         <span className="font-semibold tabular-nums">
                           {sessionLabel(entry.id)}
                         </span>
+                        {/* The recording's date, when the firmware lists it
+                            (2026-12-13); older firmware sends none. */}
+                        {entry.startedAtMs != null && (
+                          <span className="truncate text-sm tabular-nums">
+                            {formatRecordedAt(entry.startedAtMs, locale)}
+                          </span>
+                        )}
                         <span className="text-sm text-muted-foreground tabular-nums">
                           {formatBytes(entry.sizeBytes, locale)}
                         </span>

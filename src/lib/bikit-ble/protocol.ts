@@ -435,6 +435,46 @@ export function parseLiveSag(line: string): BikitLiveSag | null {
 export interface BikitSessionEntry {
   id: number;
   sizeBytes: number;
+  /** When the recording began (the file header's start_unix_ms), when the
+   * firmware lists it (2026-12-13) and the logger's clock was set. */
+  startedAtMs?: number;
+}
+
+/** Recordings dated before this are a clock never set, not a ride — the
+ * same floor the .BKT reader uses (recordingStartMs). */
+const EARLIEST_LISTED_MS = Date.UTC(2025, 0, 1);
+
+/**
+ * `SESSION <id> <bytes> [<start>]`. The start is optional: firmware before
+ * 2026-12-13 sends two fields, and a logger whose clock was never set sends
+ * 0. It is the header's start_unix_ms; a value in seconds is taken too.
+ * A start that cannot be a ride (before 2025, or a day or more ahead of
+ * `now`) is left out rather than shown wrong.
+ */
+export function parseSessionLine(
+  line: string,
+  now = Date.now(),
+): BikitSessionEntry | null {
+  const [head, id, size, start] = line.trim().split(/\s+/);
+  if (head !== "SESSION") return null;
+  const entry: BikitSessionEntry = { id: Number(id), sizeBytes: Number(size) };
+  if (
+    !Number.isInteger(entry.id) ||
+    !Number.isFinite(entry.sizeBytes) ||
+    entry.sizeBytes < 0
+  )
+    return null;
+  if (start && /^\d+$/.test(start)) {
+    let ms = Number(start);
+    if (ms < 1e11) ms *= 1000; // seconds, not milliseconds
+    if (
+      Number.isSafeInteger(ms) &&
+      ms >= EARLIEST_LISTED_MS &&
+      ms <= now + 24 * 3600 * 1000
+    )
+      entry.startedAtMs = ms;
+  }
+  return entry;
 }
 
 export interface TransferProgress {
@@ -979,7 +1019,7 @@ export class BikitDevice {
   }
 
   /**
-   * `LIST_BEGIN <n>`, then `SESSION <id> <bytes>` per session, then
+   * `LIST_BEGIN <n>`, then `SESSION <id> <bytes> [<start>]` per session, then
    * `LIST_END`. The device only lists files whose size is a whole number of
    * 4096-byte blocks, so what comes back is already the importable set.
    *
@@ -1051,10 +1091,8 @@ export class BikitDevice {
           return;
         }
         if (message.startsWith("SESSION ")) {
-          const [, id, size] = message.split(/\s+/);
-          const entry = { id: Number(id), sizeBytes: Number(size) };
-          if (Number.isFinite(entry.id) && Number.isFinite(entry.sizeBytes))
-            entries.push(entry);
+          const entry = parseSessionLine(message);
+          if (entry) entries.push(entry);
           armSilence();
           maybeCompleteByCount();
           return;

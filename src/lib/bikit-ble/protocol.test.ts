@@ -4,6 +4,7 @@ import {
   BikitDevice,
   BikitDeviceError,
   describeDeviceMessage,
+  parseSessionLine,
 } from "./protocol";
 import type { BikitTransport, ControlWriteMode } from "./transport";
 
@@ -22,7 +23,7 @@ class FakeLogger implements BikitTransport {
   readonly written: { command: string; mode: ControlWriteMode }[] = [];
 
   file = new Uint8Array(0);
-  sessions: { id: number; size: number }[] = [];
+  sessions: { id: number; size: number; start?: string }[] = [];
   payload = 240;
   window = 1440;
   ackWriteDelayMs = 0;
@@ -133,7 +134,8 @@ class FakeLogger implements BikitTransport {
     } else if (head === "SESSIONS") {
       if (this.busy) return this.notify(`BUSY ${this.busy}`);
       this.notify(`LIST_BEGIN ${this.sessions.length}`);
-      for (const s of this.sessions) this.notify(`SESSION ${s.id} ${s.size}`);
+      for (const s of this.sessions)
+        this.notify(`SESSION ${s.id} ${s.size}${s.start ? ` ${s.start}` : ""}`);
       if (!this.dropListEnd) this.notify("LIST_END");
     } else if (head === "GET") {
       if (this.busy) return this.notify(`BUSY ${this.busy}`);
@@ -634,5 +636,50 @@ describe("describeDeviceMessage", () => {
     expect(describeDeviceMessage("TRANSFER_CANCELLED 48 2880")).toMatch(
       /cancelada/,
     );
+  });
+});
+
+describe("parseSessionLine (the recording's date, 2026-12-13)", () => {
+  const now = Date.UTC(2026, 11, 13, 12);
+  const at = Date.UTC(2026, 11, 13, 9, 30);
+
+  it("reads the two fields older firmware sends, with no date", () => {
+    expect(parseSessionLine("SESSION 405 172032", now)).toEqual({
+      id: 405,
+      sizeBytes: 172032,
+    });
+  });
+
+  it("reads the start in milliseconds, and in seconds", () => {
+    expect(parseSessionLine(`SESSION 405 172032 ${at}`, now)?.startedAtMs).toBe(at);
+    expect(
+      parseSessionLine(`SESSION 405 172032 ${at / 1000}`, now)?.startedAtMs,
+    ).toBe(at);
+  });
+
+  it("leaves out a clock never set, or one running ahead", () => {
+    for (const start of ["0", "123456", String(now + 2 * 86_400_000), "x"])
+      expect(
+        parseSessionLine(`SESSION 405 172032 ${start}`, now),
+      ).toEqual({ id: 405, sizeBytes: 172032 });
+  });
+
+  it("refuses a line that is not a session", () => {
+    expect(parseSessionLine("LIST_END", now)).toBeNull();
+    expect(parseSessionLine("SESSION abc 10", now)).toBeNull();
+  });
+
+  it("carries the date through listSessions, beside sessions without one", async () => {
+    const logger = new FakeLogger();
+    const recent = Date.now() - 3_600_000;
+    logger.sessions = [
+      { id: 2, size: 4096, start: String(recent) },
+      { id: 1, size: 4096 },
+    ];
+    const device = await BikitDevice.connect(logger);
+    expect(await device.listSessions()).toEqual([
+      { id: 2, sizeBytes: 4096, startedAtMs: recent },
+      { id: 1, sizeBytes: 4096 },
+    ]);
   });
 });
