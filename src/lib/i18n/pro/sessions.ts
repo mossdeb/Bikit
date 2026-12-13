@@ -31,6 +31,9 @@ const en = {
     deleteTitle: "Delete group?",
     deleteDescription: (name: string): string =>
       `"${name}" has no sessions. The group will no longer exist.`,
+    /** A group with sessions: they go with it, files and all. */
+    deleteWithSessionsDescription: (name: string, count: number): string =>
+      `"${name}" and its ${count === 1 ? "session" : `${count} sessions`}, original files included, will no longer exist. There is no way to bring them back.`,
     deleteAria: (name: string): string => `Delete the group ${name}`,
     empty: "No sessions in this group.",
   },
@@ -150,6 +153,8 @@ const pt: typeof en = {
     deleteTitle: "Apagar grupo?",
     deleteDescription: (name) =>
       `"${name}" não tem sessões. O grupo deixa de existir.`,
+    deleteWithSessionsDescription: (name, count) =>
+      `"${name}" e ${count === 1 ? "a sessão" : `as ${count} sessões`} que tem, com os ficheiros originais, deixam de existir. Não há forma de os repor.`,
     deleteAria: (name) => `Apagar o grupo ${name}`,
     empty: "Sem sessões neste grupo.",
   },

@@ -48,8 +48,10 @@ function writeOpen(key: string, open: boolean) {
  * whole point: a list of forty recordings across eight outings is eight
  * lines, and the one you came for opens.
  *
- * An EMPTY group shows a trash can instead of a fold: groups are never swept
- * when their last session goes, so the rider closes the day by hand.
+ * A real group carries a trash can beside its fold: groups are never swept
+ * when their last session goes, so the rider closes the day by hand — and
+ * since 2026-12-13 a group with sessions can go with them, after a
+ * confirmation that says how many.
  */
 export function ImuSessionGroupSection({
   storageKey,
@@ -62,7 +64,7 @@ export function ImuSessionGroupSection({
   storageKey: string;
   title: string;
   count: number;
-  /** Set for a real, empty group: the trash can deletes it. */
+  /** Set for a real group: the trash can deletes it, sessions included. */
   deletableGroup?: { id: string; name: string };
   children: ReactNode;
 }) {
@@ -107,19 +109,26 @@ export function ImuSessionGroupSection({
             </span>
           )}
         </button>
-        {deletableGroup && count === 0 && (
+        {deletableGroup && (
           <ConfirmActionButton
             title={t.sessions.group.deleteTitle}
-            description={t.sessions.group.deleteDescription(
-              deletableGroup.name,
-            )}
+            description={
+              count === 0
+                ? t.sessions.group.deleteDescription(deletableGroup.name)
+                : t.sessions.group.deleteWithSessionsDescription(
+                    deletableGroup.name,
+                    count,
+                  )
+            }
             confirmLabel={t.common.delete}
             cancelLabel={t.common.cancel}
             triggerAriaLabel={t.sessions.group.deleteAria(deletableGroup.name)}
             triggerClassName="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
             triggerContent={<Trash2 className="size-4" />}
             action={async () => {
-              const result = await deleteImuSessionGroup(deletableGroup.id);
+              const result = await deleteImuSessionGroup(deletableGroup.id, {
+                withSessions: count > 0,
+              });
               if (result.status === "error") setError(result.message);
               else router.refresh();
             }}

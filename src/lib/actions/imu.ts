@@ -357,29 +357,71 @@ async function resolveGroup(
 }
 
 /**
- * Deletes an EMPTY group. Groups are never swept when their last session
- * goes — the rider decides — and a group with sessions refuses: the
- * sessions would be orphaned silently, and "move them first" is the honest
- * answer.
+ * Deletes a group. Groups are never swept when their last session goes —
+ * the rider decides. A group with sessions refuses unless `withSessions`
+ * says the rider confirmed losing them (2026-12-13): then every session of
+ * the group goes the way `deleteImuSession` takes one — rows first, then
+ * the files — and the group last, so a failure leaves the group standing
+ * with whatever is left in it, never sessions orphaned out of sight.
  */
 export async function deleteImuSessionGroup(
   groupId: string,
+  options: { withSessions?: boolean } = {},
 ): Promise<ImuActionResult> {
   const caller = await labCaller();
   if (caller.status === "error") return caller;
+  const { supabase, userId, t } = caller;
 
-  const { count } = await caller.supabase
+  const { data: group } = await supabase
+    .from("imu_session_groups")
+    .select("id")
+    .eq("id", groupId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (!group)
+    return { status: "error", message: t.sessions.actions.groupNotFound };
+
+  const { data: sessions, error: readError } = await supabase
     .from("imu_sessions")
-    .select("id", { count: "exact", head: true })
+    .select("id, storage_path")
     .eq("group_id", groupId)
-    .eq("user_id", caller.userId);
-  if (count && count > 0)
-    return {
-      status: "error",
-      message: caller.t.sessions.actions.groupHasSessions,
-    };
+    .eq("user_id", userId);
+  if (readError) return { status: "error", message: readError.message };
 
-  const { error } = await caller.supabase
+  if (sessions && sessions.length > 0) {
+    if (!options.withSessions)
+      return { status: "error", message: t.sessions.actions.groupHasSessions };
+
+    const { error: rowError } = await supabase
+      .from("imu_sessions")
+      .delete()
+      .in(
+        "id",
+        sessions.map((s) => s.id),
+      )
+      .eq("user_id", userId);
+    if (rowError) return { status: "error", message: rowError.message };
+
+    const { error: fileError } = await supabase.storage
+      .from("imu-sessions")
+      .remove(sessions.map((s) => s.storage_path));
+    // The rows are gone; undeleted files are orphans, reported and not
+    // swallowed. The group still goes: it is empty now.
+    if (fileError) {
+      await supabase
+        .from("imu_session_groups")
+        .delete()
+        .eq("id", groupId)
+        .eq("user_id", userId);
+      revalidatePath("/pro");
+      return {
+        status: "error",
+        message: t.sessions.actions.deletedButFileStayed(fileError.message),
+      };
+    }
+  }
+
+  const { error } = await supabase
     .from("imu_session_groups")
     .delete()
     .eq("id", groupId)
