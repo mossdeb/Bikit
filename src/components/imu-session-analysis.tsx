@@ -2866,7 +2866,14 @@ export function ImuSessionAnalysis({
           // rough sections, came in. The phone keeps three loose columns.
           <div className="border-t border-border px-5 pt-5 pb-5 sm:border-0 sm:px-6 sm:pt-0 lg:pb-6">
             <div className="sm:overflow-hidden sm:rounded-[14px] sm:border sm:border-border sm:bg-card">
-              <div className="grid grid-cols-3 gap-x-3 gap-y-6 sm:grid-cols-6 sm:gap-px sm:bg-border">
+              <div
+                className={cn(
+                  "grid grid-cols-3 gap-x-3 gap-y-6 sm:gap-px sm:bg-border",
+                  summary.maxSpeedKmh != null
+                    ? "sm:grid-cols-4 sm:max-md:*:last:col-span-2 md:grid-cols-7 lg:max-[1120px]:grid-cols-4 lg:max-[1120px]:*:last:col-span-2"
+                    : "sm:grid-cols-6",
+                )}
+              >
                 {/* "High G" (by request, 2026-10-26): the high-g sensor's
                   peak when it caught a harder hit than the main IMU reads
                   — its figure, alone, no note. Without one (firmware
@@ -2883,6 +2890,21 @@ export function ImuSessionAnalysis({
                         : `${proNumber(summary.maxG, locale, 2)} G`
                   }
                 />
+                {/* Top speed back in the strip (by request, 2026-12-14),
+                  only with a GPS track: the same figure the Rider dial
+                  ends at, so the two never disagree. Seven tiles need
+                  ~80px each ("Acidentado" and its mark are 79px), so
+                  where the box is narrower — below md, and from lg to
+                  1120px where the corner takes a column — they sit 4 + 3
+                  with the last one spanning two cells, so no empty cell
+                  shows the divider colour. */}
+                {summary.maxSpeedKmh != null && (
+                  <CompactStat
+                    Icon={StatGaugeIcon}
+                    label={t.resume.maxSpeed}
+                    value={`${proNumber(summary.maxSpeedKmh, locale, 1)} km/h`}
+                  />
+                )}
                 <CompactStat
                   Icon={StatImpactIcon}
                   label={t.resume.impacts}
