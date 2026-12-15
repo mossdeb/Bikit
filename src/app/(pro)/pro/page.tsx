@@ -319,10 +319,8 @@ export default async function ImuLabPage() {
                   <ImuSessionGroupSection
                     key={group.id}
                     storageKey={group.id}
-                    title={t.sessions.list.groupHeading(
-                      group.name,
-                      formatGroupDay(group.day, locale),
-                    )}
+                    title={group.name}
+                    day={formatGroupDay(group.day, locale)}
                     count={list.length}
                     deletableGroup={{ id: group.id, name: group.name }}
                   >

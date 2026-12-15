@@ -18,10 +18,6 @@ const en = {
       "No sessions yet. Connect the device or import a .BKT file to get started.",
     /** A card's first line when the session rode on no registered bike. */
     noBike: "No bike",
-    /** A group's header line: "Fonte Ferrea · 9/6/26", after a folder mark
-     * that says "group" (2026-12-15, the word went). The day is already
-     * formatted (formatGroupDay). */
-    groupHeading: (name: string, day: string): string => `${name} · ${day}`,
     /** The header over the sessions that sit under no group. */
     ungrouped: "No group",
   },
@@ -169,7 +165,6 @@ const pt: typeof en = {
     empty:
       "Ainda não há sessões. Ligue o dispositivo ou importe um ficheiro .BKT para começar.",
     noBike: "Sem bicicleta",
-    groupHeading: (name, day) => `${name} · ${day}`,
     ungrouped: "Sem grupo",
   },
   group: {

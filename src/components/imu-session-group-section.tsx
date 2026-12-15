@@ -79,6 +79,7 @@ function FolderIcon({ className }: { className?: string }) {
 export function ImuSessionGroupSection({
   storageKey,
   title,
+  day,
   count,
   deletableGroup,
   children,
@@ -86,6 +87,9 @@ export function ImuSessionGroupSection({
   /** Stable per group; the fold state is remembered under it. */
   storageKey: string;
   title: string;
+  /** The group's day, already formatted — after the name in the regular
+   * weight (by request, 2026-12-15). */
+  day?: string;
   count: number;
   /** Set for a real, empty group: the trash can deletes it. */
   deletableGroup?: { id: string; name: string };
@@ -119,6 +123,7 @@ export function ImuSessionGroupSection({
             )}
             <span className="truncate font-display text-xl font-semibold">
               {title}
+              {day && <span className="font-normal"> · {day}</span>}
             </span>
           </span>
           {count > 0 && (
