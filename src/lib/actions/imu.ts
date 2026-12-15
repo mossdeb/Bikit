@@ -357,71 +357,29 @@ async function resolveGroup(
 }
 
 /**
- * Deletes a group. Groups are never swept when their last session goes —
- * the rider decides. A group with sessions refuses unless `withSessions`
- * says the rider confirmed losing them (2026-12-13): then every session of
- * the group goes the way `deleteImuSession` takes one — rows first, then
- * the files — and the group last, so a failure leaves the group standing
- * with whatever is left in it, never sessions orphaned out of sight.
+ * Deletes an EMPTY group. Groups are never swept when their last session
+ * goes — the rider decides — and a group with sessions refuses: the
+ * sessions would be orphaned silently, and "move them first" is the honest
+ * answer.
  */
 export async function deleteImuSessionGroup(
   groupId: string,
-  options: { withSessions?: boolean } = {},
 ): Promise<ImuActionResult> {
   const caller = await labCaller();
   if (caller.status === "error") return caller;
-  const { supabase, userId, t } = caller;
 
-  const { data: group } = await supabase
-    .from("imu_session_groups")
-    .select("id")
-    .eq("id", groupId)
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (!group)
-    return { status: "error", message: t.sessions.actions.groupNotFound };
-
-  const { data: sessions, error: readError } = await supabase
+  const { count } = await caller.supabase
     .from("imu_sessions")
-    .select("id, storage_path")
+    .select("id", { count: "exact", head: true })
     .eq("group_id", groupId)
-    .eq("user_id", userId);
-  if (readError) return { status: "error", message: readError.message };
+    .eq("user_id", caller.userId);
+  if (count && count > 0)
+    return {
+      status: "error",
+      message: caller.t.sessions.actions.groupHasSessions,
+    };
 
-  if (sessions && sessions.length > 0) {
-    if (!options.withSessions)
-      return { status: "error", message: t.sessions.actions.groupHasSessions };
-
-    const { error: rowError } = await supabase
-      .from("imu_sessions")
-      .delete()
-      .in(
-        "id",
-        sessions.map((s) => s.id),
-      )
-      .eq("user_id", userId);
-    if (rowError) return { status: "error", message: rowError.message };
-
-    const { error: fileError } = await supabase.storage
-      .from("imu-sessions")
-      .remove(sessions.map((s) => s.storage_path));
-    // The rows are gone; undeleted files are orphans, reported and not
-    // swallowed. The group still goes: it is empty now.
-    if (fileError) {
-      await supabase
-        .from("imu_session_groups")
-        .delete()
-        .eq("id", groupId)
-        .eq("user_id", userId);
-      revalidatePath("/pro");
-      return {
-        status: "error",
-        message: t.sessions.actions.deletedButFileStayed(fileError.message),
-      };
-    }
-  }
-
-  const { error } = await supabase
+  const { error } = await caller.supabase
     .from("imu_session_groups")
     .delete()
     .eq("id", groupId)
@@ -508,6 +466,109 @@ export async function deleteImuSession(
   }
 
   revalidatePath("/pro");
+  return { status: "ok" };
+}
+
+/** At most this many sessions in one multi-select action: a list's worth,
+ * and a bound on what one request can be asked to do. */
+const BULK_LIMIT = 500;
+
+/** The caller's own sessions among `ids`, with their files. Ids that are
+ * not the caller's are left out, never touched. */
+async function ownSessions(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+  ids: string[],
+) {
+  const unique = [...new Set(ids)].slice(0, BULK_LIMIT);
+  if (unique.length === 0) return { data: [], error: null };
+  return supabase
+    .from("imu_sessions")
+    .select("id, storage_path")
+    .in("id", unique)
+    .eq("user_id", userId);
+}
+
+/**
+ * Moves the selected sessions into a group — an existing one, a new one, or
+ * none (the list's multi-select, 2026-12-15). Only the caller's own
+ * sessions move. Groups left empty stay, as they do when a session is moved
+ * one at a time: the rider closes the day by hand.
+ */
+export async function moveImuSessionsToGroup(input: {
+  sessionIds: string[];
+  group: ImuSessionGroupRef;
+}): Promise<ImuActionResult> {
+  const caller = await labCaller();
+  if (caller.status === "error") return caller;
+  const { supabase, userId, t } = caller;
+
+  const { data: sessions, error: readError } = await ownSessions(
+    supabase,
+    userId,
+    input.sessionIds,
+  );
+  if (readError) return { status: "error", message: readError.message };
+  if (!sessions || sessions.length === 0)
+    return { status: "error", message: t.sessions.actions.sessionNotFound };
+
+  const group = await resolveGroup(supabase, userId, input.group, t);
+  if (group.status === "error") return group;
+
+  const { error } = await supabase
+    .from("imu_sessions")
+    .update({ group_id: group.id })
+    .in(
+      "id",
+      sessions.map((s) => s.id),
+    )
+    .eq("user_id", userId);
+  if (error) return { status: "error", message: error.message };
+
+  revalidatePath("/pro");
+  return { status: "ok" };
+}
+
+/**
+ * Deletes the selected sessions (the list's multi-select, 2026-12-15) the
+ * way `deleteImuSession` takes one: the rows first, then the files, each
+ * write's error read. Only the caller's own sessions go.
+ */
+export async function deleteImuSessions(
+  sessionIds: string[],
+): Promise<ImuActionResult> {
+  const caller = await labCaller();
+  if (caller.status === "error") return caller;
+  const { supabase, userId, t } = caller;
+
+  const { data: sessions, error: readError } = await ownSessions(
+    supabase,
+    userId,
+    sessionIds,
+  );
+  if (readError) return { status: "error", message: readError.message };
+  if (!sessions || sessions.length === 0)
+    return { status: "error", message: t.sessions.actions.sessionNotFound };
+
+  const { error: rowError } = await supabase
+    .from("imu_sessions")
+    .delete()
+    .in(
+      "id",
+      sessions.map((s) => s.id),
+    )
+    .eq("user_id", userId);
+  if (rowError) return { status: "error", message: rowError.message };
+
+  const { error: fileError } = await supabase.storage
+    .from("imu-sessions")
+    .remove(sessions.map((s) => s.storage_path));
+  revalidatePath("/pro");
+  if (fileError)
+    return {
+      status: "error",
+      message: t.sessions.actions.deletedButFileStayed(fileError.message),
+    };
   return { status: "ok" };
 }
 

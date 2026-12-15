@@ -42,16 +42,39 @@ function writeOpen(key: string, open: boolean) {
   for (const listener of listeners) listener();
 }
 
+/** A folder — supplied art (2026-12-15), in `currentColor`. The stroke is
+ * 8 in the 104-wide box, not the file's 4: drawn at 22px that paints about
+ * 1.7px, the weight of the semibold title beside it, where 4 left a
+ * hairline. `overflow-visible` keeps the half of the stroke that falls
+ * outside the box. */
+function FolderIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 104 91"
+      fill="none"
+      className={cn("overflow-visible", className)}
+      aria-hidden="true"
+    >
+      <path
+        d="M56.8149 11.4888C56.8149 6.24827 52.5666 2 47.3261 2H11.4887C6.24825 2 2 6.24825 2 11.4887V78.7325C2 83.973 6.24825 88.2212 11.4887 88.2212H92.5113C97.7517 88.2212 102 83.973 102 78.7325V29.6706C102 24.4301 97.7517 20.1819 92.5113 20.1819H65.508C60.7069 20.1819 56.8149 16.2898 56.8149 11.4888Z"
+        stroke="currentColor"
+        strokeWidth="8"
+        strokeMiterlimit="10"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 /**
  * One group of the sessions list: a header that names the outing — "Group ·
  * Fonte Ferrea · 9/6/26" — with the cards folded under it. The fold is the
  * whole point: a list of forty recordings across eight outings is eight
  * lines, and the one you came for opens.
  *
- * A real group carries a trash can beside its fold: groups are never swept
- * when their last session goes, so the rider closes the day by hand — and
- * since 2026-12-13 a group with sessions can go with them, after a
- * confirmation that says how many.
+ * An EMPTY group shows a trash can instead of a fold: groups are never swept
+ * when their last session goes, so the rider closes the day by hand.
  */
 export function ImuSessionGroupSection({
   storageKey,
@@ -64,7 +87,7 @@ export function ImuSessionGroupSection({
   storageKey: string;
   title: string;
   count: number;
-  /** Set for a real group: the trash can deletes it, sessions included. */
+  /** Set for a real, empty group: the trash can deletes it. */
   deletableGroup?: { id: string; name: string };
   children: ReactNode;
 }) {
@@ -88,8 +111,15 @@ export function ImuSessionGroupSection({
           disabled={count === 0}
           className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 py-2 text-left disabled:cursor-default"
         >
-          <span className="truncate font-display text-xl font-semibold">
-            {title}
+          <span className="flex min-w-0 items-center gap-2.5">
+            {/* A real group's mark, in place of the word "Group" (by
+                request, 2026-12-15); "No group" has none. */}
+            {deletableGroup && (
+              <FolderIcon className="h-[19px] w-[22px] shrink-0" />
+            )}
+            <span className="truncate font-display text-xl font-semibold">
+              {title}
+            </span>
           </span>
           {count > 0 && (
             <span className="flex shrink-0 items-center gap-3">
@@ -109,26 +139,19 @@ export function ImuSessionGroupSection({
             </span>
           )}
         </button>
-        {deletableGroup && (
+        {deletableGroup && count === 0 && (
           <ConfirmActionButton
             title={t.sessions.group.deleteTitle}
-            description={
-              count === 0
-                ? t.sessions.group.deleteDescription(deletableGroup.name)
-                : t.sessions.group.deleteWithSessionsDescription(
-                    deletableGroup.name,
-                    count,
-                  )
-            }
+            description={t.sessions.group.deleteDescription(
+              deletableGroup.name,
+            )}
             confirmLabel={t.common.delete}
             cancelLabel={t.common.cancel}
             triggerAriaLabel={t.sessions.group.deleteAria(deletableGroup.name)}
             triggerClassName="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
             triggerContent={<Trash2 className="size-4" />}
             action={async () => {
-              const result = await deleteImuSessionGroup(deletableGroup.id, {
-                withSessions: count > 0,
-              });
+              const result = await deleteImuSessionGroup(deletableGroup.id);
               if (result.status === "error") setError(result.message);
               else router.refresh();
             }}

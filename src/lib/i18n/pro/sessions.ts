@@ -18,10 +18,10 @@ const en = {
       "No sessions yet. Connect the device or import a .BKT file to get started.",
     /** A card's first line when the session rode on no registered bike. */
     noBike: "No bike",
-    /** A group's header line: "Group · Fonte Ferrea · 9/6/26". The day is
-     * already formatted (formatGroupDay). */
-    groupHeading: (name: string, day: string): string =>
-      `Group · ${name} · ${day}`,
+    /** A group's header line: "Fonte Ferrea · 9/6/26", after a folder mark
+     * that says "group" (2026-12-15, the word went). The day is already
+     * formatted (formatGroupDay). */
+    groupHeading: (name: string, day: string): string => `${name} · ${day}`,
     /** The header over the sessions that sit under no group. */
     ungrouped: "No group",
   },
@@ -31,11 +31,34 @@ const en = {
     deleteTitle: "Delete group?",
     deleteDescription: (name: string): string =>
       `"${name}" has no sessions. The group will no longer exist.`,
-    /** A group with sessions: they go with it, files and all. */
-    deleteWithSessionsDescription: (name: string, count: number): string =>
-      `"${name}" and its ${count === 1 ? "session" : `${count} sessions`}, original files included, will no longer exist. There is no way to bring them back.`,
     deleteAria: (name: string): string => `Delete the group ${name}`,
     empty: "No sessions in this group.",
+  },
+  /** The list's multi-select (2026-12-15): a switch in the header, a box on
+   * every card, and a bar with what can be done to the chosen ones. */
+  select: {
+    start: "Select sessions",
+    stop: "Stop selecting",
+    count: (n: number): string =>
+      n === 0 ? "None selected" : n === 1 ? "1 selected" : `${n} selected`,
+    toggle: (name: string): string => `Select the session ${name}`,
+    all: "Select all",
+    none: "Clear",
+    moveGroup: "Change group",
+    /** The group select's first line: nothing chosen yet, so Save waits. */
+    pickGroup: "Choose a group…",
+    moveTitle: "Change group",
+    moveDescription: (n: number): string =>
+      n === 1
+        ? "The selected session moves to the group you choose."
+        : `The ${n} selected sessions move to the group you choose.`,
+    delete: "Delete",
+    deleteTitle: (n: number): string =>
+      n === 1 ? "Delete 1 session?" : `Delete ${n} sessions?`,
+    deleteDescription: (n: number): string =>
+      n === 1
+        ? "The selected session and its original file will no longer exist. There is no way to bring them back."
+        : `The ${n} selected sessions and their original files will no longer exist. There is no way to bring them back.`,
   },
   /** Deleting a session — the list's trash can and the settings dialog's
    * foot ask the same question. */
@@ -146,17 +169,41 @@ const pt: typeof en = {
     empty:
       "Ainda não há sessões. Ligue o dispositivo ou importe um ficheiro .BKT para começar.",
     noBike: "Sem bicicleta",
-    groupHeading: (name, day) => `Grupo · ${name} · ${day}`,
+    groupHeading: (name, day) => `${name} · ${day}`,
     ungrouped: "Sem grupo",
   },
   group: {
     deleteTitle: "Apagar grupo?",
     deleteDescription: (name) =>
       `"${name}" não tem sessões. O grupo deixa de existir.`,
-    deleteWithSessionsDescription: (name, count) =>
-      `"${name}" e ${count === 1 ? "a sessão" : `as ${count} sessões`} que tem, com os ficheiros originais, deixam de existir. Não há forma de os repor.`,
     deleteAria: (name) => `Apagar o grupo ${name}`,
     empty: "Sem sessões neste grupo.",
+  },
+  select: {
+    start: "Selecionar sessões",
+    stop: "Terminar seleção",
+    count: (n) =>
+      n === 0
+        ? "Nenhuma selecionada"
+        : n === 1
+          ? "1 selecionada"
+          : `${n} selecionadas`,
+    toggle: (name) => `Selecionar a sessão ${name}`,
+    all: "Selecionar todas",
+    none: "Limpar",
+    moveGroup: "Alterar grupo",
+    pickGroup: "Escolhe um grupo…",
+    moveTitle: "Alterar grupo",
+    moveDescription: (n) =>
+      n === 1
+        ? "A sessão selecionada passa para o grupo que escolheres."
+        : `As ${n} sessões selecionadas passam para o grupo que escolheres.`,
+    delete: "Apagar",
+    deleteTitle: (n) => (n === 1 ? "Apagar 1 sessão?" : `Apagar ${n} sessões?`),
+    deleteDescription: (n) =>
+      n === 1
+        ? "A sessão selecionada e o ficheiro original deixam de existir. Não há forma de os repor."
+        : `As ${n} sessões selecionadas e os ficheiros originais deixam de existir. Não há forma de os repor.`,
   },
   deleteSession: {
     title: "Apagar sessão?",

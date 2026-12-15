@@ -23,6 +23,11 @@ import { ImuSessionThumb } from "@/components/imu-session-thumb";
 import { isTrackIndex } from "@/lib/imu/snapshot";
 import { AdminOnly } from "@/components/admin-ui";
 import { FinishFlag } from "@/components/imu-session-track";
+import {
+  SessionSelectOverlay,
+  SessionSelectToggle,
+  SessionSelectionProvider,
+} from "@/components/imu-session-selection";
 
 /**
  * Lab: IMU session analysis. Not linked from anywhere; `notFound` for anyone
@@ -224,7 +229,7 @@ export default async function ImuLabPage() {
             )}
           </p>
           {/* Above the covering link, so the trash can is clickable. */}
-          <div className="pointer-events-auto absolute -top-2 -right-2 z-10">
+          <div className="pointer-events-auto absolute -top-2 -right-2 z-10 group-data-[selecting]/select:hidden">
             <ImuSessionDeleteButton
               sessionId={session.id}
               name={session.name}
@@ -235,6 +240,9 @@ export default async function ImuLabPage() {
             2026-10-26), at half the card's padding from its top, foot and right
             edge (2026-10-27). From `sm`: a phone's card has no room beside the
             words. Not without GPS. */}
+        {/* While selecting, a click on the card joins or leaves the
+            selection instead of opening it (2026-12-15). */}
+        <SessionSelectOverlay sessionId={session.id} name={session.name} />
         {outline && (
           <ImuSessionThumb
             outline={outline}
@@ -246,83 +254,101 @@ export default async function ImuLabPage() {
   }
 
   const hasGroups = (groups ?? []).length > 0;
+  const groupOptions = (groups ?? []).map(({ id, name, day }) => ({
+    id,
+    name,
+    day,
+  }));
+  // The list's order, for "select all": the groups' sessions, then the rest.
+  const listedIds = hasGroups
+    ? [
+        ...(groups ?? []).flatMap((g) =>
+          (byGroup.get(g.id) ?? []).map((s) => s.id),
+        ),
+        ...ungrouped.map((s) => s.id),
+      ]
+    : ungrouped.map((s) => s.id);
 
   return (
     // 15px of side margin on a phone, the same exception the session page
     // makes: the two are one screen to whoever is using the lab, and a list
     // that stepped in 5px from the page it opens would read as a seam.
-    <div className="-mx-5 px-[15px] pt-4 sm:mx-0 sm:px-0 sm:pt-8">
-      {/* The lab's dot grid on the page background, for as long as this
+    <SessionSelectionProvider allIds={listedIds} groups={groupOptions}>
+      <div className="-mx-5 px-[15px] pt-4 sm:mx-0 sm:px-0 sm:pt-8">
+        {/* The lab's dot grid on the page background, for as long as this
           page is mounted. Renders nothing of its own. */}
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          {/* "Sessions" and not "IMU sessions": the lockup above it already
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            {/* "Sessions" and not "IMU sessions": the lockup above it already
               says which lab this is, and the page was naming itself twice. */}
-          <h1 className="font-display text-[32px] leading-tight font-bold">
-            {t.sessions.list.title}
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {t.sessions.list.subtitle}
-          </p>
+            <h1 className="font-display text-[32px] leading-tight font-bold">
+              {t.sessions.list.title}
+            </h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {t.sessions.list.subtitle}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            {(sessions ?? []).length > 0 && <SessionSelectToggle />}
+            <ImuSessionImport
+              userId={userId}
+              bikes={(bikes ?? []).map(({ id, name }) => ({ id, name }))}
+              groups={groupOptions}
+              riderDefault={riderDefault}
+              riders={riderNames(sessions ?? [])}
+            />
+          </div>
         </div>
-        <ImuSessionImport
-          userId={userId}
-          bikes={(bikes ?? []).map(({ id, name }) => ({ id, name }))}
-          groups={(groups ?? []).map(({ id, name, day }) => ({
-            id,
-            name,
-            day,
-          }))}
-          riderDefault={riderDefault}
-          riders={riderNames(sessions ?? [])}
-        />
+
+        <div
+          className={cn(
+            "mt-6 pb-10 group-data-[selecting]/select:pb-36",
+            hasGroups ? "space-y-6" : "space-y-[22px]",
+          )}
+        >
+          {(sessions ?? []).length === 0 && !hasGroups && (
+            <p className="rounded-xl border border-dashed border-border px-5 py-8 text-center text-sm text-muted-foreground">
+              {t.sessions.list.empty}
+            </p>
+          )}
+
+          {hasGroups
+            ? (groups ?? []).map((group) => {
+                const list = byGroup.get(group.id) ?? [];
+                return (
+                  <ImuSessionGroupSection
+                    key={group.id}
+                    storageKey={group.id}
+                    title={t.sessions.list.groupHeading(
+                      group.name,
+                      formatGroupDay(group.day, locale),
+                    )}
+                    count={list.length}
+                    deletableGroup={{ id: group.id, name: group.name }}
+                  >
+                    {list.map((session) => (
+                      <SessionCard key={session.id} session={session} />
+                    ))}
+                  </ImuSessionGroupSection>
+                );
+              })
+            : ungrouped.map((session) => (
+                <SessionCard key={session.id} session={session} />
+              ))}
+
+          {hasGroups && ungrouped.length > 0 && (
+            <ImuSessionGroupSection
+              storageKey="ungrouped"
+              title={t.sessions.list.ungrouped}
+              count={ungrouped.length}
+            >
+              {ungrouped.map((session) => (
+                <SessionCard key={session.id} session={session} />
+              ))}
+            </ImuSessionGroupSection>
+          )}
+        </div>
       </div>
-
-      <div
-        className={cn("mt-6 pb-10", hasGroups ? "space-y-6" : "space-y-[22px]")}
-      >
-        {(sessions ?? []).length === 0 && !hasGroups && (
-          <p className="rounded-xl border border-dashed border-border px-5 py-8 text-center text-sm text-muted-foreground">
-            {t.sessions.list.empty}
-          </p>
-        )}
-
-        {hasGroups
-          ? (groups ?? []).map((group) => {
-              const list = byGroup.get(group.id) ?? [];
-              return (
-                <ImuSessionGroupSection
-                  key={group.id}
-                  storageKey={group.id}
-                  title={t.sessions.list.groupHeading(
-                    group.name,
-                    formatGroupDay(group.day, locale),
-                  )}
-                  count={list.length}
-                  deletableGroup={{ id: group.id, name: group.name }}
-                >
-                  {list.map((session) => (
-                    <SessionCard key={session.id} session={session} />
-                  ))}
-                </ImuSessionGroupSection>
-              );
-            })
-          : ungrouped.map((session) => (
-              <SessionCard key={session.id} session={session} />
-            ))}
-
-        {hasGroups && ungrouped.length > 0 && (
-          <ImuSessionGroupSection
-            storageKey="ungrouped"
-            title={t.sessions.list.ungrouped}
-            count={ungrouped.length}
-          >
-            {ungrouped.map((session) => (
-              <SessionCard key={session.id} session={session} />
-            ))}
-          </ImuSessionGroupSection>
-        )}
-      </div>
-    </div>
+    </SessionSelectionProvider>
   );
 }
