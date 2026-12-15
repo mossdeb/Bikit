@@ -11,7 +11,6 @@ import { HeaderBackButton } from "@/components/header-back-button";
 import { AppHeader } from "@/components/app-header";
 import { AdminUiProvider, AdminUiToggle } from "@/components/admin-ui";
 import { AppMain } from "@/components/app-main";
-import { PatentPill } from "@/components/site-footer";
 import { ImuLabTexture } from "@/components/imu-lab-texture";
 import { ToastProvider, Toaster } from "@/components/ui/toast";
 import { ActivityRecorder } from "@/components/activity-recorder";
@@ -81,7 +80,6 @@ export default async function ProLayout({
               <HeaderBackButton />
               <BikitLockup pro className="h-8 w-auto sm:hidden" />
               <div className="hidden items-center gap-3 sm:flex">
-                <PatentPill />
                 <AdminUiToggle />
                 <ThemeToggle />
                 <UserMenu
