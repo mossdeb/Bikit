@@ -194,7 +194,18 @@ function SelectionBar({
     <div className="fixed inset-x-4 bottom-24 z-40 mx-auto max-w-2xl rounded-2xl bg-card p-3 shadow-[0_0_24px_rgba(0,0,0,0.12)] sm:bottom-6">
       {error && <p className="px-2 pb-2 text-sm text-destructive">{error}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <span className="px-2 text-sm font-medium tabular-nums">
+        {/* Close: the same as the header's switch, at the bar's own
+            start (by request, 2026-12-15). */}
+        <button
+          type="button"
+          onClick={onDone}
+          aria-label={t.stop}
+          title={t.stop}
+          className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-foreground transition-colors hover:bg-muted"
+        >
+          <X className="size-5" />
+        </button>
+        <span className="pr-2 text-sm font-medium tabular-nums">
           {t.count(n)}
         </span>
         <button
