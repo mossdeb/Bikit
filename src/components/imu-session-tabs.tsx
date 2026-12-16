@@ -47,18 +47,21 @@ export interface TabSector {
 /** The plot column's width, measured: the paths are drawn at one bin per
  * pixel, so they need it. */
 function useWidth<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
+  // A callback ref, not an object one: the plot leaves the page when every
+  // lane is off and a new element comes back with the first lane on. An
+  // effect run once kept watching the old one, whose last report was 0, and
+  // the lanes drew nothing (2026-12-16).
+  const [el, setEl] = useState<T | null>(null);
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
-    const el = ref.current;
     if (!el) return;
     const observer = new ResizeObserver(([entry]) =>
       setWidth(Math.round(entry.contentRect.width)),
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
-  return [ref, width] as const;
+  }, [el]);
+  return [setEl, width] as const;
 }
 
 /** Five evenly spaced times under the plot, the ends included — three on a

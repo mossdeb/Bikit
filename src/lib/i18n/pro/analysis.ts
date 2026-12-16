@@ -270,6 +270,7 @@ const en = {
     eventsHidden: "Events hidden",
     events: "Events",
     eventsOf: (n: number, total: number): string => `${n} of ${total} events`,
+    more: "More",
     showEvents: "Show events",
   },
 
@@ -758,6 +759,7 @@ const pt: typeof en = {
     eventsHidden: "Eventos ocultos",
     events: "Eventos",
     eventsOf: (n, total) => `${n} de ${total} eventos`,
+    more: "Mais",
     showEvents: "Mostrar eventos",
   },
 

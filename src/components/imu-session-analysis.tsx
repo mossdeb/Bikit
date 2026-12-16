@@ -21,6 +21,7 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  Ellipsis,
   Flag,
   Gauge,
   GripVertical,
@@ -1545,15 +1546,7 @@ export function ImuSessionAnalysis({
   // lanes stack, so it opens on six where the overview opens on one.
   const [telSeriesChoice, setTelSeries] = useState<Set<SeriesId> | null>(null);
   const telSeries: Set<SeriesId> =
-    telSeriesChoice ??
-    new Set<SeriesId>([
-      "gforce",
-      "ax",
-      "roughness",
-      "lean",
-      "speed",
-      "altitude",
-    ]);
+    telSeriesChoice ?? new Set<SeriesId>(TEL_PILL_IDS);
   /** The optional panels beside the plot — the dashboard and the map, each
    * behind its own switch on the Telemetria heading row. Per session, like
    * the filters: which panels are up is a way of looking, not a setting. */
@@ -3058,8 +3051,9 @@ export function ImuSessionAnalysis({
     <TabCard
       title={t.telemetry}
       Icon={ImuChartGlyph}
+      className="@container"
       legend={
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 @3xl:hidden">
           {telSeriesDefs.map((def) => (
             <span
               key={def.id}
@@ -3077,8 +3071,31 @@ export function ImuSessionAnalysis({
       }
       controls={
         <>
-          {telMetricsMenu}
-          {eventsMenu}
+          <div className="@3xl:hidden">{telMetricsMenu}</div>
+          <FilterPills
+            className="hidden @3xl:flex"
+            moreLabel={t.menus.more}
+            items={[
+              // The six the tab opens on keep the pills, so a pill never
+              // moves as another is switched; the rest wait under "⋯".
+              ...TEL_PILL_IDS.flatMap((id) =>
+                availableSeriesDefs.filter((def) => def.id === id),
+              ),
+              ...availableSeriesDefs.filter(
+                (def) => !TEL_PILL_IDS.includes(def.id),
+              ),
+            ].map((def) => ({
+              key: def.id,
+              label: def.label,
+              dotColor: def.color,
+              menuColor: def.color,
+              on: telSeries.has(def.id),
+              onToggle: () => toggleTelSeries(def.id),
+            }))}
+          />
+          {/* Its own width: the menu fills whatever holds it, and beside
+              the pills that was the pills' room. */}
+          <div className="shrink-0">{eventsMenu}</div>
         </>
       }
     >
@@ -3200,51 +3217,22 @@ export function ImuSessionAnalysis({
   const kindCount = (kind: string) =>
     kind === HIGHG_KIND ? (data.highG?.length ?? 0) : countOf(kind);
   const eventPills = (
-    <div className="hidden flex-wrap justify-end gap-2 @3xl:flex">
-      {kindDefs.map((def) => {
-        const on = activeKinds.has(def.kind);
-        return (
-          <button
-            key={def.kind}
-            type="button"
-            aria-pressed={on}
-            onClick={() => toggleKind(def.kind)}
-            className={cn(
-              "flex h-8 cursor-pointer items-center gap-2 rounded-full border px-3 text-[13px] font-medium whitespace-nowrap transition-colors",
-              on
-                ? // On reads as the active tab does: the solid pill (by
-                  // request, 2026-12-16 — the grey fill said too little).
-                  "border-transparent bg-foreground text-background"
-                : "border-border text-muted-foreground hover:bg-muted/60",
-            )}
-          >
-            <span
-              aria-hidden
-              className={cn(
-                "size-2 shrink-0 rounded-full",
-                on
-                  ? // High-G's dot is the text colour: on the solid pill
-                    // it takes the pill's text colour instead.
-                    def.kind === HIGHG_KIND
-                    ? "bg-background"
-                    : markClass[def.kind]
-                  : "bg-muted-foreground/40",
-              )}
-            />
-            {t.kinds[def.kind]}
-            <span
-              className={cn(
-                "tabular-nums",
-                on ? "text-background/60" : "text-muted-foreground",
-              )}
-            >
-              {kindCount(def.kind)}
-            </span>
-            {!on && <Plus aria-hidden className="size-3.5" />}
-          </button>
-        );
-      })}
-    </div>
+    <FilterPills
+      className="hidden @3xl:flex"
+      moreLabel={t.menus.more}
+      items={kindDefs.map((def) => ({
+        key: def.kind,
+        label: t.kinds[def.kind],
+        count: kindCount(def.kind),
+        // High-G's mark is the text colour: on the solid pill it takes the
+        // pill's text colour instead.
+        dotClass:
+          def.kind === HIGHG_KIND ? "bg-background" : markClass[def.kind],
+        menuColor: undefined,
+        on: activeKinds.has(def.kind),
+        onToggle: () => toggleKind(def.kind),
+      }))}
+    />
   );
   const eventsBlocks = {
     distribution: (
@@ -5879,6 +5867,113 @@ function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
 const EVENT_CARD_FOOT_BELOW_PX = 600;
 
 /** One row of a filter menu. */
+/** The Telemetria tab's six: what it opens on, and its pills. */
+const TEL_PILL_IDS: SeriesId[] = [
+  "gforce",
+  "ax",
+  "roughness",
+  "lean",
+  "speed",
+  "altitude",
+];
+
+/** No more pills than this on a card's title row (by request, 2026-12-16);
+ * the rest wait in the "⋯" menu after them. */
+const MAX_PILLS = 6;
+
+interface FilterPill {
+  key: string;
+  label: string;
+  count?: number;
+  /** The dot when on: a class (an event's mark) or a colour (a series). */
+  dotClass?: string;
+  dotColor?: string;
+  /** The dot in the "⋯" menu. */
+  menuColor?: string;
+  on: boolean;
+  onToggle: () => void;
+}
+
+/** A filter as pills: on reads as the active tab does, the solid pill; off
+ * is an outline with a "+". Past MAX_PILLS the rest go under "⋯", which
+ * counts how many of them are on. */
+function FilterPills({
+  items,
+  moreLabel,
+  className,
+}: {
+  items: readonly FilterPill[];
+  moreLabel: string;
+  className?: string;
+}) {
+  const shown = items.slice(0, MAX_PILLS);
+  const rest = items.slice(MAX_PILLS);
+  const restOn = rest.filter((item) => item.on).length;
+  return (
+    <div className={cn("flex-wrap justify-end gap-2", className)}>
+      {shown.map((item) => (
+        <button
+          key={item.key}
+          type="button"
+          aria-pressed={item.on}
+          onClick={item.onToggle}
+          className={cn(
+            "flex h-8 cursor-pointer items-center gap-2 rounded-full border px-3 text-[13px] font-medium whitespace-nowrap transition-colors",
+            item.on
+              ? "border-transparent bg-foreground text-background"
+              : "border-border text-muted-foreground hover:bg-muted/60",
+          )}
+        >
+          <span
+            aria-hidden
+            className={cn(
+              "size-2 shrink-0 rounded-full",
+              item.on ? item.dotClass : "bg-muted-foreground/40",
+            )}
+            style={
+              item.on && item.dotColor
+                ? { backgroundColor: item.dotColor }
+                : undefined
+            }
+          />
+          {item.label}
+          {item.count != null && (
+            <span
+              className={cn(
+                "tabular-nums",
+                item.on ? "text-background/60" : "text-muted-foreground",
+              )}
+            >
+              {item.count}
+            </span>
+          )}
+          {!item.on && <Plus aria-hidden className="size-3.5" />}
+        </button>
+      ))}
+      {rest.length > 0 && (
+        <ImuFilterMenu
+          compact
+          label={moreLabel}
+          summary={
+            <>
+              <Ellipsis aria-hidden className="size-4 shrink-0" />
+              {restOn > 0 && <span className="tabular-nums">{restOn}</span>}
+            </>
+          }
+          items={rest.map((item) => ({
+            key: item.key,
+            label:
+              item.count != null ? `${item.label} · ${item.count}` : item.label,
+            color: item.menuColor,
+            checked: item.on,
+            onToggle: item.onToggle,
+          }))}
+        />
+      )}
+    </div>
+  );
+}
+
 interface FilterMenuItem {
   key: string;
   label: string;
@@ -5909,9 +6004,14 @@ interface FilterMenuItem {
 function ImuFilterMenu({
   summary,
   items,
+  compact = false,
+  label,
 }: {
   summary: React.ReactNode;
   items: FilterMenuItem[];
+  /** The pills' "⋯": pill-sized, no chevron, the menu under its right end. */
+  compact?: boolean;
+  label?: string;
 }) {
   return (
     <Popover>
@@ -5922,11 +6022,22 @@ function ImuFilterMenu({
           down onto the plot's head, where they are the only controls in the
           column and want to be found; white is what separates them from the
           page they stand on. */}
-      <PopoverTrigger className="flex h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-full border border-border bg-card px-3.5 text-sm font-medium transition-colors hover:bg-muted">
+      <PopoverTrigger
+        aria-label={label}
+        title={label}
+        className={cn(
+          "flex cursor-pointer items-center rounded-full border border-border bg-card font-medium transition-colors hover:bg-muted",
+          compact
+            ? "h-8 gap-1.5 px-3 text-[13px]"
+            : "h-10 w-full justify-between gap-2 px-3.5 text-sm",
+        )}
+      >
         <span className="flex min-w-0 items-center gap-2 truncate">
           {summary}
         </span>
-        <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+        {!compact && (
+          <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+        )}
       </PopoverTrigger>
       {/* Bounded by the room the anchor actually leaves — Base UI publishes it
           as `--available-height` and `--available-width` on the positioner.
@@ -5935,7 +6046,7 @@ function ImuFilterMenu({
           them. Width: at the shared 280px four of the names lost their tail
           to the ellipsis, so it grows to 320 where there is room. */}
       <PopoverContent
-        align="start"
+        align={compact ? "end" : "start"}
         className="max-h-[var(--available-height)] w-[min(20rem,var(--available-width))] overflow-y-auto overscroll-contain p-1.5"
       >
         {items.map((item) => (
