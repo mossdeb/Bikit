@@ -380,6 +380,16 @@ html.imu-lab-texture body {
     transparent 1px 6px
   );
 }
+/* The same hatch on the events tab's marks (2026-12-16): they are solid
+   colours, light and dark, so the line is a shade of black over any of
+   them rather than the text colour the bands use. */
+.imu-mark-hatch {
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgb(0 0 0 / 0.22) 0 1px,
+    transparent 1px 6px
+  );
+}
 /* Dark carries less, the lab texture's reason exactly: the mix is made
    from --foreground, near-black in one theme and near-white in the other,
    so the same number moves the line in opposite directions. */

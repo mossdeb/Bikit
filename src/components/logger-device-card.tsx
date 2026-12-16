@@ -153,7 +153,7 @@ function BatteryReading({
             fill={fill}
           />
         </svg>
-        <span className="font-display text-[22px] leading-none font-bold tabular-nums">
+        <span className="font-display text-[22px] leading-none font-semibold tabular-nums">
           {p}%
         </span>
       </div>

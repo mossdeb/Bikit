@@ -201,7 +201,7 @@ export default async function AdminPage() {
         {tiles.map((tile) => (
           <div key={tile.label} className="rounded-lg bg-card px-5 py-4">
             <p className="text-xs text-muted-foreground">{tile.label}</p>
-            <p className="mt-1 font-display text-3xl font-bold tabular-nums">
+            <p className="mt-1 font-display text-3xl font-semibold tabular-nums">
               {tile.value}
             </p>
           </div>

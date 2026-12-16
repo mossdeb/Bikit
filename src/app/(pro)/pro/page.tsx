@@ -218,7 +218,7 @@ export default async function ImuLabPage() {
               ink and bold; on the left, since the thumbnail took the card's
               right-hand side (2026-10-26), and at the card's foot, level
               with the thumbnail's (2026-10-27). */}
-          <p className="mt-auto flex items-center gap-1.5 pt-3 text-sm font-bold text-foreground tabular-nums">
+          <p className="mt-auto flex items-center gap-1.5 pt-3 text-sm font-semibold text-foreground tabular-nums">
             <StatStopwatchIcon className="size-4" />
             {formatDurationMillis(
               session.trim_by_track &&

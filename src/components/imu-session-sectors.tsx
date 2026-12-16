@@ -91,7 +91,7 @@ function Kpi({
         <Icon className="size-4 shrink-0 sm:size-5" />
         <span className="truncate">{label}</span>
       </p>
-      <p className="mt-3 font-display text-3xl leading-none font-bold tabular-nums min-[100rem]:text-4xl">
+      <p className="mt-3 font-display text-3xl leading-none font-semibold tabular-nums min-[100rem]:text-[32px]">
         {value}
       </p>
       {note && (
@@ -378,6 +378,7 @@ export function PointSectors({
   currentId,
   renderMap,
   onOpenTelemetry,
+  arrange,
 }: {
   /** This run's crossings: the start, each split, the finish (whole
    * recording's clock). */
@@ -388,6 +389,9 @@ export function PointSectors({
   currentId: string;
   renderMap: (fromMs: number, toMs: number) => ReactNode;
   onOpenTelemetry: (fromMs: number) => void;
+  /** When given, the blocks are handed to it to place (the tab's editable
+   * rows, 2026-12-16) instead of standing in this component's own column. */
+  arrange?: (blocks: Record<string, ReactNode>) => ReactNode;
 }) {
   const w = useProDict().analysis.sectorsTab;
   const locale = useProLocale();
@@ -476,8 +480,8 @@ export function PointSectors({
   const distanceM = curSpeed?.lengthM ?? null;
   const loss = deltas ? deltas[sel] : null;
 
-  return (
-    <div className="space-y-4 sm:space-y-6">
+  const blocks: Record<string, ReactNode> = {
+    kpis: (
       <div className="grid grid-cols-2 gap-3 sm:gap-6 xl:grid-cols-4">
         <Kpi
           Icon={Timer}
@@ -522,207 +526,206 @@ export function PointSectors({
           note={w.potentialNote}
         />
       </div>
-
-      <div className="grid gap-4 sm:gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(320px,429px)]">
-        <section className={card("p-5 sm:p-7")}>
-          <div className="flex flex-wrap items-center gap-3">
-            <h2 className="font-display text-xl font-semibold">{w.byS}</h2>
-            {ready && (
-              <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
-                <span className="text-sm text-muted-foreground">
-                  {w.compareWith}
-                </span>
-                <Popover open={menuOpen} onOpenChange={setMenuOpen}>
-                  <PopoverTrigger className="flex h-9 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2.5 rounded-full border border-border bg-card pr-3.5 pl-4 text-base font-medium transition-colors hover:bg-muted sm:w-[240px] sm:flex-none">
-                    <span className="truncate">
-                      {reference?.label ?? w.perfectRun}
-                    </span>
-                    <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
-                  </PopoverTrigger>
-                  <PopoverContent
-                    align="end"
-                    className="max-h-[var(--available-height)] w-[min(20rem,var(--available-width))] overflow-y-auto p-1.5"
-                  >
-                    {(
-                      [
-                        {
-                          c: { kind: "perfect" },
-                          title: w.perfectRun,
-                          sub: w.perfectNote,
-                        },
-                        {
-                          c: { kind: "best" },
-                          title: w.bestRun,
-                          sub: formatDurationMillis(
-                            ready.result.bestActual.durationMs,
-                          ),
-                        },
-                        ...(previous
-                          ? [
-                              {
-                                c: { kind: "previous" },
-                                title: w.previousRun,
-                                sub: formatDurationMillis(previous.durationMs),
-                              },
-                            ]
-                          : []),
-                      ] as { c: RefChoice; title: string; sub: string }[]
-                    ).map((o) => (
-                      <MenuRow
-                        key={o.c.kind}
-                        on={choice.kind === o.c.kind}
-                        title={o.title}
-                        sub={o.sub}
-                        onClick={() => {
-                          setChoice(o.c);
-                          setMenuOpen(false);
-                        }}
-                      />
-                    ))}
-                    {others.length > 0 && (
-                      <p className="px-2.5 pt-2.5 pb-1 text-xs font-medium text-muted-foreground">
-                        {w.otherRun}
-                      </p>
-                    )}
-                    {others.map((r) => (
-                      <MenuRow
-                        key={r.id}
-                        on={choice.kind === "run" && choice.id === r.id}
-                        title={runName(ready.labels[r.id], locale)}
-                        sub={formatDurationMillis(r.durationMs)}
-                        onClick={() => {
-                          setChoice({ kind: "run", id: r.id });
-                          setMenuOpen(false);
-                        }}
-                      />
-                    ))}
-                  </PopoverContent>
-                </Popover>
-              </div>
-            )}
-          </div>
-
-          {/* The sector picker. */}
-          {/* Each pill as wide as its sector is long (the Figma, 2026-12-16):
-              the bar reads as the run itself, cut at its lines. */}
-          <div
-            className="mt-5 grid gap-2 sm:mt-6"
-            style={{
-              gridTemplateColumns: currentMs
-                .map((ms) => `minmax(44px, ${Math.round(ms)}fr)`)
-                .join(" "),
-            }}
-          >
-            {currentMs.map((_, i) => (
-              <button
-                key={i}
-                type="button"
-                onClick={() => setPicked(i)}
-                aria-pressed={i === sel}
-                className={cn(
-                  "h-11 min-w-0 cursor-pointer rounded-[12px] px-3 text-left text-sm font-medium transition-colors sm:px-4 sm:text-base",
-                  i === sel
-                    ? "bg-foreground text-background"
-                    : "bg-muted hover:bg-muted/70",
-                )}
-              >
-                S{i + 1}
-              </button>
-            ))}
-          </div>
-
-          <div className="mt-5 overflow-x-auto sm:mt-6">
-            <table className="w-full text-sm tabular-nums sm:text-base">
-              <thead>
-                <tr className="border-b border-border text-left text-sm text-muted-foreground">
-                  <th className="pb-3 font-normal">{w.sector}</th>
-                  <th className="pb-3 text-right font-normal">{w.current}</th>
-                  <th className="pb-3 text-right font-normal">
-                    {reference?.label ?? "—"}
-                  </th>
-                  <th className="pb-3 text-right font-normal sm:w-[160px]">
-                    {w.potentialCol} ↓
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {currentMs.map((ms, i) => {
-                  const d = deltas?.[i] ?? null;
-                  return (
-                    <tr
-                      key={i}
-                      onClick={() => setPicked(i)}
-                      className="cursor-pointer border-b border-border transition-colors hover:bg-muted/50"
-                    >
-                      <td className="py-3 sm:py-5">
-                        <span className="flex items-center gap-4 font-medium">
-                          <SectorBadge n={String(i + 1)} on={i === sel} />
-                          <span className="hidden sm:inline">
-                            {w.sectorN(i + 1)}
-                          </span>
-                        </span>
-                      </td>
-                      <td className="py-3 text-right font-medium sm:py-5">
-                        {seconds(ms, locale)}
-                      </td>
-                      <td className="py-3 text-right font-medium sm:py-5">
-                        {reference
-                          ? seconds(reference.sectorsMs[i], locale)
-                          : "—"}
-                      </td>
-                      <td className="py-3 text-right sm:py-5">
-                        {d == null ? (
-                          "—"
-                        ) : d <= 0 ? (
-                          <BestPill>{w.best}</BestPill>
-                        ) : (
-                          <div className="ml-auto flex w-[72px] flex-col items-end gap-1 sm:w-[140px]">
-                            <span className="font-semibold text-[#E5484D]">
-                              {seconds(d, locale)}
-                            </span>
-                            <span className="h-1.5 w-full rounded-full bg-muted">
-                              <span
-                                className="block h-full rounded-full bg-[#E5484D]"
-                                style={{ width: `${(d / maxLoss) * 100}%` }}
-                              />
-                            </span>
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-                <tr className="font-semibold">
-                  <td className="pt-4">{w.total}</td>
-                  <td className="pt-4 text-right">
-                    {formatDurationMillis(totalMs)}
-                  </td>
-                  <td className="pt-4 text-right">
-                    {reference ? formatDurationMillis(reference.totalMs) : "—"}
-                  </td>
-                  <td className="pt-4 text-right">
-                    {reference
-                      ? seconds(
-                          Math.max(0, totalMs - reference.totalMs),
-                          locale,
-                        )
-                      : "—"}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          {!ready && (
-            <p className="mt-4 text-sm text-muted-foreground">
-              {perfect?.status === "loading" ? w.loading : w.needsTwo}
-            </p>
+    ),
+    table: (
+      <section className={card("p-5 sm:p-7")}>
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="font-display text-xl font-semibold">{w.byS}</h2>
+          {ready && (
+            <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
+              <span className="text-sm text-muted-foreground">
+                {w.compareWith}
+              </span>
+              <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+                <PopoverTrigger className="flex h-9 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2.5 rounded-full border border-border bg-card pr-3.5 pl-4 text-base font-medium transition-colors hover:bg-muted sm:w-[240px] sm:flex-none">
+                  <span className="truncate">
+                    {reference?.label ?? w.perfectRun}
+                  </span>
+                  <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+                </PopoverTrigger>
+                <PopoverContent
+                  align="end"
+                  className="max-h-[var(--available-height)] w-[min(20rem,var(--available-width))] overflow-y-auto p-1.5"
+                >
+                  {(
+                    [
+                      {
+                        c: { kind: "perfect" },
+                        title: w.perfectRun,
+                        sub: w.perfectNote,
+                      },
+                      {
+                        c: { kind: "best" },
+                        title: w.bestRun,
+                        sub: formatDurationMillis(
+                          ready.result.bestActual.durationMs,
+                        ),
+                      },
+                      ...(previous
+                        ? [
+                            {
+                              c: { kind: "previous" },
+                              title: w.previousRun,
+                              sub: formatDurationMillis(previous.durationMs),
+                            },
+                          ]
+                        : []),
+                    ] as { c: RefChoice; title: string; sub: string }[]
+                  ).map((o) => (
+                    <MenuRow
+                      key={o.c.kind}
+                      on={choice.kind === o.c.kind}
+                      title={o.title}
+                      sub={o.sub}
+                      onClick={() => {
+                        setChoice(o.c);
+                        setMenuOpen(false);
+                      }}
+                    />
+                  ))}
+                  {others.length > 0 && (
+                    <p className="px-2.5 pt-2.5 pb-1 text-xs font-medium text-muted-foreground">
+                      {w.otherRun}
+                    </p>
+                  )}
+                  {others.map((r) => (
+                    <MenuRow
+                      key={r.id}
+                      on={choice.kind === "run" && choice.id === r.id}
+                      title={runName(ready.labels[r.id], locale)}
+                      sub={formatDurationMillis(r.durationMs)}
+                      onClick={() => {
+                        setChoice({ kind: "run", id: r.id });
+                        setMenuOpen(false);
+                      }}
+                    />
+                  ))}
+                </PopoverContent>
+              </Popover>
+            </div>
           )}
-        </section>
-        <div className="h-[360px] lg:h-auto lg:min-h-[420px]">
-          {renderMap(bounds[sel], bounds[sel + 1])}
         </div>
-      </div>
 
+        {/* The sector picker. */}
+        {/* Each pill as wide as its sector is long (the Figma, 2026-12-16):
+            the bar reads as the run itself, cut at its lines. */}
+        <div
+          className="mt-5 grid gap-2 sm:mt-6"
+          style={{
+            gridTemplateColumns: currentMs
+              .map((ms) => `minmax(44px, ${Math.round(ms)}fr)`)
+              .join(" "),
+          }}
+        >
+          {currentMs.map((_, i) => (
+            <button
+              key={i}
+              type="button"
+              onClick={() => setPicked(i)}
+              aria-pressed={i === sel}
+              className={cn(
+                "h-11 min-w-0 cursor-pointer rounded-[12px] px-3 text-left text-sm font-medium transition-colors sm:px-4 sm:text-base",
+                i === sel
+                  ? "bg-foreground text-background"
+                  : "bg-muted hover:bg-muted/70",
+              )}
+            >
+              S{i + 1}
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-5 overflow-x-auto sm:mt-6">
+          <table className="w-full text-sm tabular-nums sm:text-base">
+            <thead>
+              <tr className="border-b border-border text-left text-sm text-muted-foreground">
+                <th className="pb-3 font-normal">{w.sector}</th>
+                <th className="pb-3 text-right font-normal">{w.current}</th>
+                <th className="pb-3 text-right font-normal">
+                  {reference?.label ?? "—"}
+                </th>
+                <th className="pb-3 text-right font-normal sm:w-[160px]">
+                  {w.potentialCol} ↓
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {currentMs.map((ms, i) => {
+                const d = deltas?.[i] ?? null;
+                return (
+                  <tr
+                    key={i}
+                    onClick={() => setPicked(i)}
+                    className="cursor-pointer border-b border-border transition-colors hover:bg-muted/50"
+                  >
+                    <td className="py-3 sm:py-5">
+                      <span className="flex items-center gap-4 font-medium">
+                        <SectorBadge n={String(i + 1)} on={i === sel} />
+                        <span className="hidden sm:inline">
+                          {w.sectorN(i + 1)}
+                        </span>
+                      </span>
+                    </td>
+                    <td className="py-3 text-right font-medium sm:py-5">
+                      {seconds(ms, locale)}
+                    </td>
+                    <td className="py-3 text-right font-medium sm:py-5">
+                      {reference
+                        ? seconds(reference.sectorsMs[i], locale)
+                        : "—"}
+                    </td>
+                    <td className="py-3 text-right sm:py-5">
+                      {d == null ? (
+                        "—"
+                      ) : d <= 0 ? (
+                        <BestPill>{w.best}</BestPill>
+                      ) : (
+                        <div className="ml-auto flex w-[72px] flex-col items-end gap-1 sm:w-[140px]">
+                          <span className="font-semibold text-[#E5484D]">
+                            {seconds(d, locale)}
+                          </span>
+                          <span className="h-1.5 w-full rounded-full bg-muted">
+                            <span
+                              className="block h-full rounded-full bg-[#E5484D]"
+                              style={{ width: `${(d / maxLoss) * 100}%` }}
+                            />
+                          </span>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+              <tr className="font-semibold">
+                <td className="pt-4">{w.total}</td>
+                <td className="pt-4 text-right">
+                  {formatDurationMillis(totalMs)}
+                </td>
+                <td className="pt-4 text-right">
+                  {reference ? formatDurationMillis(reference.totalMs) : "—"}
+                </td>
+                <td className="pt-4 text-right">
+                  {reference
+                    ? seconds(Math.max(0, totalMs - reference.totalMs), locale)
+                    : "—"}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        {!ready && (
+          <p className="mt-4 text-sm text-muted-foreground">
+            {perfect?.status === "loading" ? w.loading : w.needsTwo}
+          </p>
+        )}
+      </section>
+    ),
+    map: (
+      <div className="h-[360px] lg:h-auto lg:min-h-[420px]">
+        {renderMap(bounds[sel], bounds[sel + 1])}
+      </div>
+    ),
+    detail: (
       <section className={card("p-5 sm:p-7")}>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3 sm:gap-x-6">
           <SectorBadge n={String(sel + 1)} on />
@@ -785,6 +788,17 @@ export function PointSectors({
           </div>
         )}
       </section>
+    ),
+  };
+  if (arrange) return arrange(blocks);
+  return (
+    <div className="space-y-4 sm:space-y-6">
+      {blocks.kpis}
+      <div className="grid gap-4 sm:gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(320px,429px)]">
+        {blocks.table}
+        {blocks.map}
+      </div>
+      {blocks.detail}
     </div>
   );
 }
@@ -845,6 +859,7 @@ export function LapSectors({
   prepared,
   renderMap,
   onOpenTelemetry,
+  arrange,
 }: {
   /** Each lap's crossings (start, splits, finish), or null for a lap that
    * misses a line; whole recording's clock. */
@@ -852,6 +867,9 @@ export function LapSectors({
   prepared: SnapshotSession;
   renderMap: (fromMs: number, toMs: number) => ReactNode;
   onOpenTelemetry: (fromMs: number) => void;
+  /** When given, the blocks are handed to it to place (the tab's editable
+   * rows, 2026-12-16) instead of standing in this component's own column. */
+  arrange?: (blocks: Record<string, ReactNode>) => ReactNode;
 }) {
   const w = useProDict().analysis.sectorsTab;
   const locale = useProLocale();
@@ -956,8 +974,8 @@ export function LapSectors({
   const xOf = (k: number) =>
     rows.length === 1 ? 50 : 6 + (k / (rows.length - 1)) * 88;
 
-  return (
-    <div className="space-y-4 sm:space-y-6">
+  const blocks: Record<string, ReactNode> = {
+    kpis: (
       <div className="grid grid-cols-2 gap-3 sm:gap-6 xl:grid-cols-4">
         <Kpi
           Icon={Timer}
@@ -985,244 +1003,247 @@ export function LapSectors({
           note={w.spreadNote(rows.length)}
         />
       </div>
-
-      <div className="grid gap-4 sm:gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(320px,429px)]">
-        <section className={card("p-5 sm:p-7")}>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <Flag className="size-5 shrink-0" />
-            <h2 className="font-display text-xl font-semibold">
-              {w.lapsAndSectors}
-            </h2>
-            <span className="text-sm text-muted-foreground">
-              {w.lapsSectorsCount(rows.length, n)}
-            </span>
-          </div>
-          <div className="mt-5 overflow-x-auto sm:mt-6">
-            <table className="w-full min-w-[600px] border-separate border-spacing-x-2 border-spacing-y-2 text-base sm:border-spacing-x-3 sm:border-spacing-y-4 tabular-nums">
-              <thead>
-                <tr className="text-sm text-muted-foreground">
-                  <th className="sticky left-0 z-10 w-px bg-card whitespace-nowrap py-1 text-left font-normal">
-                    {w.lap}
+    ),
+    table: (
+      <section className={card("p-5 sm:p-7")}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <Flag className="size-5 shrink-0" />
+          <h2 className="font-display text-xl font-semibold">
+            {w.lapsAndSectors}
+          </h2>
+          <span className="text-sm text-muted-foreground">
+            {w.lapsSectorsCount(rows.length, n)}
+          </span>
+        </div>
+        <div className="mt-5 overflow-x-auto sm:mt-6">
+          <table className="w-full min-w-[600px] border-separate border-spacing-x-2 border-spacing-y-2 text-base sm:border-spacing-x-3 sm:border-spacing-y-4 tabular-nums">
+            <thead>
+              <tr className="text-sm text-muted-foreground">
+                <th className="sticky left-0 z-10 w-px bg-card whitespace-nowrap py-1 text-left font-normal">
+                  {w.lap}
+                </th>
+                {Array.from({ length: n }, (_, i) => (
+                  <th key={i} className="py-1 font-normal">
+                    S{i + 1}
                   </th>
-                  {Array.from({ length: n }, (_, i) => (
-                    <th key={i} className="py-1 font-normal">
-                      S{i + 1}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => {
-                  const isBest = r === bestLapRow;
-                  return (
-                    <tr key={r.lap}>
-                      <td className="sticky left-0 z-10 w-px bg-card whitespace-nowrap pr-3">
-                        <span className="flex items-center gap-3">
-                          <span
-                            className={cn(
-                              "flex size-9 shrink-0 items-center justify-center rounded-[10px] text-base font-medium",
-                              isBest
-                                ? "bg-[#C8F500] text-[#101014]"
-                                : "bg-foreground text-background",
-                            )}
-                          >
-                            {r.lap}
-                          </span>
-                          <span>
-                            <span className="block font-medium">
-                              {formatDurationMillis(r.totalMs)}
-                            </span>
-                            <span className="block text-sm text-muted-foreground">
-                              {isBest
-                                ? w.bestLap
-                                : `+${proNumber((r.totalMs - bestLapRow.totalMs) / 1000, locale, 3)} s`}
-                            </span>
-                          </span>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => {
+                const isBest = r === bestLapRow;
+                return (
+                  <tr key={r.lap}>
+                    <td className="sticky left-0 z-10 w-px bg-card whitespace-nowrap pr-3">
+                      <span className="flex items-center gap-3">
+                        <span
+                          className={cn(
+                            "flex size-9 shrink-0 items-center justify-center rounded-[10px] text-base font-medium",
+                            isBest
+                              ? "bg-[#C8F500] text-[#101014]"
+                              : "bg-foreground text-background",
+                          )}
+                        >
+                          {r.lap}
                         </span>
-                      </td>
-                      {r.sectorsMs.map((ms, i) => {
-                        const best = bestOf[i] === r;
-                        const on = sel.lap === r.lap && sel.sector === i;
-                        return (
-                          <td key={i} className="p-0">
-                            <button
-                              type="button"
-                              onClick={() => setPick({ lap: r.lap, sector: i })}
-                              aria-pressed={on}
-                              className={cn(
-                                "flex h-[76px] w-full cursor-pointer flex-col items-center justify-center gap-1 rounded-[12px] transition-colors",
-                                best
-                                  ? "bg-[#C8F500] text-[#101014]"
-                                  : isBest
-                                    ? "bg-muted"
-                                    : "hover:bg-muted/60",
-                                on && "ring-2 ring-foreground ring-inset",
-                              )}
-                            >
-                              <span className="font-medium">
-                                {proNumber(ms / 1000, locale, 2)}
-                              </span>
-                              <span
-                                className={cn(
-                                  "text-sm",
-                                  best
-                                    ? "font-semibold"
-                                    : "text-muted-foreground",
-                                )}
-                              >
-                                {best
-                                  ? w.best
-                                  : `+${proNumber((ms - bestOf[i].sectorsMs[i]) / 1000, locale, 2)}`}
-                              </span>
-                            </button>
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  );
-                })}
-                <tr>
-                  <td className="sticky left-0 z-10 w-px bg-card whitespace-nowrap pr-3">
-                    <span className="flex h-[76px] flex-col justify-center gap-1.5 rounded-[12px] bg-[#101014] px-4 text-white sm:w-[216px] dark:ring-1 dark:ring-white/15">
-                      <span className="flex items-center gap-2 text-sm font-medium text-[#C8F500]">
-                        <Trophy className="size-4 shrink-0" />
-                        {w.perfectLap}
-                      </span>
-                      <span className="block font-semibold">
-                        {formatDurationMillis(perfectMs)}
-                      </span>
-                    </span>
-                  </td>
-                  {bestOf.map((r, i) => (
-                    <td key={i} className="p-0">
-                      <span className="flex h-[76px] flex-col items-center justify-center gap-1 rounded-[12px] bg-muted">
-                        <span className="font-medium">
-                          {proNumber(r.sectorsMs[i] / 1000, locale, 2)}
-                        </span>
-                        <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                          <span
-                            className="size-1.5 rounded-full"
-                            style={{ background: lapColour(r.lap) }}
-                          />
-                          V{r.lap}
+                        <span>
+                          <span className="block font-medium">
+                            {formatDurationMillis(r.totalMs)}
+                          </span>
+                          <span className="block text-sm text-muted-foreground">
+                            {isBest
+                              ? w.bestLap
+                              : `+${proNumber((r.totalMs - bestLapRow.totalMs) / 1000, locale, 3)} s`}
+                          </span>
                         </span>
                       </span>
                     </td>
-                  ))}
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-        <div className="h-[360px] lg:h-auto lg:min-h-[420px]">
-          {renderMap(selRow.bounds[sel.sector], selRow.bounds[sel.sector + 1])}
-        </div>
-      </div>
-
-      <div className="grid gap-4 sm:gap-6 lg:grid-cols-2">
-        <section className={card("p-5 sm:p-7")}>
-          <h2 className="font-display text-xl font-semibold">{w.lapTrend}</h2>
-          <div className="relative mt-6 h-[240px] sm:mt-8 sm:h-[280px]">
-            <svg
-              viewBox="0 0 100 100"
-              preserveAspectRatio="none"
-              className="absolute inset-0 h-full w-full overflow-visible"
-              aria-hidden
-            >
-              <line
-                x1={0}
-                x2={100}
-                y1={yOf(perfectMs)}
-                y2={yOf(perfectMs)}
-                stroke="#9BBF00"
-                strokeDasharray="4 3"
-                strokeWidth={1.5}
-                vectorEffect="non-scaling-stroke"
-              />
-              <polyline
-                points={rows
-                  .map((r, k) => `${xOf(k)},${yOf(r.totalMs)}`)
-                  .join(" ")}
-                fill="none"
-                className="stroke-foreground"
-                strokeWidth={2}
-                vectorEffect="non-scaling-stroke"
-              />
-            </svg>
-            {rows.map((r, k) => (
-              <span
-                key={r.lap}
-                className="absolute -translate-x-1/2 -translate-y-1/2"
-                style={{ left: `${xOf(k)}%`, top: `${yOf(r.totalMs)}%` }}
-              >
-                <span
-                  className={cn(
-                    "block size-3 rounded-full border-2 border-card",
-                    r === bestLapRow
-                      ? "bg-[#C8F500] ring-1 ring-foreground"
-                      : "bg-foreground",
-                  )}
-                />
-                <span className="absolute bottom-4 left-1/2 -translate-x-1/2 text-sm font-semibold whitespace-nowrap tabular-nums">
-                  {formatDurationMillis(r.totalMs)}
-                </span>
-                <span className="absolute top-5 left-1/2 -translate-x-1/2 text-xs text-muted-foreground">
-                  V{r.lap}
-                </span>
-              </span>
-            ))}
-            <span
-              className="absolute right-0 -translate-y-full pb-1 text-sm font-medium text-[#7A9400] dark:text-[#C8F500]"
-              style={{ top: `${yOf(perfectMs)}%` }}
-            >
-              {w.perfectLap} · {formatDurationMillis(perfectMs)}
-            </span>
-          </div>
-        </section>
-        <section className={card("p-5 sm:p-7")}>
-          <h2 className="font-display text-xl font-semibold">{w.potential}</h2>
-          <p className="text-sm text-muted-foreground">{w.bestLapVsPerfect}</p>
-          <div className="mt-6 space-y-5 sm:mt-8">
-            {Array.from({ length: n }, (_, i) => {
-              const lossMs = bestLapRow.sectorsMs[i] - bestOf[i].sectorsMs[i];
-              const most = Math.max(
-                1,
-                ...Array.from(
-                  { length: n },
-                  (_, j) => bestLapRow.sectorsMs[j] - bestOf[j].sectorsMs[j],
-                ),
-              );
-              const top = lossMs === most && lossMs > 0;
-              return (
-                <div
-                  key={i}
-                  className="grid grid-cols-[28px_minmax(0,1fr)_64px] items-center gap-3 text-sm tabular-nums sm:grid-cols-[42px_minmax(0,1fr)_72px] sm:text-base"
-                >
-                  <span className="font-medium">S{i + 1}</span>
-                  <span className="h-2.5 rounded-full bg-muted">
-                    <span
-                      className={cn(
-                        "block h-full rounded-full",
-                        top ? "bg-[#E5484D]" : "bg-[#A3A6AD]",
-                      )}
-                      style={{ width: `${(lossMs / most) * 100}%` }}
-                    />
+                    {r.sectorsMs.map((ms, i) => {
+                      const best = bestOf[i] === r;
+                      const on = sel.lap === r.lap && sel.sector === i;
+                      return (
+                        <td key={i} className="p-0">
+                          <button
+                            type="button"
+                            onClick={() => setPick({ lap: r.lap, sector: i })}
+                            aria-pressed={on}
+                            className={cn(
+                              "flex h-[76px] w-full cursor-pointer flex-col items-center justify-center gap-1 rounded-[12px] transition-colors",
+                              best
+                                ? "bg-[#C8F500] text-[#101014]"
+                                : isBest
+                                  ? "bg-muted"
+                                  : "hover:bg-muted/60",
+                              on && "ring-2 ring-foreground ring-inset",
+                            )}
+                          >
+                            <span className="font-medium">
+                              {proNumber(ms / 1000, locale, 2)}
+                            </span>
+                            <span
+                              className={cn(
+                                "text-sm",
+                                best
+                                  ? "font-semibold"
+                                  : "text-muted-foreground",
+                              )}
+                            >
+                              {best
+                                ? w.best
+                                : `+${proNumber((ms - bestOf[i].sectorsMs[i]) / 1000, locale, 2)}`}
+                            </span>
+                          </button>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+              <tr>
+                <td className="sticky left-0 z-10 w-px bg-card whitespace-nowrap pr-3">
+                  <span className="flex h-[76px] flex-col justify-center gap-1.5 rounded-[12px] bg-[#101014] px-4 text-white sm:w-[216px] dark:ring-1 dark:ring-white/15">
+                    <span className="flex items-center gap-2 text-sm font-medium text-[#C8F500]">
+                      <Trophy className="size-4 shrink-0" />
+                      {w.perfectLap}
+                    </span>
+                    <span className="block font-semibold">
+                      {formatDurationMillis(perfectMs)}
+                    </span>
                   </span>
+                </td>
+                {bestOf.map((r, i) => (
+                  <td key={i} className="p-0">
+                    <span className="flex h-[76px] flex-col items-center justify-center gap-1 rounded-[12px] bg-muted">
+                      <span className="font-medium">
+                        {proNumber(r.sectorsMs[i] / 1000, locale, 2)}
+                      </span>
+                      <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                        <span
+                          className="size-1.5 rounded-full"
+                          style={{ background: lapColour(r.lap) }}
+                        />
+                        V{r.lap}
+                      </span>
+                    </span>
+                  </td>
+                ))}
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    ),
+    map: (
+      <div className="h-[360px] lg:h-auto lg:min-h-[420px]">
+        {renderMap(selRow.bounds[sel.sector], selRow.bounds[sel.sector + 1])}
+      </div>
+    ),
+    trend: (
+      <section className={card("p-5 sm:p-7")}>
+        <h2 className="font-display text-xl font-semibold">{w.lapTrend}</h2>
+        <div className="relative mt-6 h-[240px] sm:mt-8 sm:h-[280px]">
+          <svg
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            className="absolute inset-0 h-full w-full overflow-visible"
+            aria-hidden
+          >
+            <line
+              x1={0}
+              x2={100}
+              y1={yOf(perfectMs)}
+              y2={yOf(perfectMs)}
+              stroke="#9BBF00"
+              strokeDasharray="4 3"
+              strokeWidth={1.5}
+              vectorEffect="non-scaling-stroke"
+            />
+            <polyline
+              points={rows
+                .map((r, k) => `${xOf(k)},${yOf(r.totalMs)}`)
+                .join(" ")}
+              fill="none"
+              className="stroke-foreground"
+              strokeWidth={2}
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
+          {rows.map((r, k) => (
+            <span
+              key={r.lap}
+              className="absolute -translate-x-1/2 -translate-y-1/2"
+              style={{ left: `${xOf(k)}%`, top: `${yOf(r.totalMs)}%` }}
+            >
+              <span
+                className={cn(
+                  "block size-3 rounded-full border-2 border-card",
+                  r === bestLapRow
+                    ? "bg-[#C8F500] ring-1 ring-foreground"
+                    : "bg-foreground",
+                )}
+              />
+              <span className="absolute bottom-4 left-1/2 -translate-x-1/2 text-sm font-semibold whitespace-nowrap tabular-nums">
+                {formatDurationMillis(r.totalMs)}
+              </span>
+              <span className="absolute top-5 left-1/2 -translate-x-1/2 text-xs text-muted-foreground">
+                V{r.lap}
+              </span>
+            </span>
+          ))}
+          <span
+            className="absolute right-0 -translate-y-full pb-1 text-sm font-medium text-[#7A9400] dark:text-[#C8F500]"
+            style={{ top: `${yOf(perfectMs)}%` }}
+          >
+            {w.perfectLap} · {formatDurationMillis(perfectMs)}
+          </span>
+        </div>
+      </section>
+    ),
+    potential: (
+      <section className={card("p-5 sm:p-7")}>
+        <h2 className="font-display text-xl font-semibold">{w.potential}</h2>
+        <p className="text-sm text-muted-foreground">{w.bestLapVsPerfect}</p>
+        <div className="mt-6 space-y-5 sm:mt-8">
+          {Array.from({ length: n }, (_, i) => {
+            const lossMs = bestLapRow.sectorsMs[i] - bestOf[i].sectorsMs[i];
+            const most = Math.max(
+              1,
+              ...Array.from(
+                { length: n },
+                (_, j) => bestLapRow.sectorsMs[j] - bestOf[j].sectorsMs[j],
+              ),
+            );
+            const top = lossMs === most && lossMs > 0;
+            return (
+              <div
+                key={i}
+                className="grid grid-cols-[28px_minmax(0,1fr)_64px] items-center gap-3 text-sm tabular-nums sm:grid-cols-[42px_minmax(0,1fr)_72px] sm:text-base"
+              >
+                <span className="font-medium">S{i + 1}</span>
+                <span className="h-2.5 rounded-full bg-muted">
                   <span
                     className={cn(
-                      "text-right",
-                      top && "font-semibold text-[#E5484D]",
+                      "block h-full rounded-full",
+                      top ? "bg-[#E5484D]" : "bg-[#A3A6AD]",
                     )}
-                  >
-                    {seconds(lossMs, locale)}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      </div>
-
+                    style={{ width: `${(lossMs / most) * 100}%` }}
+                  />
+                </span>
+                <span
+                  className={cn(
+                    "text-right",
+                    top && "font-semibold text-[#E5484D]",
+                  )}
+                >
+                  {seconds(lossMs, locale)}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    ),
+    detail: (
       <section className={card("p-5 sm:p-7")}>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3 sm:gap-x-6">
           <SectorBadge n={`S${sel.sector + 1}`} on />
@@ -1268,6 +1289,21 @@ export function LapSectors({
           />
         </div>
       </section>
+    ),
+  };
+  if (arrange) return arrange(blocks);
+  return (
+    <div className="space-y-4 sm:space-y-6">
+      {blocks.kpis}
+      <div className="grid gap-4 sm:gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(320px,429px)]">
+        {blocks.table}
+        {blocks.map}
+      </div>
+      <div className="grid gap-4 sm:gap-6 lg:grid-cols-2">
+        {blocks.trend}
+        {blocks.potential}
+      </div>
+      {blocks.detail}
     </div>
   );
 }

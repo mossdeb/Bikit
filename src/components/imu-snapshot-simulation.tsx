@@ -600,7 +600,7 @@ export function ImuSnapshotSimulation({
   // jump's side view alike.
   const clock = (
     <p
-      className="flex items-center gap-2 font-display text-3xl leading-none font-bold tabular-nums"
+      className="flex items-center gap-2 font-display text-3xl leading-none font-semibold tabular-nums"
       aria-label={`${words.timeline} ${stopwatch(cursorMs)}`}
     >
       <StatStopwatchIcon className="size-7 text-foreground [&_path]:[stroke-width:1.4]" />

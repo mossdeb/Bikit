@@ -397,7 +397,7 @@ function EndCard({
         <p className="mt-1 text-[60px] leading-none font-semibold tabular-nums">
           {pct != null ? proPercent(pct, locale) : "–"}
         </p>
-        <p className="mt-1 font-bold tabular-nums">
+        <p className="mt-1 font-semibold tabular-nums">
           {sagMm != null ? `${proNumber(sagMm, locale, 1)} mm` : "–"}
         </p>
       </div>

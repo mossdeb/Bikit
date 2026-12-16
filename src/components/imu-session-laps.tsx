@@ -135,7 +135,7 @@ export function ImuSessionLaps({
                     <span className="block text-xs text-muted-foreground">
                       {t.lap(index + 1)}
                     </span>
-                    <span className="block font-display text-lg leading-tight font-bold tabular-nums">
+                    <span className="block font-display text-lg leading-tight font-semibold tabular-nums">
                       {time(lap.durationMs)}
                     </span>
                   </span>
@@ -367,7 +367,7 @@ export function ImuSessionSplits({
                             {t.perfect.sector(i + 1)}
                           </span>
                           <span className="flex shrink-0 flex-col items-end">
-                            <span className="font-display text-lg leading-tight font-bold tabular-nums">
+                            <span className="font-display text-lg leading-tight font-semibold tabular-nums">
                               {formatSeconds(ms, 2, locale)} s
                             </span>
                             {fastest ? (

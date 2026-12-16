@@ -915,7 +915,7 @@ export function ImuSnapshotView({
                 <p className="text-sm font-medium text-foreground">
                   {t.snapshots.view.referenceTime}
                 </p>
-                <p className="mt-1 flex items-center gap-2.5 font-display text-[32px] leading-9 font-bold tracking-[-0.6px] tabular-nums">
+                <p className="mt-1 flex items-center gap-2.5 font-display text-[32px] leading-9 font-semibold tracking-[-0.6px] tabular-nums">
                   <Timer
                     className="size-7 shrink-0"
                     strokeWidth={1.75}

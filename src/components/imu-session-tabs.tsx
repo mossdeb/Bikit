@@ -12,16 +12,22 @@
  * - EventDistribution: one lane per event kind, every event a mark at its
  *   time; a click picks the nearest one, which the page then describes.
  *
- * Both draw the whole recording (or its trim): they are where you look at
- * the run as a whole. Zooming stays on the overview's plot.
+ * Both draw the page's window, and zoom it as the overview's plot does
+ * (by request, 2026-12-16): a trackpad pinch around the pointer, a sideways
+ * swipe to pan, a mouse drag to zoom into the stretch it paints, two
+ * fingers on a touch screen, and the + / − / reset buttons under the clock.
+ * The window is the page's, so a zoom carries from tab to tab.
  */
+import { HATCH_MAX_SPAN_MS } from "@/components/imu-chart";
 import {
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+import { Lock, Minus, Plus, Undo2 } from "lucide-react";
 import type { ComponentType } from "react";
 import { cn } from "@/lib/utils";
 import { DARK_CARD_HAIRLINE } from "@/lib/card-styles";
@@ -87,13 +93,22 @@ function SectorStrip({
   windowMs: [number, number];
 }) {
   const span = Math.max(1, windowMs[1] - windowMs[0]);
+  // Under a zoom: the ones that start in view where they start, and the one
+  // already running at the window's left edge pinned there, so the strip
+  // always says which lap (or sector) the reader is in.
+  const running = sectors.filter((s) => s.fromMs <= windowMs[0]).at(-1);
+  const shown = sectors.filter(
+    (s) => s === running || (s.fromMs > windowMs[0] && s.fromMs < windowMs[1]),
+  );
   return (
     <div className="relative h-8 overflow-hidden text-xs whitespace-nowrap">
-      {sectors.map((s) => (
+      {shown.map((s) => (
         <span
           key={s.key}
           className="absolute top-2 pl-1.5"
-          style={{ left: `${((s.fromMs - windowMs[0]) / span) * 100}%` }}
+          style={{
+            left: `${Math.max(0, ((s.fromMs - windowMs[0]) / span) * 100)}%`,
+          }}
         >
           <span className="font-semibold">{s.label}</span>{" "}
           <span className="text-muted-foreground">{s.time}</span>
@@ -114,55 +129,338 @@ function SectorLines({
   const span = Math.max(1, windowMs[1] - windowMs[0]);
   return (
     <>
-      {sectors.slice(1).map((s) => (
-        <span
-          key={s.key}
-          aria-hidden
-          className="pointer-events-none absolute inset-y-0 border-l border-dashed border-border"
-          style={{ left: `${((s.fromMs - windowMs[0]) / span) * 100}%` }}
-        />
-      ))}
+      {sectors
+        .slice(1)
+        .filter((s) => s.fromMs > windowMs[0] && s.fromMs < windowMs[1])
+        .map((s) => (
+          <span
+            key={s.key}
+            aria-hidden
+            className="pointer-events-none absolute inset-y-0 border-l border-dashed border-border"
+            style={{ left: `${((s.fromMs - windowMs[0]) / span) * 100}%` }}
+          />
+        ))}
     </>
   );
 }
 
+/** How the tabs' plots zoom: the page's window and what changes it. */
+export interface PlotZoom {
+  /** The whole recording (or its trim) — what the window may grow back to. */
+  fullMs: [number, number];
+  /** The narrowest window, ms. */
+  minSpan: number;
+  onWindowChange: (windowMs: [number, number] | null) => void;
+  words: { in: string; out: string; reset: string };
+}
+
 /**
- * The cursor across every lane, with its time in a pill at the foot, and
- * the hover that moves it. A pinned cursor (the overview's double click)
- * stays where it is.
+ * The cursor and the zoom over one plot, the overview's gestures: a hover
+ * moves the cursor (a pinned one stays), a press places it, a mouse drag
+ * paints a stretch and zooms into it, a trackpad pinch (a wheel with ctrlKey)
+ * zooms around the pointer, a sideways swipe pans a zoomed window, and two
+ * fingers pinch on a touch screen. A double click pins the cursor (mouse
+ * only, as on the overview: a finger already leaves it where it lifted), and
+ * the next press on the plot lets it go. `wasDrag` tells a click that ends a
+ * drag from a real one, so a lane's pick does not fire under a zoom.
  */
-function useCursor(
+function usePlotZoom(
   windowMs: [number, number],
+  zoom: PlotZoom | undefined,
   onCursorChange: (ms: number) => void,
   locked: boolean,
+  onLockChange?: (locked: boolean) => void,
 ) {
-  const span = Math.max(1, windowMs[1] - windowMs[0]);
-  const toMs = (el: HTMLElement, clientX: number) => {
-    const rect = el.getBoundingClientRect();
-    const f = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    return windowMs[0] + f * span;
+  const [w0, w1] = windowMs;
+  const span = Math.max(1, w1 - w0);
+  const fullSpan = zoom ? zoom.fullMs[1] - zoom.fullMs[0] : span;
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
+  const [selection, setSelection] = useState<[number, number] | null>(null);
+  const dragRef = useRef<{
+    id: number;
+    startMs: number;
+    startX: number;
+    moved: boolean;
+  } | null>(null);
+  const draggedRef = useRef(false);
+  /** A dblclick carries no pointer type: a double tap must not pin. */
+  const lastPointerRef = useRef("mouse");
+  const pointersRef = useRef(new Map<number, number>());
+  const pinchRef = useRef<{
+    startDist: number;
+    startSpan: number;
+    anchorMs: number;
+    midFrac: number;
+  } | null>(null);
+
+  const frac = (clientX: number) => {
+    const rect = el?.getBoundingClientRect();
+    if (!rect || rect.width === 0) return 0;
+    return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
   };
-  return {
-    toMs,
-    onPointerMove: (e: React.PointerEvent<HTMLElement>) => {
-      if (locked || e.pointerType === "touch") return;
-      onCursorChange(toMs(e.currentTarget, e.clientX));
-    },
+  const toMs = (clientX: number) => w0 + frac(clientX) * span;
+  const setWindow = (from: number, to: number) => {
+    if (!zoom) return;
+    const [f0, f1] = zoom.fullMs;
+    const width = Math.min(f1 - f0, Math.max(zoom.minSpan, to - from));
+    const start = Math.min(Math.max(from, f0), f1 - width);
+    zoom.onWindowChange(width >= f1 - f0 - 1 ? null : [start, start + width]);
+  };
+
+  // The trackpad: attached by hand, passive: false, because preventDefault
+  // on a pinch-wheel is what keeps the browser from zooming the page.
+  useEffect(() => {
+    if (!el || !zoom) return;
+    const onWheel = (event: WheelEvent) => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0) return;
+      const f = Math.min(
+        1,
+        Math.max(0, (event.clientX - rect.left) / rect.width),
+      );
+      if (event.ctrlKey) {
+        event.preventDefault();
+        const anchor = w0 + f * span;
+        const next = Math.min(
+          fullSpan,
+          Math.max(zoom.minSpan, span * Math.exp(event.deltaY * 0.01)),
+        );
+        const from = anchor - f * next;
+        const [f0, f1] = zoom.fullMs;
+        const start = Math.min(Math.max(from, f0), f1 - next);
+        zoom.onWindowChange(next >= f1 - f0 - 1 ? null : [start, start + next]);
+      } else if (
+        Math.abs(event.deltaX) > Math.abs(event.deltaY) &&
+        span < fullSpan - 1
+      ) {
+        event.preventDefault();
+        const shift = (event.deltaX / rect.width) * span;
+        const [f0, f1] = zoom.fullMs;
+        const start = Math.min(Math.max(w0 + shift, f0), f1 - span);
+        zoom.onWindowChange([start, start + span]);
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [el, zoom, w0, span, fullSpan]);
+
+  const handlers = {
     onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
-      if (locked) return;
-      onCursorChange(toMs(e.currentTarget, e.clientX));
+      draggedRef.current = false;
+      lastPointerRef.current = e.pointerType;
+      if (e.pointerType !== "mouse") {
+        pointersRef.current.set(e.pointerId, e.clientX);
+        if (zoom && pointersRef.current.size === 2) {
+          const [a, b] = [...pointersRef.current.values()];
+          const mid = (a + b) / 2;
+          pinchRef.current = {
+            startDist: Math.max(8, Math.abs(a - b)),
+            startSpan: span,
+            anchorMs: toMs(mid),
+            midFrac: frac(mid),
+          };
+          draggedRef.current = true;
+          return;
+        }
+        if (!locked) onCursorChange(toMs(e.clientX));
+        return;
+      }
+      if (e.button !== 0) return;
+      // A press on the plot lets a pinned cursor go; the two presses of a
+      // double click let it go, and the dblclick after them pins it again.
+      if (locked) onLockChange?.(false);
+      dragRef.current = {
+        id: e.pointerId,
+        startMs: toMs(e.clientX),
+        startX: e.clientX,
+        moved: false,
+      };
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLElement>) => {
+      if (e.pointerType !== "mouse") {
+        if (!pointersRef.current.has(e.pointerId)) return;
+        pointersRef.current.set(e.pointerId, e.clientX);
+        const pinch = pinchRef.current;
+        if (pinch && zoom && pointersRef.current.size >= 2) {
+          const [a, b] = [...pointersRef.current.values()];
+          const dist = Math.max(8, Math.abs(a - b));
+          const next = pinch.startSpan * (pinch.startDist / dist);
+          const mid = frac((a + b) / 2);
+          setWindow(
+            pinch.anchorMs - mid * next,
+            pinch.anchorMs - mid * next + next,
+          );
+        }
+        return;
+      }
+      const drag = dragRef.current;
+      if (drag && drag.id === e.pointerId) {
+        if (e.buttons === 0) {
+          dragRef.current = null;
+          setSelection(null);
+        } else if (
+          zoom &&
+          (drag.moved || Math.abs(e.clientX - drag.startX) > 4)
+        ) {
+          if (!drag.moved) {
+            drag.moved = true;
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // Without capture the drag still reads moves over the plot.
+            }
+          }
+          const ms = toMs(e.clientX);
+          setSelection([
+            Math.min(drag.startMs, ms),
+            Math.max(drag.startMs, ms),
+          ]);
+          return;
+        }
+      }
+      if (!locked) onCursorChange(toMs(e.clientX));
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLElement>) => {
+      if (e.pointerType !== "mouse") {
+        pointersRef.current.delete(e.pointerId);
+        if (pointersRef.current.size < 2) pinchRef.current = null;
+        return;
+      }
+      const drag = dragRef.current;
+      dragRef.current = null;
+      setSelection(null);
+      if (!drag || drag.id !== e.pointerId) return;
+      if (drag.moved) {
+        const ms = toMs(e.clientX);
+        const from = Math.min(drag.startMs, ms);
+        const to = Math.max(drag.startMs, ms);
+        draggedRef.current = true;
+        // Narrower than 1% of the window is a shaky click.
+        if (to - from > span * 0.01) {
+          setWindow(from, to);
+          return;
+        }
+      }
+      // A click places the cursor, pinned or not: the press let it go.
+      onCursorChange(toMs(e.clientX));
+    },
+    onDoubleClick: () => {
+      if (lastPointerRef.current === "mouse") onLockChange?.(true);
+    },
+    onPointerCancel: (e: React.PointerEvent<HTMLElement>) => {
+      pointersRef.current.delete(e.pointerId);
+      if (pointersRef.current.size < 2) pinchRef.current = null;
+      dragRef.current = null;
+      setSelection(null);
     },
   };
+
+  return {
+    attach: setEl,
+    toMs,
+    handlers,
+    selection,
+    /** True once, right after a drag or a pinch: the click it ends is not one. */
+    wasDrag: () => {
+      const was = draggedRef.current;
+      draggedRef.current = false;
+      return was;
+    },
+  };
+}
+
+/** The stretch a mouse drag paints, before it zooms. */
+function SelectionBand({
+  selection,
+  windowMs,
+}: {
+  selection: [number, number] | null;
+  windowMs: [number, number];
+}) {
+  if (!selection) return null;
+  const span = Math.max(1, windowMs[1] - windowMs[0]);
+  return (
+    <span
+      aria-hidden
+      className="pointer-events-none absolute inset-y-0 z-20 border-x border-foreground/40 bg-foreground/10"
+      style={{
+        left: `${((selection[0] - windowMs[0]) / span) * 100}%`,
+        width: `${((selection[1] - selection[0]) / span) * 100}%`,
+      }}
+    />
+  );
+}
+
+/** Zoom in and out around the cursor (the window's middle without one in
+ * it), and back to the whole run — the overview's three buttons. */
+export function PlotZoomBar({
+  zoom,
+  windowMs,
+  cursorMs,
+}: {
+  zoom: PlotZoom;
+  windowMs: [number, number];
+  cursorMs: number | null;
+}) {
+  const [f0, f1] = zoom.fullMs;
+  const zoomed = windowMs[1] - windowMs[0] < f1 - f0 - 1;
+  const around = (factor: number) => {
+    const centre =
+      cursorMs != null && cursorMs >= windowMs[0] && cursorMs <= windowMs[1]
+        ? cursorMs
+        : (windowMs[0] + windowMs[1]) / 2;
+    const half = ((windowMs[1] - windowMs[0]) * factor) / 2;
+    const width = Math.min(f1 - f0, Math.max(zoom.minSpan, half * 2));
+    const start = Math.min(Math.max(centre - width / 2, f0), f1 - width);
+    zoom.onWindowChange(width >= f1 - f0 - 1 ? null : [start, start + width]);
+  };
+  const button =
+    "flex size-8 cursor-pointer items-center justify-center rounded-full border border-border bg-card transition-colors hover:bg-muted disabled:cursor-default disabled:opacity-40 disabled:hover:bg-card";
+  return (
+    <div className="flex items-center gap-1.5 px-5 pb-4 sm:px-6">
+      <button
+        type="button"
+        aria-label={zoom.words.in}
+        title={zoom.words.in}
+        onClick={() => around(0.5)}
+        className={button}
+      >
+        <Plus className="size-3.5" />
+      </button>
+      <button
+        type="button"
+        aria-label={zoom.words.out}
+        title={zoom.words.out}
+        onClick={() => around(2)}
+        disabled={!zoomed}
+        className={button}
+      >
+        <Minus className="size-3.5" />
+      </button>
+      {zoomed && (
+        <button
+          type="button"
+          onClick={() => zoom.onWindowChange(null)}
+          className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3 text-xs font-medium transition-colors hover:bg-muted"
+        >
+          <Undo2 className="size-3.5" />
+          {zoom.words.reset}
+        </button>
+      )}
+    </div>
+  );
 }
 
 function CursorLine({
   cursorMs,
   windowMs,
   pill,
+  locked,
 }: {
   cursorMs: number | null;
   windowMs: [number, number];
   pill?: boolean;
+  locked?: boolean;
 }) {
   if (cursorMs == null) return null;
   const f = (cursorMs - windowMs[0]) / Math.max(1, windowMs[1] - windowMs[0]);
@@ -173,6 +471,13 @@ function CursorLine({
       className="pointer-events-none absolute inset-y-0 z-10 w-px bg-foreground"
       style={{ left: `${f * 100}%` }}
     >
+      {locked && (
+        // The padlock rides the line, as on the overview: it is this line
+        // that is pinned.
+        <span className="absolute top-1 left-0 flex h-7 w-5 -translate-x-1/2 items-center justify-center rounded-full bg-foreground text-background">
+          <Lock className="size-3" />
+        </span>
+      )}
       {pill && (
         <span className="absolute bottom-0 left-0 -translate-x-1/2 translate-y-1/2 rounded-full bg-foreground px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-background tabular-nums">
           {formatSessionTime(cursorMs, true)}
@@ -241,6 +546,10 @@ export function StackedTelemetry({
   onCursorChange,
   locked,
   words,
+  zoom,
+  onLockChange,
+  laneHeights,
+  laneResize,
 }: {
   tMs: Float64Array;
   lanes: readonly StackedLane[];
@@ -252,10 +561,36 @@ export function StackedTelemetry({
   onCursorChange: (ms: number) => void;
   locked: boolean;
   words: { min: string; max: string; mean: string; empty: string };
+  zoom?: PlotZoom;
+  onLockChange?: (locked: boolean) => void;
+  /** Each lane's height set by hand, px (2026-12-16). */
+  laneHeights?: Partial<Record<string, number>>;
+  /** While the layout is edited: a handle under each lane sets its own
+   * height (by request — the card's one handle moved every lane). */
+  laneResize?: {
+    label: string;
+    onChange: (id: string, h: number | null) => void;
+    begin: () => void;
+    end: () => void;
+  };
 }) {
   const locale = useProLocale();
   const [plotRef, width] = useWidth<HTMLDivElement>();
-  const cursor = useCursor(windowMs, onCursorChange, locked);
+  // The height of the lane being dragged, drawn live and saved on release.
+  const [laneDraft, setLaneDraft] = useState<{ id: string; h: number } | null>(
+    null,
+  );
+  const laneH = (id: string) =>
+    laneDraft?.id === id ? laneDraft.h : laneHeights?.[id];
+  const laneStyle = (id: string) => {
+    const h = laneH(id);
+    return h != null ? { height: h } : undefined;
+  };
+  const {
+    attach: attachPlot,
+    handlers: plotHandlers,
+    selection,
+  } = usePlotZoom(windowMs, zoom, onCursorChange, locked, onLockChange);
   const span = Math.max(1, windowMs[1] - windowMs[0]);
   const i0 = lowerBoundIndex(tMs, windowMs[0]);
   const i1 = Math.min(tMs.length - 1, upperBoundIndex(tMs, windowMs[1]));
@@ -303,6 +638,15 @@ export function StackedTelemetry({
     [lanes, i0, i1, width, tMs, windowMs, span],
   );
 
+  // The value at the cursor, beside the line in each lane, as the
+  // overview's plot shows it (by request, 2026-12-16): the cursor's
+  // fraction of the window, and the sample it sits on.
+  const cursorF = cursorMs != null ? (cursorMs - windowMs[0]) / span : null;
+  const cursorI =
+    cursorF != null && cursorF >= 0 && cursorF <= 1
+      ? Math.min(tMs.length - 1, lowerBoundIndex(tMs, cursorMs as number))
+      : -1;
+
   const figure = (v: number, lane: StackedLane) =>
     Number.isFinite(v)
       ? `${proNumber(v, locale, lane.decimals)} ${lane.unit}`
@@ -323,7 +667,8 @@ export function StackedTelemetry({
         {drawn.map(({ lane, min, max, mean }) => (
           <div
             key={lane.id}
-            className="flex h-[150px] flex-col justify-center gap-3 border-t border-border pl-5 sm:h-[180px] sm:pl-6"
+            style={laneStyle(lane.id)}
+            className="flex h-[150px] flex-col justify-center gap-3 overflow-hidden border-t border-border pl-5 sm:h-[180px] sm:pl-6"
           >
             <div>
               <p className="flex items-center gap-2 text-base font-semibold">
@@ -355,9 +700,9 @@ export function StackedTelemetry({
       <div ref={plotRef} className="relative min-w-0">
         <SectorStrip sectors={sectors} windowMs={windowMs} />
         <div
-          className="relative cursor-crosshair touch-pan-y"
-          onPointerMove={cursor.onPointerMove}
-          onPointerDown={cursor.onPointerDown}
+          ref={attachPlot}
+          className="relative cursor-crosshair touch-pan-y select-none"
+          {...plotHandlers}
         >
           {bands.map(([a, b], i) => {
             const l = ((Math.max(a, windowMs[0]) - windowMs[0]) / span) * 100;
@@ -373,11 +718,49 @@ export function StackedTelemetry({
             );
           })}
           <SectorLines sectors={sectors} windowMs={windowMs} />
-          {drawn.map(({ lane, path }) => (
+          {drawn.map(({ lane, path, min, max }) => (
             <div
               key={lane.id}
+              style={laneStyle(lane.id)}
               className="relative h-[150px] border-t border-border py-3 sm:h-[180px]"
             >
+              {laneResize && (
+                <LaneHandle
+                  label={laneResize.label}
+                  onDraft={(h) =>
+                    setLaneDraft(h == null ? null : { id: lane.id, h })
+                  }
+                  onDone={(h) => laneResize.onChange(lane.id, h)}
+                  begin={laneResize.begin}
+                  end={laneResize.end}
+                />
+              )}
+              {cursorI >= 0 &&
+                Number.isFinite(lane.values[cursorI]) &&
+                (() => {
+                  const v = lane.values[cursorI];
+                  const pad = (max - min) * 0.08 || 1;
+                  const y = 1 - (v - (min - pad)) / (max - min + 2 * pad);
+                  const flip = (cursorF as number) > 0.8;
+                  return (
+                    <span
+                      aria-hidden
+                      className="pointer-events-none absolute z-20 flex items-center gap-1.5 rounded-full bg-foreground py-0.5 pr-2.5 pl-2 text-[11px] font-semibold whitespace-nowrap text-background tabular-nums"
+                      style={{
+                        left: `calc(${(cursorF as number) * 100}% + ${flip ? -8 : 8}px)`,
+                        // Inside the lane's padding, kept off its edges.
+                        top: `calc(12px + (100% - 24px) * ${Math.min(0.92, Math.max(0.08, y))})`,
+                        transform: `translateY(-50%)${flip ? " translateX(-100%)" : ""}`,
+                      }}
+                    >
+                      <span
+                        className="size-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: lane.color }}
+                      />
+                      {figure(v, lane)}
+                    </span>
+                  );
+                })()}
               <svg
                 className="h-full w-full overflow-visible"
                 viewBox={`0 0 ${Math.max(1, width)} 100`}
@@ -395,7 +778,13 @@ export function StackedTelemetry({
               </svg>
             </div>
           ))}
-          <CursorLine cursorMs={cursorMs} windowMs={windowMs} pill />
+          <SelectionBand selection={selection} windowMs={windowMs} />
+          <CursorLine
+            cursorMs={cursorMs}
+            windowMs={windowMs}
+            pill
+            locked={locked}
+          />
         </div>
         <div className="border-t border-border">
           <TimeAxis windowMs={windowMs} />
@@ -404,6 +793,92 @@ export function StackedTelemetry({
     </div>
   );
 }
+
+/** Lanes set by hand are no shorter and no taller than these, px. */
+const LANE_MIN_H = 80;
+const LANE_MAX_H = 480;
+
+/** The bottom edge of one telemetry lane while the layout is edited: drag
+ * to set its height, double-click for its own again. Above the layout's
+ * editing veil (z 1200), which would otherwise take the pointer. */
+function LaneHandle({
+  label,
+  onDraft,
+  onDone,
+  begin,
+  end,
+}: {
+  label: string;
+  onDraft: (h: number | null) => void;
+  onDone: (h: number | null) => void;
+  begin: () => void;
+  end: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      draggable={false}
+      aria-label={label}
+      title={label}
+      onPointerDown={(event) => {
+        event.stopPropagation();
+        const lane = event.currentTarget.parentElement;
+        if (!lane) return;
+        begin();
+        const target = event.currentTarget;
+        try {
+          target.setPointerCapture(event.pointerId);
+        } catch {
+          // A pointer the browser no longer tracks: no capture.
+        }
+        const startY = event.clientY;
+        const startH = lane.getBoundingClientRect().height;
+        const clamp = (h: number) =>
+          Math.round(Math.min(LANE_MAX_H, Math.max(LANE_MIN_H, h)));
+        let last = clamp(startH);
+        let moved = false;
+        const onMove = (e: PointerEvent) => {
+          moved = true;
+          last = clamp(startH + e.clientY - startY);
+          onDraft(last);
+        };
+        let done = false;
+        const onUp = () => {
+          if (done) return;
+          done = true;
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          window.removeEventListener("pointercancel", onUp);
+          window.removeEventListener("blur", onUp);
+          target.removeEventListener("lostpointercapture", onUp);
+          end();
+          onDraft(null);
+          if (moved) onDone(last);
+        };
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onUp);
+        window.addEventListener("blur", onUp);
+        target.addEventListener("lostpointercapture", onUp);
+      }}
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => {
+        event.stopPropagation();
+        onDone(null);
+      }}
+      className="absolute -bottom-3 left-1/2 z-[1300] flex h-6 w-20 -translate-x-1/2 cursor-ns-resize touch-none items-center justify-center"
+    >
+      <span
+        aria-hidden
+        className="h-1.5 w-full rounded-full bg-foreground/70 transition-colors hover:bg-foreground"
+      />
+    </button>
+  );
+}
+
+/** How long a click waits to be sure it is not the first of a double
+ * click, ms — about the shortest double-click interval systems default to. */
+const DOUBLE_CLICK_MS = 250;
 
 /** One event kind's lane. */
 export interface DistributionLane {
@@ -426,6 +901,8 @@ export function EventDistribution({
   cursorMs,
   onCursorChange,
   locked,
+  zoom,
+  onLockChange,
 }: {
   lanes: readonly DistributionLane[];
   windowMs: [number, number];
@@ -433,9 +910,24 @@ export function EventDistribution({
   cursorMs: number | null;
   onCursorChange: (ms: number) => void;
   locked: boolean;
+  zoom?: PlotZoom;
+  onLockChange?: (locked: boolean) => void;
 }) {
-  const cursor = useCursor(windowMs, onCursorChange, locked);
+  const {
+    attach: attachPlot,
+    handlers: plotHandlers,
+    selection,
+    toMs: plotMs,
+    wasDrag,
+  } = usePlotZoom(windowMs, zoom, onCursorChange, locked, onLockChange);
   const span = Math.max(1, windowMs[1] - windowMs[0]);
+  const pickTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (pickTimer.current != null) window.clearTimeout(pickTimer.current);
+    },
+    [],
+  );
   /** A click on a lane picks the event nearest to it, within 2% of the run. */
   const pickNear = (lane: DistributionLane, ms: number) => {
     let best: DistributionLane["spans"][number] | null = null;
@@ -456,7 +948,7 @@ export function EventDistribution({
         {lanes.map((lane) => (
           <div
             key={lane.kind}
-            className="flex h-14 items-center gap-2.5 border-t border-border pl-5 sm:pl-6"
+            className="flex h-[88px] items-center gap-2.5 border-t border-border pl-5 sm:pl-6"
           >
             <lane.Icon className="size-5 shrink-0" />
             <div className="min-w-0">
@@ -474,22 +966,40 @@ export function EventDistribution({
       <div className="relative min-w-0">
         <SectorStrip sectors={sectors} windowMs={windowMs} />
         <div
-          className="relative cursor-pointer touch-pan-y"
-          onPointerMove={cursor.onPointerMove}
+          ref={attachPlot}
+          className="relative cursor-pointer touch-pan-y select-none"
+          {...plotHandlers}
         >
           <SectorLines sectors={sectors} windowMs={windowMs} />
           {lanes.map((lane) => (
             <div
               key={lane.kind}
-              className="flex h-14 items-center border-t border-border"
+              className="flex h-[88px] items-center border-t border-border"
             >
               <button
                 type="button"
                 aria-label={lane.label}
-                onClick={(e) =>
-                  pickNear(lane, cursor.toMs(e.currentTarget, e.clientX))
-                }
-                className="relative h-6 w-full cursor-pointer overflow-hidden rounded-md bg-muted"
+                onClick={(e) => {
+                  if (wasDrag()) return;
+                  // One click picks the event; two lock the cursor where
+                  // they land (by request, 2026-12-16), so the pick waits
+                  // out a double-click before it moves the cursor.
+                  if (pickTimer.current != null)
+                    window.clearTimeout(pickTimer.current);
+                  pickTimer.current = null;
+                  if (e.detail > 1) return;
+                  const ms = plotMs(e.clientX);
+                  pickTimer.current = window.setTimeout(() => {
+                    pickTimer.current = null;
+                    pickNear(lane, ms);
+                  }, DOUBLE_CLICK_MS);
+                }}
+                onDoubleClick={() => {
+                  if (pickTimer.current != null)
+                    window.clearTimeout(pickTimer.current);
+                  pickTimer.current = null;
+                }}
+                className="relative h-10 w-full cursor-pointer overflow-hidden rounded-[6px] bg-muted"
               >
                 {lane.spans.map((s, i) => {
                   const l = ((s.from - windowMs[0]) / span) * 100;
@@ -501,6 +1011,8 @@ export function EventDistribution({
                       aria-hidden
                       className={cn(
                         "absolute inset-y-0.5 rounded-[2px]",
+                        // The overview's hatch, from the same zoom on.
+                        span <= HATCH_MAX_SPAN_MS && "imu-mark-hatch",
                         lane.markClass,
                       )}
                       style={{
@@ -513,7 +1025,13 @@ export function EventDistribution({
               </button>
             </div>
           ))}
-          <CursorLine cursorMs={cursorMs} windowMs={windowMs} pill />
+          <SelectionBand selection={selection} windowMs={windowMs} />
+          <CursorLine
+            cursorMs={cursorMs}
+            windowMs={windowMs}
+            pill
+            locked={locked}
+          />
         </div>
         <div className="border-t border-border">
           <TimeAxis windowMs={windowMs} />

@@ -1618,7 +1618,7 @@ function SleepSliderRow({
         </div>
         <div className="flex shrink-0 items-center gap-2 pt-0.5">
           {!message?.bad && <RowStatus saving={saving} message={message} />}
-          <span className="font-display text-lg font-bold tabular-nums">
+          <span className="font-display text-lg font-semibold tabular-nums">
             {value === null ? "–" : t.minutes(current)}
           </span>
         </div>

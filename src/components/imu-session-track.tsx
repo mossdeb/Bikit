@@ -705,7 +705,7 @@ function TrackView({
           <p className="text-xs font-medium text-muted-foreground">
             {isCircuit ? t.bestLap : t.thisRun}
           </p>
-          <p className="font-display text-3xl font-bold tabular-nums">
+          <p className="font-display text-3xl font-semibold tabular-nums">
             {formatRunTime(mineMs)}
           </p>
           {isCircuit && (

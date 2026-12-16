@@ -209,7 +209,9 @@ import {
   EventTotals,
   StackedTelemetry,
   TabCard,
+  PlotZoomBar,
   type DistributionLane,
+  type PlotZoom,
   type TabSector,
 } from "@/components/imu-session-tabs";
 import { LapSectors, PointSectors } from "@/components/imu-session-sectors";
@@ -1532,9 +1534,26 @@ export function ImuSessionAnalysis({
     [splitGates],
   );
 
-  const [activeSeries, setActiveSeries] = useState<Set<SeriesId>>(
-    new Set(["gforce"]),
-  );
+  // The plot opens on the speed (by request, 2026-12-16; it opened on the
+  // G force before) — where there is one: a recording without GPS has none,
+  // and opens on the G force as ever. `null` until the reader picks, so the
+  // default can wait for the file to say whether it has a fix.
+  const [seriesChoice, setActiveSeries] = useState<Set<SeriesId> | null>(null);
+  const activeSeries: Set<SeriesId> =
+    seriesChoice ?? new Set([data?.gps ? "speed" : "gforce"]);
+  // The Telemetria tab keeps its own pick (by request, 2026-12-16): its
+  // lanes stack, so it opens on six where the overview opens on one.
+  const [telSeriesChoice, setTelSeries] = useState<Set<SeriesId> | null>(null);
+  const telSeries: Set<SeriesId> =
+    telSeriesChoice ??
+    new Set<SeriesId>([
+      "gforce",
+      "ax",
+      "roughness",
+      "lean",
+      "speed",
+      "altitude",
+    ]);
   /** The optional panels beside the plot — the dashboard and the map, each
    * behind its own switch on the Telemetria heading row. Per session, like
    * the filters: which panels are up is a way of looking, not a setting. */
@@ -1588,7 +1607,26 @@ export function ImuSessionAnalysis({
   const [trackPopup, setTrackPopup] = useState<false | TrackDialogTab>(false);
   // The test copy's card order and its edit mode (2026-11-12). Read from
   // and written to this browser; the page itself never reads it.
-  const layout = useCardLayout(layoutEditable);
+  const layout = useCardLayout(layoutEditable, OVERVIEW_LAYOUT);
+  // Each tab's own rows (2026-12-16), kept and reset apart.
+  const eventsLayout = useCardLayout(layoutEditable, EVENTS_LAYOUT);
+  const telemetryLayout = useCardLayout(layoutEditable, TELEMETRY_LAYOUT);
+  const pointSectorsLayout = useCardLayout(
+    layoutEditable,
+    POINT_SECTORS_LAYOUT,
+  );
+  const lapSectorsLayout = useCardLayout(layoutEditable, LAP_SECTORS_LAYOUT);
+  // The telemetry's lanes, each its own height (2026-12-16), kept beside
+  // the tab's rows and put back by its reset.
+  const laneHeightsRaw = useSyncExternalStore(
+    subscribeOrder,
+    () => (layoutEditable ? readStored(LANE_HEIGHTS_KEY) : ""),
+    () => "",
+  );
+  const laneHeights = useMemo(
+    () => parseLaneHeights(laneHeightsRaw),
+    [laneHeightsRaw],
+  );
   const dashOn = dashChoice ?? !circuitRuns;
   const [mapOn, setMapOn] = useState(true);
   // The laps card on by default on a circuit; the sectors card, its twin on
@@ -2630,7 +2668,34 @@ export function ImuSessionAnalysis({
   // be added in both places, and the pills spent a full band of the page on
   // decisions that are taken rarely. The menu says what is on — a name and
   // its mark when one is picked, a count when several are.
-  const metricsMenu = (
+  // Two picks share the one menu: the overview's and the Telemetria
+  // tab's, each item toggling its own set.
+  const toggleTelSeries = (id: SeriesId) => {
+    const next = new Set(telSeries);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setTelSeries(next);
+  };
+  const pageSeriesItems = availableSeriesDefs.map((def) => ({
+    key: def.id,
+    label: def.label,
+    sublabel: def.summary,
+    color: def.color,
+    checked: activeSeries.has(def.id),
+    onToggle: () => toggleSeries(def.id),
+  }));
+  const telSeriesItems = availableSeriesDefs.map((def) => ({
+    key: def.id,
+    label: def.label,
+    sublabel: def.summary,
+    color: def.color,
+    checked: telSeries.has(def.id),
+    onToggle: () => toggleTelSeries(def.id),
+  }));
+  const metricsMenuFor = (
+    activeSeriesDefs: typeof availableSeriesDefs,
+    seriesItems: typeof pageSeriesItems,
+  ) => (
     <ImuFilterMenu
       summary={
         // Two readings of the same control, because two things sit beside
@@ -2659,14 +2724,7 @@ export function ImuSessionAnalysis({
         </>
       }
       items={[
-        ...availableSeriesDefs.map((def) => ({
-          key: def.id,
-          label: def.label,
-          sublabel: def.summary,
-          color: def.color,
-          checked: activeSeries.has(def.id),
-          onToggle: () => toggleSeries(def.id),
-        })),
+        ...seriesItems,
         ...(hasGps
           ? []
           : [t.series.speed.label, t.series.altitude.label].map((label) => ({
@@ -2680,6 +2738,11 @@ export function ImuSessionAnalysis({
       ]}
     />
   );
+  const metricsMenu = metricsMenuFor(activeSeriesDefs, pageSeriesItems);
+  const telSeriesDefs = availableSeriesDefs.filter((def) =>
+    telSeries.has(def.id),
+  );
+  const telMetricsMenu = metricsMenuFor(telSeriesDefs, telSeriesItems);
   // Dev info, on a Sharp fork only: the median's window, Off to compare.
   const sharpMenu = sharpOn && (
     <ImuFilterMenu
@@ -2961,23 +3024,43 @@ export function ImuSessionAnalysis({
 
   // ---- The Telemetria and Eventos tabs (2026-12-16) ----
   // Both read the whole recording (or its trim): zooming is the overview's.
+  // On a motorbike's circuit the strip over the tabs' plots names the laps,
+  // not the first lap's sectors (by request, 2026-12-16): the laps are what
+  // a motocross session is read by, and six sectors of one lap crowd into
+  // its first sixth.
   const tabSectors: TabSector[] =
-    splitsOn && splitCrossings.length > 0
-      ? splitCrossings[0].slice(0, -1).map((from, i) => ({
-          key: String(i),
-          label: `S${i + 1}`,
-          time: `${proNumber((splitCrossings[0][i + 1] - from) / 1000, locale, 2)} s`,
-          fromMs: from - (trim?.startMs ?? 0),
+    engineFilter && circuitRuns && circuitRuns.length > 0
+      ? circuitRuns.map((run, k) => ({
+          key: `lap-${k}`,
+          label: tracksT.lap(k + 1),
+          time: formatDurationMillis(run.durationMs).slice(0, -1),
+          fromMs: run.entryMs - (trim?.startMs ?? 0),
         }))
-      : [];
+      : // A bike's sectors whatever the overview's switch says (by
+        // request, 2026-12-16): the tabs' strip is how a run is told apart.
+        splitCrossings.length > 0
+        ? splitCrossings[0].slice(0, -1).map((from, i) => ({
+            key: String(i),
+            label: `S${i + 1}`,
+            time: `${proNumber((splitCrossings[0][i + 1] - from) / 1000, locale, 2)} s`,
+            fromMs: from - (trim?.startMs ?? 0),
+          }))
+        : [];
   const kindOn = (kind: string) => eventsOn && activeKinds.has(kind);
-  const telemetryView = (
+  // The tabs' plots zoom the page's window, as the overview's plot does.
+  const plotZoom: PlotZoom = {
+    fullMs: full,
+    minSpan: Math.max(50, (20 / Math.max(1, sampleRateHz)) * 1000),
+    onWindowChange: setWindowMs,
+    words: t.zoom,
+  };
+  const telemetryCard = (
     <TabCard
       title={t.telemetry}
       Icon={ImuChartGlyph}
       legend={
         <div className="flex flex-wrap items-center gap-1.5">
-          {activeSeriesDefs.map((def) => (
+          {telSeriesDefs.map((def) => (
             <span
               key={def.id}
               className="flex h-7 items-center gap-1.5 rounded-full bg-muted px-2.5 text-xs font-medium"
@@ -2994,14 +3077,14 @@ export function ImuSessionAnalysis({
       }
       controls={
         <>
-          {metricsMenu}
+          {telMetricsMenu}
           {eventsMenu}
         </>
       }
     >
       <StackedTelemetry
         tMs={tMs}
-        lanes={activeSeriesDefs.map((def) => ({
+        lanes={telSeriesDefs.map((def) => ({
           id: def.id,
           label: def.label,
           summary: def.summary,
@@ -3010,7 +3093,7 @@ export function ImuSessionAnalysis({
           decimals: seriesDecimals(def.unit),
           values: shownValues[def.id],
         }))}
-        windowMs={full}
+        windowMs={win}
         sectors={tabSectors}
         bands={
           kindOn("curve")
@@ -3025,8 +3108,35 @@ export function ImuSessionAnalysis({
         onCursorChange={setCursorMs}
         locked={cursorLocked}
         words={t.tabs.stats}
+        zoom={plotZoom}
+        onLockChange={setCursorLocked}
+        laneHeights={laneHeights}
+        laneResize={
+          telemetryLayout.editing
+            ? {
+                label: t.panels.resizeRow,
+                onChange: (id, h) => {
+                  const next = { ...laneHeights };
+                  if (h == null) delete next[id];
+                  else next[id] = h;
+                  saveLaneHeights(next);
+                },
+                begin: telemetryLayout.beginResize,
+                end: telemetryLayout.endResize,
+              }
+            : undefined
+        }
       />
+      <PlotZoomBar zoom={plotZoom} windowMs={win} cursorMs={cursorMs} />
     </TabCard>
+  );
+  const telemetryView = layoutEditable ? (
+    <TabCards
+      layout={telemetryLayout}
+      cards={[{ id: "telemetry", node: telemetryCard, rowResize: false }]}
+    />
+  ) : (
+    telemetryCard
   );
   const markClass: Record<string, string> = {
     curve: "bg-[#8A8D93] dark:bg-[#6B6E75]",
@@ -3085,51 +3195,56 @@ export function ImuSessionAnalysis({
       (event) =>
         event.kind === kind || (kind === "jump" && event.kind === "drop"),
     ).length;
-  const eventsView = (
-    <>
+  const eventsBlocks = {
+    distribution: (
       <TabCard title={t.tabs.distribution} controls={eventsMenu}>
         <EventDistribution
           lanes={distributionLanes}
-          windowMs={full}
+          windowMs={win}
           sectors={tabSectors}
           cursorMs={cursorMs}
           onCursorChange={setCursorMs}
           locked={cursorLocked}
+          zoom={plotZoom}
+          onLockChange={setCursorLocked}
         />
+        <PlotZoomBar zoom={plotZoom} windowMs={win} cursorMs={cursorMs} />
       </TabCard>
-      <div className="grid gap-[18px] lg:grid-cols-[minmax(0,1fr)_minmax(320px,429px)] lg:gap-[22px]">
-        <div className="flex min-w-0 flex-col gap-2.5">
-          {eventsOn ? (
-            eventCards
-          ) : (
-            <ReadingPlaceholder>{t.menus.eventsHidden}</ReadingPlaceholder>
-          )}
-        </div>
-        {data.gps && (
-          <ImuSessionMap
-            gps={data.gps}
-            trackName={timed?.passed[0]?.track.name ?? null}
-            lines={splitsOn ? splitLines : undefined}
-            events={
-              eventsOn
-                ? data.events.filter((event) => activeKinds.has(event.kind))
-                : []
-            }
-            windowMs={full}
-            speedOn={activeSeries.has("speed")}
-            cursorMs={cursorMs}
-            onSeek={(ms) => {
-              if (!cursorLocked) setCursorMs(ms);
-            }}
-            onEventPick={(event) => setCursorMs(eventSpanMs(event)[0])}
-            title={t.map.title}
-            className={cn(
-              "h-[360px] rounded-lg lg:h-auto lg:min-h-[480px]",
-              DARK_CARD_HAIRLINE_SM,
-            )}
-          />
+    ),
+    reading: (
+      <div className="flex min-w-0 flex-col gap-2.5">
+        {eventsOn ? (
+          eventCards
+        ) : (
+          <ReadingPlaceholder>{t.menus.eventsHidden}</ReadingPlaceholder>
         )}
       </div>
+    ),
+    map: data.gps ? (
+      <ImuSessionMap
+        gps={data.gps}
+        trackName={timed?.passed[0]?.track.name ?? null}
+        lines={splitsOn ? splitLines : undefined}
+        events={
+          eventsOn
+            ? data.events.filter((event) => activeKinds.has(event.kind))
+            : []
+        }
+        windowMs={win}
+        speedOn={activeSeries.has("speed")}
+        cursorMs={cursorMs}
+        onSeek={(ms) => {
+          if (!cursorLocked) setCursorMs(ms);
+        }}
+        onEventPick={(event) => setCursorMs(eventSpanMs(event)[0])}
+        title={t.map.title}
+        className={cn(
+          "h-[360px] rounded-lg lg:h-auto lg:min-h-[480px]",
+          DARK_CARD_HAIRLINE_SM,
+        )}
+      />
+    ) : null,
+    totals: (
       <TabCard title={t.tabs.totals}>
         <EventTotals
           items={[
@@ -3180,6 +3295,27 @@ export function ImuSessionAnalysis({
           ]}
         />
       </TabCard>
+    ),
+  };
+  const eventsView = layoutEditable ? (
+    <TabCards
+      layout={eventsLayout}
+      ownW={{ map: 429 }}
+      cards={[
+        { id: "distribution", node: eventsBlocks.distribution },
+        { id: "reading", node: eventsBlocks.reading },
+        { id: "map", node: eventsBlocks.map, shown: eventsBlocks.map != null },
+        { id: "totals", node: eventsBlocks.totals },
+      ]}
+    />
+  ) : (
+    <>
+      {eventsBlocks.distribution}
+      <div className="grid gap-[18px] sm:gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(320px,429px)]">
+        {eventsBlocks.reading}
+        {eventsBlocks.map}
+      </div>
+      {eventsBlocks.totals}
     </>
   );
 
@@ -3206,13 +3342,33 @@ export function ImuSessionAnalysis({
     setCursorMs(from - sectorShift);
     setTab("telemetry");
   };
+  const sectorsAreLaps = !!(
+    timed &&
+    circuitRuns &&
+    lapSectors &&
+    lapSectors.some(Boolean)
+  );
   const sectorsView =
-    timed && circuitRuns && lapSectors && lapSectors.some(Boolean) ? (
+    timed && circuitRuns && lapSectors && sectorsAreLaps ? (
       <LapSectors
         laps={lapSectors}
         prepared={timed.prepared}
         renderMap={renderSectorMap}
         onOpenTelemetry={openTelemetryAt}
+        arrange={
+          layoutEditable
+            ? (blocks) => (
+                <TabCards
+                  layout={lapSectorsLayout}
+                  ownW={{ map: 429 }}
+                  cards={LAP_SECTORS_LAYOUT.ids.map((id) => ({
+                    id,
+                    node: blocks[id],
+                  }))}
+                />
+              )
+            : undefined
+        }
       />
     ) : timed && pointSectors?.[0] ? (
       <PointSectors
@@ -3222,6 +3378,20 @@ export function ImuSessionAnalysis({
         currentId={`${sessionId}:0`}
         renderMap={renderSectorMap}
         onOpenTelemetry={openTelemetryAt}
+        arrange={
+          layoutEditable
+            ? (blocks) => (
+                <TabCards
+                  layout={pointSectorsLayout}
+                  ownW={{ map: 429 }}
+                  cards={POINT_SECTORS_LAYOUT.ids.map((id) => ({
+                    id,
+                    node: blocks[id],
+                  }))}
+                />
+              )
+            : undefined
+        }
       />
     ) : null;
 
@@ -3236,7 +3406,7 @@ export function ImuSessionAnalysis({
           // where the run stands on its track, opening the track's times.
           <div className="flex flex-col items-start gap-2 lg:items-center lg:gap-5">
             <p
-              className="flex items-center gap-2 font-display text-4xl leading-tight font-bold tabular-nums"
+              className="flex items-center gap-2 font-display text-4xl leading-tight font-semibold tabular-nums"
               aria-label={`${t.resume.duration} ${durationText}`}
             >
               <StatStopwatchIcon className="size-8 text-foreground [&_path]:[stroke-width:1.4]" />
@@ -3269,9 +3439,26 @@ export function ImuSessionAnalysis({
             active={tab}
             onChange={setTab}
             sectorsReady={sectorsView != null}
+            motorbike={engineFilter}
             trailing={
-              tab === "overview" &&
-              layoutEditable && <LayoutEditButtons layout={layout} />
+              layoutEditable && (
+                <LayoutEditButtons
+                  onReset={
+                    tab === "telemetry" ? () => saveLaneHeights({}) : undefined
+                  }
+                  layout={
+                    tab === "events"
+                      ? eventsLayout
+                      : tab === "telemetry"
+                        ? telemetryLayout
+                        : tab === "sectors" && sectorsView
+                          ? sectorsAreLaps
+                            ? lapSectorsLayout
+                            : pointSectorsLayout
+                          : layout
+                  }
+                />
+              )
             }
           />
         }
@@ -3286,7 +3473,7 @@ export function ImuSessionAnalysis({
             // across on a tablet, two on a phone.
             <div
               className={cn(
-                "grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-[22px]",
+                "grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-6",
                 summary.maxSpeedKmh != null
                   ? "xl:grid-cols-7"
                   : "xl:grid-cols-6",
@@ -4453,7 +4640,9 @@ function SessionCards({
 }) {
   const t = useProDict().analysis;
   return (
-    <div className="space-y-[18px]">
+    // 24 between the page's rows from `sm`, as the Figma (2026-12-16): the
+    // header, the tabs, the figures and every card row below them.
+    <div className="space-y-[18px] sm:space-y-6">
       {/* Identity and its figures: stacked while there is no room, side by
           side from `2xl`, which is where nine tiles still read beside the
           name. At `xl` they were 81px wide and "36.0 km/h" broke in two —
@@ -4492,7 +4681,9 @@ function SessionCards({
       </div>
       {tabs}
       {resume}
-      {!overview && <div className="mt-5 space-y-[18px]">{children}</div>}
+      {!overview && (
+        <div className="mt-5 space-y-[18px] sm:space-y-6">{children}</div>
+      )}
       {overview && (
         <>
           {/* `mt-5` — 20px above this block, half the 40 it carried. The 40 was
@@ -4510,7 +4701,7 @@ function SessionCards({
           which is also the floor this value cannot go under. */}
           <div
             className={cn(
-              "mt-5 rounded-lg bg-card sm:space-y-[18px] sm:rounded-none sm:bg-transparent",
+              "mt-5 rounded-lg bg-card sm:space-y-6 sm:rounded-none sm:bg-transparent",
               // A card only on a phone: the ring goes with the background.
               DARK_CARD_HAIRLINE,
               "sm:dark:ring-0",
@@ -5335,7 +5526,7 @@ function EventCard({
                 <p className="flex items-center gap-1.5 text-xs leading-4">
                   {t.speedNow}
                 </p>
-                <p className="mt-1 text-[48px] leading-[52px] font-bold whitespace-nowrap tabular-nums">
+                <p className="mt-1 text-[48px] leading-[52px] font-semibold whitespace-nowrap tabular-nums">
                   {metric.profile?.nowKmh != null
                     ? Math.round(metric.profile.nowKmh)
                     : "–"}
@@ -5361,7 +5552,7 @@ function EventCard({
                     </p>
                     {/* The figure never wraps, so "24 → 16 → 24 km/h"
                         keeps its unit on the line and its box grows. */}
-                    <p className="mt-0.5 text-base leading-6 font-bold whitespace-nowrap tabular-nums">
+                    <p className="mt-0.5 text-base leading-6 font-semibold whitespace-nowrap tabular-nums">
                       {metric.value}
                       {metric.unit && (
                         <span className="font-normal">
@@ -5403,7 +5594,7 @@ function EventCard({
                   <div className="mt-0.5 flex items-center gap-[30px]">
                     {/* The figure, with its detail line right under it. */}
                     <div className="shrink-0">
-                      <p className="text-[20px] leading-6 font-bold tabular-nums">
+                      <p className="text-[20px] leading-6 font-semibold tabular-nums">
                         {metric.value}
                         {metric.unit && (
                           <span className="font-normal">
@@ -5422,7 +5613,7 @@ function EventCard({
                       {metric.now && (
                         <p className="truncate text-xs leading-4 tabular-nums">
                           {t.nowWord}{" "}
-                          <span className="font-bold">{metric.now}</span>
+                          <span className="font-semibold">{metric.now}</span>
                         </p>
                       )}
                       {/* Where the instant sits between the event's own
@@ -5613,7 +5804,7 @@ function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
               marginBottom: lifted[i] ? 30 : 0,
               transform: `translateX(${xPct(m.ms) > 82 ? "calc(-100% + 8px)" : xPct(m.ms) < 18 ? "-8px" : "-50%"})`,
             }}
-            className="absolute bottom-[12px] rounded-[10px] border border-border bg-card px-2.5 py-0.5 text-base leading-6 font-bold whitespace-nowrap text-foreground tabular-nums"
+            className="absolute bottom-[12px] rounded-[10px] border border-border bg-card px-2.5 py-0.5 text-base leading-6 font-semibold whitespace-nowrap text-foreground tabular-nums"
           >
             {Math.round(m.kmh)}
             <span className="text-xs font-normal"> km/h</span>
@@ -5772,12 +5963,16 @@ function SessionTabs({
   active,
   onChange,
   sectorsReady,
+  motorbike,
   trailing,
 }: {
   active: SessionTabId;
   onChange: (tab: SessionTabId) => void;
   /** Whether this recording has sectors to show: a track with lines. */
   sectorsReady: boolean;
+  /** A motorbike's recording: its sectors are laps' too, and the tab says
+   * so (by request, 2026-12-16 — motorbikes only). */
+  motorbike: boolean;
   trailing?: ReactNode;
 }) {
   const t = useProDict().analysis;
@@ -5788,7 +5983,12 @@ function SessionTabs({
     ready: boolean;
   }[] = [
     { id: "overview", label: t.tabs.overview, Icon: Gauge, ready: true },
-    { id: "sectors", label: t.tabs.sectors, Icon: Flag, ready: sectorsReady },
+    {
+      id: "sectors",
+      label: motorbike ? t.tabs.lapsSectors : t.tabs.sectors,
+      Icon: Flag,
+      ready: sectorsReady,
+    },
     { id: "events", label: t.tabs.events, Icon: Split, ready: true },
     {
       id: "telemetry",
@@ -5876,7 +6076,7 @@ function HighlightCard({
         <span className="truncate">{label}</span>
       </p>
       <p className="flex items-baseline gap-1 font-display leading-none tabular-nums">
-        <span className="text-3xl font-bold min-[100rem]:text-4xl">
+        <span className="text-3xl font-semibold min-[100rem]:text-[32px]">
           {value}
         </span>
         {unit && (
@@ -6013,6 +6213,54 @@ const ROW_MAX_H = 1000;
 
 type CardLayout = ReturnType<typeof useCardLayout>;
 
+/** A card's id in an editable row: the overview's CardId, or a tab's. */
+type LayoutId = string;
+
+/** What one editable set of rows is made of and where it is kept: the
+ * overview's, and since 2026-12-16 each tab's (by request — one per tab,
+ * reset on its own). */
+interface LayoutConfig {
+  ids: readonly LayoutId[];
+  defaultRows: LayoutId[][];
+  rowsKey: string;
+  widthsKey: string;
+  heightsKey: string;
+}
+const OVERVIEW_LAYOUT: LayoutConfig = {
+  ids: CARD_IDS,
+  defaultRows: DEFAULT_CARD_ROWS,
+  rowsKey: CARD_ROWS_KEY,
+  widthsKey: CARD_WIDTHS_KEY,
+  heightsKey: CARD_HEIGHTS_KEY,
+};
+const tabLayout = (tab: string, defaultRows: LayoutId[][]): LayoutConfig => ({
+  ids: defaultRows.flat(),
+  defaultRows,
+  rowsKey: `bikit.tab.${tab}.cardRows`,
+  widthsKey: `bikit.tab.${tab}.cardWidths`,
+  heightsKey: `bikit.tab.${tab}.cardHeights`,
+});
+// The map beside the distribution on the first row (by request,
+// 2026-12-16), the event's card under them.
+const EVENTS_LAYOUT = tabLayout("events", [
+  ["distribution", "map"],
+  ["reading"],
+  ["totals"],
+]);
+const TELEMETRY_LAYOUT = tabLayout("telemetry", [["telemetry"]]);
+const POINT_SECTORS_LAYOUT = tabLayout("sectors", [
+  ["kpis"],
+  ["table", "map"],
+  ["detail"],
+]);
+// A motorbike's laps and sectors are other blocks, so they keep their own.
+const LAP_SECTORS_LAYOUT = tabLayout("laps", [
+  ["kpis"],
+  ["table", "map"],
+  ["trend", "potential"],
+  ["detail"],
+]);
+
 /**
  * The test copy's rows, remembered in this browser — read through
  * `useSyncExternalStore` like the sessions list's folds: the server renders
@@ -6038,13 +6286,14 @@ function readStored(key: string): string {
 }
 function parseWidths(
   raw: string,
+  ids: readonly LayoutId[],
   min = CARD_MIN_W,
-): Partial<Record<CardId, number>> {
+): Partial<Record<LayoutId, number>> {
   try {
     const saved = raw ? (JSON.parse(raw) as unknown) : null;
     if (saved && typeof saved === "object" && !Array.isArray(saved)) {
-      const out: Partial<Record<CardId, number>> = {};
-      for (const id of CARD_IDS) {
+      const out: Partial<Record<LayoutId, number>> = {};
+      for (const id of ids) {
         const w = (saved as Record<string, unknown>)[id];
         if (typeof w === "number" && Number.isFinite(w) && w >= min)
           out[id] = Math.round(w);
@@ -6058,7 +6307,7 @@ function parseWidths(
 }
 /** The saved rows when every card is in exactly one of them, else the
  * default. */
-function parseRows(raw: string): CardId[][] {
+function parseRows(raw: string, config: LayoutConfig): LayoutId[][] {
   try {
     const saved = raw ? (JSON.parse(raw) as unknown) : null;
     if (
@@ -6067,15 +6316,15 @@ function parseRows(raw: string): CardId[][] {
     ) {
       const flat = (saved as unknown[][]).flat();
       if (
-        flat.length === CARD_IDS.length &&
-        CARD_IDS.every((id) => flat.includes(id))
+        flat.length === config.ids.length &&
+        config.ids.every((id) => flat.includes(id))
       )
-        return saved as CardId[][];
+        return saved as LayoutId[][];
     }
   } catch {
     // A broken value: the default rows.
   }
-  return DEFAULT_CARD_ROWS;
+  return config.defaultRows;
 }
 
 /**
@@ -6090,22 +6339,22 @@ function parseRows(raw: string): CardId[][] {
  * a card off takes it out of its row and the others fill its place.
  */
 function cardRowWidths(
-  rows: CardId[][],
-  shown: ReadonlySet<CardId>,
+  rows: LayoutId[][],
+  shown: ReadonlySet<LayoutId>,
   lineW: number,
   gap: number,
-  ownW: Partial<Record<CardId, number>>,
-  setW: (id: CardId) => number | undefined,
-  dragging: readonly CardId[],
-): Partial<Record<CardId, number>> {
-  const out: Partial<Record<CardId, number>> = {};
+  ownW: Partial<Record<LayoutId, number>>,
+  setW: (id: LayoutId) => number | undefined,
+  dragging: readonly LayoutId[],
+): Partial<Record<LayoutId, number>> {
+  const out: Partial<Record<LayoutId, number>> = {};
   if (lineW <= 0) return out;
   for (const row of rows) {
     const ids = row.filter((id) => shown.has(id));
     if (ids.length === 0) continue;
     const avail = lineW - gap * (ids.length - 1);
     const min = Math.min(CARD_MIN_W, avail / ids.length);
-    const w: Partial<Record<CardId, number>> = {};
+    const w: Partial<Record<LayoutId, number>> = {};
     const set = ids.filter((id) => setW(id) != null);
     const own = ids.filter((id) => setW(id) == null && ownW[id] != null);
     const fluid = ids.filter((id) => setW(id) == null && ownW[id] == null);
@@ -6121,7 +6370,7 @@ function cardRowWidths(
           ? setGive
           : set;
     const fixed = ids.filter((id) => !give.includes(id));
-    const sum = (list: CardId[]) =>
+    const sum = (list: LayoutId[]) =>
       list.reduce((total, id) => total + (w[id] ?? 0), 0);
     // The fixed ones leave the others their minimum.
     const room = avail - give.length * min;
@@ -6180,7 +6429,7 @@ function cardLineOf(slot: HTMLElement): HTMLElement | null {
 
 /** The gaps between the rows as they stand, and the margin over the first,
  * rows with no card shown skipped. */
-function measureRowGaps(line: HTMLElement, rows: CardId[][]): RowGap[] {
+function measureRowGaps(line: HTMLElement, rows: LayoutId[][]): RowGap[] {
   const base = line.getBoundingClientRect().top;
   const boxes: { at: number; top: number; bottom: number }[] = [];
   rows.forEach((row, at) => {
@@ -6209,80 +6458,83 @@ function measureRowGaps(line: HTMLElement, rows: CardId[][]): RowGap[] {
 }
 
 /** The test copy's rows and edit mode (by request, 2026-11-12). */
-function useCardLayout(enabled: boolean) {
+function useCardLayout(enabled: boolean, config: LayoutConfig) {
   const raw = useSyncExternalStore(
     subscribeOrder,
-    () => (enabled ? readStored(CARD_ROWS_KEY) : ""),
+    () => (enabled ? readStored(config.rowsKey) : ""),
     () => "",
   );
   const widthsRaw = useSyncExternalStore(
     subscribeOrder,
-    () => (enabled ? readStored(CARD_WIDTHS_KEY) : ""),
+    () => (enabled ? readStored(config.widthsKey) : ""),
     () => "",
   );
   const heightsRaw = useSyncExternalStore(
     subscribeOrder,
-    () => (enabled ? readStored(CARD_HEIGHTS_KEY) : ""),
+    () => (enabled ? readStored(config.heightsKey) : ""),
     () => "",
   );
   // What this visit set, when storage would not keep it.
-  const [local, setLocal] = useState<CardId[][] | null>(null);
+  const [local, setLocal] = useState<LayoutId[][] | null>(null);
   const [localHeights, setLocalHeights] = useState<Partial<
-    Record<CardId, number>
+    Record<LayoutId, number>
   > | null>(null);
   const heights = useMemo(
-    () => localHeights ?? parseWidths(heightsRaw, ROW_MIN_H),
-    [localHeights, heightsRaw],
+    () => localHeights ?? parseWidths(heightsRaw, config.ids, ROW_MIN_H),
+    [localHeights, heightsRaw, config.ids],
   );
   // The row height while a bottom edge is dragged.
   const [draftRow, setDraftRow] = useState<{ row: number; h: number } | null>(
     null,
   );
   const [localWidths, setLocalWidths] = useState<Partial<
-    Record<CardId, number>
+    Record<LayoutId, number>
   > | null>(null);
-  const rows = useMemo(() => local ?? parseRows(raw), [local, raw]);
+  const rows = useMemo(
+    () => local ?? parseRows(raw, config),
+    [local, raw, config],
+  );
   const order = useMemo(() => rows.flat(), [rows]);
   const widths = useMemo(
-    () => localWidths ?? parseWidths(widthsRaw),
-    [localWidths, widthsRaw],
+    () => localWidths ?? parseWidths(widthsRaw, config.ids),
+    [localWidths, widthsRaw, config.ids],
   );
   // The widths while a gap is being dragged — the two cards beside it,
   // drawn live, saved on release.
-  const [draft, setDraft] = useState<Partial<Record<CardId, number>> | null>(
+  const [draft, setDraft] = useState<Partial<Record<LayoutId, number>> | null>(
     null,
   );
   // Set while an edge is held, so the card itself does not start to drag.
   const resizing = useRef(false);
   const [editing, setEditing] = useState(false);
-  const [dragId, setDragId] = useState<CardId | null>(null);
+  const [dragId, setDragId] = useState<LayoutId | null>(null);
   const [over, setOver] = useState<{
-    id: CardId;
+    id: LayoutId;
     side: "before" | "after";
   } | null>(null);
   // Where the gaps between the rows stand, measured as a drag starts.
   const [gaps, setGaps] = useState<RowGap[]>([]);
-  const save = (next: CardId[][]) => {
+  const save = (next: LayoutId[][]) => {
     try {
-      localStorage.setItem(CARD_ROWS_KEY, JSON.stringify(next));
+      localStorage.setItem(config.rowsKey, JSON.stringify(next));
       setLocal(null);
     } catch {
       setLocal(next);
     }
     for (const listener of orderListeners) listener();
   };
-  const saveWidths = (next: Partial<Record<CardId, number>>) => {
+  const saveWidths = (next: Partial<Record<LayoutId, number>>) => {
     try {
-      localStorage.setItem(CARD_WIDTHS_KEY, JSON.stringify(next));
+      localStorage.setItem(config.widthsKey, JSON.stringify(next));
       setLocalWidths(null);
     } catch {
       setLocalWidths(next);
     }
     for (const listener of orderListeners) listener();
   };
-  const saveHeights = (next: Partial<Record<CardId, number>>) => {
+  const saveHeights = (next: Partial<Record<LayoutId, number>>) => {
     try {
-      localStorage.setItem(CARD_HEIGHTS_KEY, JSON.stringify(next));
+      localStorage.setItem(config.heightsKey, JSON.stringify(next));
       setLocalHeights(null);
     } catch {
       setLocalHeights(next);
@@ -6290,7 +6542,7 @@ function useCardLayout(enabled: boolean) {
     for (const listener of orderListeners) listener();
   };
   /** A moved card leaves its row's height behind and takes the new one's. */
-  const dropHeight = (id: CardId) => {
+  const dropHeight = (id: LayoutId) => {
     if (heights[id] == null) return;
     const next = { ...heights };
     delete next[id];
@@ -6304,7 +6556,7 @@ function useCardLayout(enabled: boolean) {
     return set.length ? Math.max(...set) : undefined;
   };
   /** The rows without the given card, empty rows dropped. */
-  const without = (id: CardId) =>
+  const without = (id: LayoutId) =>
     rows
       .map((row) => row.filter((other) => other !== id))
       .filter((row) => row.length > 0);
@@ -6318,7 +6570,7 @@ function useCardLayout(enabled: boolean) {
     over,
     setOver,
     /** Puts the dragged card beside the target, on its row. */
-    move: (from: CardId, to: CardId, side: "before" | "after") => {
+    move: (from: LayoutId, to: LayoutId, side: "before" | "after") => {
       if (from === to) return;
       const next = without(from);
       const row = next.find((r) => r.includes(to));
@@ -6331,14 +6583,14 @@ function useCardLayout(enabled: boolean) {
     setGaps,
     /** Gives the dragged card a row of its own — before the row at `at`,
      * or at the foot. */
-    moveToNewRow: (from: CardId, at = rows.length) => {
+    moveToNewRow: (from: LayoutId, at = rows.length) => {
       const next = rows.map((row) => row.filter((other) => other !== from));
       next.splice(at, 0, [from]);
       save(next.filter((row) => row.length > 0));
       dropHeight(from);
     },
     /** The height of the row a card stands in, px, where one was set. */
-    heightOf: (id: CardId) =>
+    heightOf: (id: LayoutId) =>
       rowHeightOf(rows.findIndex((r) => r.includes(id))),
     setDraftRow,
     /** Sets a row's height on every card of it. */
@@ -6354,8 +6606,8 @@ function useCardLayout(enabled: boolean) {
     },
     /** A card's width set by its edge, px: the one being dragged, else the
      * saved one. */
-    widthOf: (id: CardId): number | undefined => draft?.[id] ?? widths[id],
-    draftIds: draft ? (Object.keys(draft) as CardId[]) : [],
+    widthOf: (id: LayoutId): number | undefined => draft?.[id] ?? widths[id],
+    draftIds: draft ? (Object.keys(draft) as LayoutId[]) : [],
     setDraft,
     /** Whether an edge is held — the card must not start to drag then. */
     isResizing: () => resizing.current,
@@ -6366,15 +6618,15 @@ function useCardLayout(enabled: boolean) {
       resizing.current = false;
     },
     /** Sets the widths of the cards either side of a gap. */
-    setWidths: (set: Partial<Record<CardId, number>>) =>
+    setWidths: (set: Partial<Record<LayoutId, number>>) =>
       saveWidths({ ...widths, ...set }),
-    clearWidths: (ids: CardId[]) => {
+    clearWidths: (ids: LayoutId[]) => {
       const next = { ...widths };
       for (const id of ids) delete next[id];
       saveWidths(next);
     },
     reset: () => {
-      save(DEFAULT_CARD_ROWS);
+      save(config.defaultRows);
       saveWidths({});
       saveHeights({});
     },
@@ -6484,10 +6736,14 @@ function LayoutSlot({
   width,
   hidden,
   className,
+  rowResize = true,
   children,
 }: {
-  id: CardId;
+  id: LayoutId;
   className?: string;
+  /** The bottom edge's handle for the row's height; off where the card
+   * sizes its own parts (the telemetry's lanes, 2026-12-16). */
+  rowResize?: boolean;
   layout: CardLayout;
   /** Its width on the row, px; unset until the line is measured. */
   width: number | undefined;
@@ -6640,7 +6896,7 @@ function LayoutSlot({
                     "[data-layout-slot]",
                   );
                 const next = slot && nextOnRow(slot);
-                const nextId = next?.dataset.cardId as CardId | undefined;
+                const nextId = next?.dataset.cardId as LayoutId | undefined;
                 if (!slot || !next || !nextId) return;
                 layout.beginResize();
                 try {
@@ -6692,7 +6948,7 @@ function LayoutSlot({
                     "[data-layout-slot]",
                   );
                 const nextId = slot && nextOnRow(slot)?.dataset.cardId;
-                layout.clearWidths(nextId ? [id, nextId as CardId] : [id]);
+                layout.clearWidths(nextId ? [id, nextId as LayoutId] : [id]);
               }}
               // Its middle on the gap's middle (the button is 24px wide).
               style={{ right: -(gapRight / 2) - 12 }}
@@ -6706,79 +6962,172 @@ function LayoutSlot({
           )}
           {/* The bottom edge: drag to set the whole row's height, between
               ROW_MIN_H and ROW_MAX_H; double-click for its own. */}
-          <button
-            type="button"
-            draggable={false}
-            aria-label={t.panels.resizeRow}
-            title={t.panels.resizeRow}
-            onPointerDown={(event) => {
-              event.stopPropagation();
-              const slot =
-                event.currentTarget.closest<HTMLElement>("[data-layout-slot]");
-              const row = layout.rows.findIndex((r) => r.includes(id));
-              if (!slot || row < 0) return;
-              layout.beginResize();
-              try {
-                event.currentTarget.setPointerCapture(event.pointerId);
-              } catch {
-                // A pointer the browser no longer tracks: no capture.
+          {rowResize && (
+            <button
+              type="button"
+              draggable={false}
+              aria-label={t.panels.resizeRow}
+              title={t.panels.resizeRow}
+              onPointerDown={(event) => {
+                event.stopPropagation();
+                const slot =
+                  event.currentTarget.closest<HTMLElement>(
+                    "[data-layout-slot]",
+                  );
+                const row = layout.rows.findIndex((r) => r.includes(id));
+                if (!slot || row < 0) return;
+                layout.beginResize();
+                try {
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                } catch {
+                  // A pointer the browser no longer tracks: no capture.
+                }
+                const startY = event.clientY;
+                const startH = slot.getBoundingClientRect().height;
+                const target = event.currentTarget;
+                const clamp = (h: number) =>
+                  Math.round(Math.min(ROW_MAX_H, Math.max(ROW_MIN_H, h)));
+                let last = clamp(startH);
+                let moved = false;
+                const onMove = (e: PointerEvent) => {
+                  moved = true;
+                  last = clamp(startH + e.clientY - startY);
+                  layout.setDraftRow({ row, h: last });
+                };
+                // Ended by any release, anywhere, or by the pointer being
+                // lost (a native drag taking over, a capture refused): left to
+                // the handle's own pointerup, a release that never reached it
+                // kept the card from ever being dragged again.
+                let done = false;
+                const onUp = () => {
+                  if (done) return;
+                  done = true;
+                  window.removeEventListener("pointermove", onMove);
+                  window.removeEventListener("pointerup", onUp);
+                  window.removeEventListener("pointercancel", onUp);
+                  window.removeEventListener("blur", onUp);
+                  target.removeEventListener("lostpointercapture", onUp);
+                  layout.endResize();
+                  layout.setDraftRow(null);
+                  if (moved) layout.setRowHeight(row, last);
+                };
+                window.addEventListener("pointermove", onMove);
+                window.addEventListener("pointerup", onUp);
+                window.addEventListener("pointercancel", onUp);
+                window.addEventListener("blur", onUp);
+                target.addEventListener("lostpointercapture", onUp);
+              }}
+              onDoubleClick={() =>
+                layout.clearRowHeight(
+                  layout.rows.findIndex((r) => r.includes(id)),
+                )
               }
-              const startY = event.clientY;
-              const startH = slot.getBoundingClientRect().height;
-              const target = event.currentTarget;
-              const clamp = (h: number) =>
-                Math.round(Math.min(ROW_MAX_H, Math.max(ROW_MIN_H, h)));
-              let last = clamp(startH);
-              let moved = false;
-              const onMove = (e: PointerEvent) => {
-                moved = true;
-                last = clamp(startH + e.clientY - startY);
-                layout.setDraftRow({ row, h: last });
-              };
-              // Ended by any release, anywhere, or by the pointer being
-              // lost (a native drag taking over, a capture refused): left to
-              // the handle's own pointerup, a release that never reached it
-              // kept the card from ever being dragged again.
-              let done = false;
-              const onUp = () => {
-                if (done) return;
-                done = true;
-                window.removeEventListener("pointermove", onMove);
-                window.removeEventListener("pointerup", onUp);
-                window.removeEventListener("pointercancel", onUp);
-                window.removeEventListener("blur", onUp);
-                target.removeEventListener("lostpointercapture", onUp);
-                layout.endResize();
-                layout.setDraftRow(null);
-                if (moved) layout.setRowHeight(row, last);
-              };
-              window.addEventListener("pointermove", onMove);
-              window.addEventListener("pointerup", onUp);
-              window.addEventListener("pointercancel", onUp);
-              window.addEventListener("blur", onUp);
-              target.addEventListener("lostpointercapture", onUp);
-            }}
-            onDoubleClick={() =>
-              layout.clearRowHeight(
-                layout.rows.findIndex((r) => r.includes(id)),
-              )
-            }
-            className="absolute -bottom-[13px] left-1/2 z-10 flex h-6 w-20 -translate-x-1/2 cursor-ns-resize touch-none items-center justify-center"
-          >
-            <span
-              aria-hidden
-              className="h-1.5 w-full rounded-full bg-foreground/70 transition-colors hover:bg-foreground"
-            />
-          </button>
+              className="absolute -bottom-[13px] left-1/2 z-10 flex h-6 w-20 -translate-x-1/2 cursor-ns-resize touch-none items-center justify-center"
+            >
+              <span
+                aria-hidden
+                className="h-1.5 w-full rounded-full bg-foreground/70 transition-colors hover:bg-foreground"
+              />
+            </button>
+          )}
         </div>
       )}
     </div>
   );
 }
 
+const LANE_HEIGHTS_KEY = "bikit.tab.telemetry.laneHeights";
+function parseLaneHeights(raw: string): Partial<Record<string, number>> {
+  try {
+    const saved = raw ? (JSON.parse(raw) as unknown) : null;
+    if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+      const out: Partial<Record<string, number>> = {};
+      for (const [id, h] of Object.entries(saved))
+        if (typeof h === "number" && Number.isFinite(h)) out[id] = h;
+      return out;
+    }
+  } catch {
+    // A broken value: no heights set.
+  }
+  return {};
+}
+function saveLaneHeights(next: Partial<Record<string, number>>) {
+  try {
+    if (Object.keys(next).length === 0)
+      localStorage.removeItem(LANE_HEIGHTS_KEY);
+    else localStorage.setItem(LANE_HEIGHTS_KEY, JSON.stringify(next));
+  } catch {
+    // Storage refused (a private window): the lanes keep their own.
+  }
+  for (const listener of orderListeners) listener();
+}
+
+/** A tab's blocks as cards on editable rows (2026-12-16): the overview's
+ * machinery — drag between rows, the width between two cards, a row's
+ * height — on the tab's own saved rows. A block with `shown: false` leaves
+ * its row, as a switched-off card does on the overview. */
+function TabCards({
+  layout,
+  cards,
+  ownW = {},
+}: {
+  layout: CardLayout;
+  cards: readonly {
+    id: LayoutId;
+    node: React.ReactNode;
+    shown?: boolean;
+    rowResize?: boolean;
+  }[];
+  /** The widths a card keeps of its own, px; the rest share the row. */
+  ownW?: Partial<Record<LayoutId, number>>;
+}) {
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
+  const line = useLineWidth(el, true);
+  const shown = new Set(
+    cards.filter((card) => card.shown !== false).map((card) => card.id),
+  );
+  const widths = cardRowWidths(
+    layout.rows,
+    shown,
+    line.width,
+    line.gap,
+    ownW,
+    layout.widthOf,
+    layout.draftIds,
+  );
+  return (
+    <div
+      ref={setEl}
+      className="flex flex-col gap-y-[18px] sm:gap-y-6 lg:relative lg:flex-row lg:flex-wrap lg:gap-x-6"
+    >
+      <NewRowZone layout={layout} />
+      <RowGapZones layout={layout} />
+      {cards.map((card) => (
+        <LayoutSlot
+          key={card.id}
+          id={card.id}
+          layout={layout}
+          width={widths[card.id]}
+          hidden={!shown.has(card.id)}
+          rowResize={card.rowResize}
+        >
+          {card.node}
+        </LayoutSlot>
+      ))}
+    </div>
+  );
+}
+
 /** "Edit layout" / "Done", and "Reset" while editing — the test copy's
  * switches, at the head of the panel switches. */
-function LayoutEditButtons({ layout }: { layout: CardLayout }) {
+function LayoutEditButtons({
+  layout,
+  onReset,
+}: {
+  layout: CardLayout;
+  /** What else the tab's reset puts back (the telemetry's lanes). */
+  onReset?: () => void;
+}) {
   const t = useProDict().analysis;
   return (
     // Apart from the panel switches by a little more than their own gap:
@@ -6787,7 +7136,10 @@ function LayoutEditButtons({ layout }: { layout: CardLayout }) {
       {layout.editing && (
         <button
           type="button"
-          onClick={layout.reset}
+          onClick={() => {
+            layout.reset();
+            onReset?.();
+          }}
           className="flex h-10 cursor-pointer items-center gap-2 rounded-full bg-muted px-3.5 text-sm font-medium transition-colors hover:bg-card dark:hover:bg-emphasis"
         >
           <RotateCcw aria-hidden className="size-4" />

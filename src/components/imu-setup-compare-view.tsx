@@ -840,7 +840,7 @@ export function ImuSetupCompareView({
                       <p className="text-xs leading-3 text-muted-foreground">
                         {words.details.changeOf}
                       </p>
-                      <p className="text-lg leading-6 font-bold tabular-nums">
+                      <p className="text-lg leading-6 font-semibold tabular-nums">
                         {d.box.text}
                       </p>
                       {d.box.delta && (
@@ -917,7 +917,7 @@ export function ImuSetupCompareView({
                                       }}
                                     />
                                   </div>
-                                  <span className="shrink-0 rounded-[8px] bg-muted px-2.5 text-sm leading-6 font-bold tabular-nums">
+                                  <span className="shrink-0 rounded-[8px] bg-muted px-2.5 text-sm leading-6 font-semibold tabular-nums">
                                     {side.value}
                                   </span>
                                 </div>

@@ -52,6 +52,12 @@ const PAINT_ORDER: Record<ImuEvent["kind"], number> = {
  * hatch (`.imu-band-*`), against `--card` so each theme mixes into its own
  * surface — Tailwind's arbitrary `bg-[color-mix(…)]` does not compile to
  * a background-color, which is how the first cut shipped transparent. */
+/** The bands' hatch only from this window down, ms (by request,
+ * 2026-12-16): over a whole run the stripes of a hundred curves added up to
+ * noise; plain colour says where, and the texture comes back once a band is
+ * wide enough to read as a surface. */
+export const HATCH_MAX_SPAN_MS = 60_000;
+
 const BAND_BG: Record<Exclude<ImuEvent["kind"], "impact">, string> = {
   jump: "imu-band-jump",
   drop: "imu-band-jump",
@@ -337,35 +343,37 @@ export function ImuChart({
    */
   const seriesRanges = useMemo(
     () =>
-      series.map((s) => {
-        let min = Infinity;
-        let max = -Infinity;
-        for (let i = 0; i < s.values.length; i++) {
-          const v = s.values[i];
-          if (!Number.isFinite(v)) continue;
-          if (v < min) min = v;
-          if (v > max) max = v;
-        }
-        const ref = s.reference?.value;
-        if (ref != null && Number.isFinite(ref) && min <= max) {
-          min = Math.min(min, ref);
-          max = Math.max(max, ref);
-        }
-        return min <= max ? { min, max } : { min: 0, max: 0 };
-      }).map((range, si, ranges) => {
-        // Series in one scale group share the group's widest range, so
-        // their heights compare: the fork's 202 mm and the shock's 78 mm on
-        // one axis (by request, 2026-11-22).
-        const group = series[si].scaleGroup;
-        if (!group) return range;
-        let { min, max } = range;
-        series.forEach((other, oi) => {
-          if (other.scaleGroup !== group) return;
-          min = Math.min(min, ranges[oi].min);
-          max = Math.max(max, ranges[oi].max);
-        });
-        return { min, max };
-      }),
+      series
+        .map((s) => {
+          let min = Infinity;
+          let max = -Infinity;
+          for (let i = 0; i < s.values.length; i++) {
+            const v = s.values[i];
+            if (!Number.isFinite(v)) continue;
+            if (v < min) min = v;
+            if (v > max) max = v;
+          }
+          const ref = s.reference?.value;
+          if (ref != null && Number.isFinite(ref) && min <= max) {
+            min = Math.min(min, ref);
+            max = Math.max(max, ref);
+          }
+          return min <= max ? { min, max } : { min: 0, max: 0 };
+        })
+        .map((range, si, ranges) => {
+          // Series in one scale group share the group's widest range, so
+          // their heights compare: the fork's 202 mm and the shock's 78 mm on
+          // one axis (by request, 2026-11-22).
+          const group = series[si].scaleGroup;
+          if (!group) return range;
+          let { min, max } = range;
+          series.forEach((other, oi) => {
+            if (other.scaleGroup !== group) return;
+            min = Math.min(min, ranges[oi].min);
+            max = Math.max(max, ranges[oi].max);
+          });
+          return { min, max };
+        }),
     [series],
   );
 
@@ -671,7 +679,7 @@ export function ImuChart({
                   <span className="font-medium text-foreground">
                     {sector.label}
                   </span>{" "}
-                  <span className="font-bold text-foreground tabular-nums">
+                  <span className="font-semibold text-foreground tabular-nums">
                     {sector.time}
                   </span>
                 </span>
@@ -899,7 +907,8 @@ export function ImuChart({
                   // so the kinds keep their own and share the texture; the
                   // colour is opaque, so the hatch of a band underneath does
                   // not show through this one's.
-                  "imu-event-band absolute inset-y-0",
+                  "absolute inset-y-0",
+                  span <= HATCH_MAX_SPAN_MS && "imu-event-band",
                   BAND_BG[event.kind],
                 )}
                 style={{ left: `${left}%`, width: `${width}%` }}

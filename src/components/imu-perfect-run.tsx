@@ -427,7 +427,7 @@ export function PerfectRunView({
           <p className="text-xs font-medium text-muted-foreground">
             {t.bestActual}
           </p>
-          <p className="font-display text-2xl font-bold tabular-nums sm:text-3xl">
+          <p className="font-display text-2xl font-semibold tabular-nums sm:text-3xl">
             {formatRunTime(best.durationMs)}
           </p>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
@@ -438,7 +438,7 @@ export function PerfectRunView({
           <p className="text-xs font-medium text-muted-foreground">
             {t.perfectRun}
           </p>
-          <p className="font-display text-2xl font-bold tabular-nums sm:text-3xl">
+          <p className="font-display text-2xl font-semibold tabular-nums sm:text-3xl">
             {formatRunTime(result.perfectMs)}
           </p>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
@@ -450,7 +450,7 @@ export function PerfectRunView({
         <div className="col-span-2 flex flex-col items-center justify-center rounded-md bg-[#D9FF00] text-center px-4 py-3 text-[#101014] sm:col-span-1">
           <p className="text-xs font-medium text-[#101014]/70">{t.gainTitle}</p>
           {gains ? (
-            <p className="flex items-center gap-1.5 font-display text-2xl font-bold tabular-nums sm:text-3xl">
+            <p className="flex items-center gap-1.5 font-display text-2xl font-semibold tabular-nums sm:text-3xl">
               <ArrowDown className="size-5 shrink-0" strokeWidth={2.5} />
               {seconds(result.gainMs, locale)} s
             </p>
