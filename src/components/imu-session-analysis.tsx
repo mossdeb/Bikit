@@ -21,6 +21,7 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  Flag,
   Gauge,
   GripVertical,
   Info,
@@ -29,6 +30,7 @@ import {
   RotateCcw,
   Scissors,
   ShieldCheck,
+  Split,
   TrendingDown,
   TrendingUp,
   Undo2,
@@ -202,6 +204,15 @@ import { ImuChart, type ImuChartSeries } from "@/components/imu-chart";
 import { ImuSessionDashboard } from "@/components/imu-session-dashboard";
 import { ImuSessionMap, type ImuMapLine } from "@/components/imu-session-map";
 import { ImuChartGlyph } from "@/components/imu-pro-logo";
+import {
+  EventDistribution,
+  EventTotals,
+  StackedTelemetry,
+  TabCard,
+  type DistributionLane,
+  type TabSector,
+} from "@/components/imu-session-tabs";
+import { LapSectors, PointSectors } from "@/components/imu-session-sectors";
 import { useProDict, useProLocale } from "@/components/pro-locale";
 import { proNumber, type ProDictionary } from "@/lib/i18n/pro";
 import { useAdminUi } from "@/components/admin-ui";
@@ -1619,6 +1630,9 @@ export function ImuSessionAnalysis({
   /** Whether the chart has the cursor pinned (its double-click lock). The
    * chart owns the lock; this is a copy for the map's seek to consult. */
   const [cursorLocked, setCursorLocked] = useState(false);
+  /** The section on screen (2026-12-16): the overview, or one of the views
+   * built so far. */
+  const [tab, setTab] = useState<SessionTabId>("overview");
   /** The value pills on the plot, by the cursor's hand. Off by default (by
    * request): the reading panel already answers the cursor, and the pills
    * are the opt-in extra for tracing one line closely. */
@@ -2811,6 +2825,406 @@ export function ImuSessionAnalysis({
     </>
   );
 
+  // The reading cards for the cursor's instant — the overview's reading
+  // panel and the events tab show the same ones.
+  const eventCards = (
+    <>
+      {/* The instant's own card only when it is not a
+                            high-g shock's (by request, 2026-09-28): on a
+                            shock the plain "time and G" card said nothing the
+                            shock's card below does not. */}
+      {(primaryDesc || !cursorShock) && (
+        <EventCard
+          title={primaryDesc ? primaryDesc.title : null}
+          Icon={primaryDesc ? primaryDesc.Icon : EnduroBikeIcon}
+          timeMs={tMs[cursorIndex]}
+          outsideMs={primaryOffsetMs}
+          confidence={primaryEvent?.confidence ?? null}
+          // "Snapshot" on an event the cursor is INSIDE, when
+          // the recording has a track to put gates on. Not on
+          // the ghost card outside the event — that one is a
+          // neighbour's, and a Snapshot made from it would be
+          // of a corner the cursor is not in.
+          action={
+            // Passed outside the event too: the card keeps its
+            // place, invisible and inert (EventCard), so the head
+            // holds its height as the cursor crosses the edge.
+            snapshotSession && primaryEvent && snapshotKindOf(primaryEvent) ? (
+              <ImuSnapshotCreate
+                prepared={snapshotSession}
+                event={primaryEvent}
+                sessionId={sessionId}
+                existing={existingSnapshots}
+                loadSession={loadSnapshotSession}
+              />
+            ) : undefined
+          }
+          metrics={
+            primaryDesc
+              ? primaryDesc.metrics
+              : [
+                  {
+                    label: t.event.gforce,
+                    value: proNumber(gForce[cursorIndex], locale, 2),
+                    unit: "G",
+                  },
+                ]
+          }
+        />
+      )}
+
+      {/* Anything else COVERING the same instant — a rough section
+                      under an impact, say — gets the same card, one rung
+                      quieter. Covering, not merely within reach: the reach
+                      is what keeps the headline card standing past its
+                      event's edges, and with two seconds of it a panel that
+                      listed every neighbour showed four corners at once. */}
+      {cursorHits
+        .slice(1)
+        .filter(({ offsetMs }) => offsetMs === 0)
+        .map(({ event, offsetMs }, i) => {
+          const desc = describeEvent(event, eventContext, t, locale);
+          return (
+            <EventCard
+              key={i}
+              // Phone rhythm only — at `lg` these are grid items and
+              // the gap is the grid's.
+              className="mt-2 lg:mt-0"
+              title={desc.title}
+              Icon={desc.Icon}
+              outsideMs={offsetMs}
+              confidence={event.confidence}
+              // "Comparar" here too (by request, 2026-09-20):
+              // a brake inside a corner is never the headline
+              // card, and was the one event with gates of its
+              // own that could not be compared. These cards
+              // only stand while the cursor is inside their
+              // event, which is the headline's own rule.
+              action={
+                snapshotSession && snapshotKindOf(event) ? (
+                  <ImuSnapshotCreate
+                    prepared={snapshotSession}
+                    event={event}
+                    sessionId={sessionId}
+                    existing={existingSnapshots}
+                    loadSession={loadSnapshotSession}
+                  />
+                ) : undefined
+              }
+              metrics={desc.metrics}
+            />
+          );
+        })}
+      {cursorShock && (
+        <EventCard
+          className="mt-2 lg:mt-0"
+          title={t.event.shockTitle}
+          Icon={Activity}
+          timeMs={cursorShock.timeMs}
+          confidence={null}
+          action={<ShockWindow hit={cursorShock} />}
+          metrics={[
+            {
+              label: t.event.peak,
+              value: proNumber(cursorShock.peakG, locale, 1),
+              unit: "G",
+            },
+            {
+              label: t.event.width,
+              value: proNumber(highGWidthMs(cursorShock), locale, 1),
+              unit: "ms",
+            },
+            // What the main IMU read of the same hit — the
+            // figure every other card and the plot go by.
+            ...(() => {
+              const peak = windowPeak(
+                tMs,
+                gForce,
+                cursorShock.timeMs - HIGHG_LINK_MS,
+                cursorShock.timeMs + HIGHG_LINK_MS,
+              );
+              return peak != null
+                ? [
+                    {
+                      label: t.event.mainImu,
+                      value: proNumber(peak, locale, 1),
+                      unit: "G",
+                    },
+                  ]
+                : [];
+            })(),
+          ]}
+        />
+      )}
+    </>
+  );
+
+  // ---- The Telemetria and Eventos tabs (2026-12-16) ----
+  // Both read the whole recording (or its trim): zooming is the overview's.
+  const tabSectors: TabSector[] =
+    splitsOn && splitCrossings.length > 0
+      ? splitCrossings[0].slice(0, -1).map((from, i) => ({
+          key: String(i),
+          label: `S${i + 1}`,
+          time: `${proNumber((splitCrossings[0][i + 1] - from) / 1000, locale, 2)} s`,
+          fromMs: from - (trim?.startMs ?? 0),
+        }))
+      : [];
+  const kindOn = (kind: string) => eventsOn && activeKinds.has(kind);
+  const telemetryView = (
+    <TabCard
+      title={t.telemetry}
+      Icon={ImuChartGlyph}
+      legend={
+        <div className="flex flex-wrap items-center gap-1.5">
+          {activeSeriesDefs.map((def) => (
+            <span
+              key={def.id}
+              className="flex h-7 items-center gap-1.5 rounded-full bg-muted px-2.5 text-xs font-medium"
+            >
+              <span
+                aria-hidden
+                className="size-1.5 rounded-full"
+                style={{ background: def.color }}
+              />
+              {def.label}
+            </span>
+          ))}
+        </div>
+      }
+      controls={
+        <>
+          {metricsMenu}
+          {eventsMenu}
+        </>
+      }
+    >
+      <StackedTelemetry
+        tMs={tMs}
+        lanes={activeSeriesDefs.map((def) => ({
+          id: def.id,
+          label: def.label,
+          summary: def.summary,
+          unit: def.unit,
+          color: def.color,
+          decimals: seriesDecimals(def.unit),
+          values: shownValues[def.id],
+        }))}
+        windowMs={full}
+        sectors={tabSectors}
+        bands={
+          kindOn("curve")
+            ? data.events.flatMap((event) =>
+                event.kind === "curve"
+                  ? [[event.startMs, event.endMs] as [number, number]]
+                  : [],
+              )
+            : []
+        }
+        cursorMs={cursorMs}
+        onCursorChange={setCursorMs}
+        locked={cursorLocked}
+        words={t.tabs.stats}
+      />
+    </TabCard>
+  );
+  const markClass: Record<string, string> = {
+    curve: "bg-[#8A8D93] dark:bg-[#6B6E75]",
+    jump: "bg-[#C8F500]",
+    impact: "bg-[#F5533D]",
+    rough_section: "bg-[#5B5E66] dark:bg-[#B0B3B8]",
+    braking: "bg-[#FFD466]",
+    crash: "bg-[#E5484D]",
+    [HIGHG_KIND]: "bg-foreground",
+  };
+  const distributionLanes: DistributionLane[] = activeKindDefs
+    .filter((def) => kindOn(def.kind))
+    .map((def) => {
+      if (def.kind === HIGHG_KIND) {
+        const shocks = data.highG ?? [];
+        const peak = shocks.reduce((m, s) => Math.max(m, s.peakG), 0);
+        return {
+          kind: def.kind,
+          label: t.kinds[def.kind],
+          note:
+            shocks.length > 0
+              ? `${t.tabs.inRun(shocks.length)} · ${proNumber(peak, locale, 0)} G`
+              : t.tabs.inRun(0),
+          Icon: def.Icon,
+          markClass: markClass[def.kind],
+          spans: shocks.map((shock) => ({
+            from: shock.timeMs,
+            to: shock.timeMs,
+            pick: () => setCursorMs(shock.timeMs),
+          })),
+        };
+      }
+      // A drop is a jump on this page, as on the events menu.
+      const events = data.events.filter(
+        (event) =>
+          event.kind === def.kind ||
+          (def.kind === "jump" && event.kind === "drop"),
+      );
+      return {
+        kind: def.kind,
+        label: t.kinds[def.kind],
+        note:
+          def.kind === "rough_section" && events.length > 0
+            ? `${t.tabs.inRun(events.length)} · ${formatSessionTime(roughMs)}`
+            : t.tabs.inRun(events.length),
+        Icon: def.Icon,
+        markClass: markClass[def.kind],
+        spans: events.map((event) => {
+          const [from, to] = eventSpanMs(event);
+          return { from, to, pick: () => setCursorMs(from) };
+        }),
+      };
+    });
+  const countOf = (kind: string) =>
+    data.events.filter(
+      (event) =>
+        event.kind === kind || (kind === "jump" && event.kind === "drop"),
+    ).length;
+  const eventsView = (
+    <>
+      <TabCard title={t.tabs.distribution} controls={eventsMenu}>
+        <EventDistribution
+          lanes={distributionLanes}
+          windowMs={full}
+          sectors={tabSectors}
+          cursorMs={cursorMs}
+          onCursorChange={setCursorMs}
+          locked={cursorLocked}
+        />
+      </TabCard>
+      <div className="grid gap-[18px] lg:grid-cols-[minmax(0,1fr)_minmax(320px,429px)] lg:gap-[22px]">
+        <div className="flex min-w-0 flex-col gap-2.5">
+          {eventsOn ? (
+            eventCards
+          ) : (
+            <ReadingPlaceholder>{t.menus.eventsHidden}</ReadingPlaceholder>
+          )}
+        </div>
+        {data.gps && (
+          <ImuSessionMap
+            gps={data.gps}
+            trackName={timed?.passed[0]?.track.name ?? null}
+            lines={splitsOn ? splitLines : undefined}
+            events={
+              eventsOn
+                ? data.events.filter((event) => activeKinds.has(event.kind))
+                : []
+            }
+            windowMs={full}
+            speedOn={activeSeries.has("speed")}
+            cursorMs={cursorMs}
+            onSeek={(ms) => {
+              if (!cursorLocked) setCursorMs(ms);
+            }}
+            onEventPick={(event) => setCursorMs(eventSpanMs(event)[0])}
+            title={t.map.title}
+            className={cn(
+              "h-[360px] rounded-lg lg:h-auto lg:min-h-[480px]",
+              DARK_CARD_HAIRLINE_SM,
+            )}
+          />
+        )}
+      </div>
+      <TabCard title={t.tabs.totals}>
+        <EventTotals
+          items={[
+            {
+              key: "curve",
+              label: t.kinds.curve,
+              value: String(countOf("curve")),
+              dotClass: markClass.curve,
+            },
+            {
+              key: "jump",
+              label: t.kinds.jump,
+              value: String(countOf("jump")),
+              dotClass: markClass.jump,
+            },
+            {
+              key: "impact",
+              label: t.kinds.impact,
+              value: String(countOf("impact")),
+              dotClass: markClass.impact,
+            },
+            {
+              key: "braking",
+              label: t.kinds.braking,
+              value: String(countOf("braking")),
+              dotClass: markClass.braking,
+            },
+            {
+              key: "rough",
+              label: t.resume.rough,
+              value: formatSessionTime(roughMs),
+              dotClass: markClass.rough_section,
+            },
+            ...(data.highG
+              ? [
+                  {
+                    key: "highg",
+                    label: t.kinds.highg,
+                    value: `${proNumber(
+                      data.highG.reduce((m, s) => Math.max(m, s.peakG), 0),
+                      locale,
+                      0,
+                    )} G`,
+                    dotClass: markClass[HIGHG_KIND],
+                  },
+                ]
+              : []),
+          ]}
+        />
+      </TabCard>
+    </>
+  );
+
+  // ---- The Sectores tab (2026-12-16) ----
+  // On the whole recording's clock, like the crossings; the map and the
+  // cursor read the trimmed one.
+  const sectorShift = trim?.startMs ?? 0;
+  const renderSectorMap = (from: number, to: number) =>
+    data.gps ? (
+      <ImuSessionMap
+        gps={data.gps}
+        trackName={timed?.passed[0]?.track.name ?? null}
+        lines={splitLines}
+        events={[]}
+        windowMs={[from - sectorShift, to - sectorShift]}
+        speedOn={false}
+        cursorMs={null}
+        onSeek={() => {}}
+        title={t.map.title}
+        className={cn("h-full rounded-lg", DARK_CARD_HAIRLINE_SM)}
+      />
+    ) : null;
+  const openTelemetryAt = (from: number) => {
+    setCursorMs(from - sectorShift);
+    setTab("telemetry");
+  };
+  const sectorsView =
+    timed && circuitRuns && lapSectors && lapSectors.some(Boolean) ? (
+      <LapSectors
+        laps={lapSectors}
+        prepared={timed.prepared}
+        renderMap={renderSectorMap}
+        onOpenTelemetry={openTelemetryAt}
+      />
+    ) : timed && pointSectors?.[0] ? (
+      <PointSectors
+        bounds={pointSectors[0]}
+        prepared={timed.prepared}
+        perfect={perfect}
+        currentId={`${sessionId}:0`}
+        renderMap={renderSectorMap}
+        onOpenTelemetry={openTelemetryAt}
+      />
+    ) : null;
+
   return (
     <SessionDataContext.Provider value={data}>
       <SessionCards
@@ -2850,450 +3264,458 @@ export function ImuSessionAnalysis({
             )}
           </div>
         }
-        /* Session résumé: the numbers the whole recording boils down to. It
-         shares the identity's card, because both answer "what recording is
-         this" — the reading of it starts in the card below.
-
-         Eight figures with a GPS track, six without. The phone keeps three
-         loose columns and takes the ragged last row that follows: a ruled
-         box, which is what the bike header's totals use, would draw its
-         dividers into the empty cells. */
+        tabs={
+          <SessionTabs
+            active={tab}
+            onChange={setTab}
+            sectorsReady={sectorsView != null}
+            trailing={
+              tab === "overview" &&
+              layoutEditable && <LayoutEditButtons layout={layout} />
+            }
+          />
+        }
+        /* Session résumé: the numbers the whole recording boils down to,
+         since 2026-12-16 (from the Figma redesign) one card each in a row
+         of their own under the section tabs — the overview's highlights —
+         and no longer a ruled box inside the identity's card. */
+        overview={tab === "overview"}
         resume={
-          // The figures in the design's compact tiles (by request,
-          // 2026-10-26, from a mockup): the mark and its name on one line,
-          // the figure under them, six in a ruled box. Distance and top
-          // speed went with the redesign; "Acidentado", the time spent in
-          // rough sections, came in. The phone keeps three loose columns.
-          <div className="border-t border-border px-5 pt-5 pb-5 sm:border-0 sm:px-6 sm:pt-0 lg:pb-6">
-            <div className="sm:overflow-hidden sm:rounded-[14px] sm:border sm:border-border sm:bg-card">
-              <div
-                className={cn(
-                  "grid grid-cols-3 gap-x-3 gap-y-6 sm:gap-px sm:bg-border",
-                  summary.maxSpeedKmh != null
-                    ? "sm:grid-cols-4 sm:max-md:*:last:col-span-2 md:grid-cols-7 lg:max-[1120px]:grid-cols-4 lg:max-[1120px]:*:last:col-span-2"
-                    : "sm:grid-cols-6",
-                )}
-              >
-                {/* "High G" (by request, 2026-10-26): the high-g sensor's
-                  peak when it caught a harder hit than the main IMU reads
-                  — its figure, alone, no note. Without one (firmware
-                  before V15, or nothing past its trigger), the main IMU's
-                  peak, "≥ 16" at its ceiling. */}
-                <CompactStat
-                  Icon={StatMetricIcon}
-                  label={t.resume.maxG}
-                  value={
-                    highGPeak != null && highGPeak > summary.maxG
-                      ? `${proNumber(highGPeak, locale, 0)} G`
-                      : summary.maxG >= LSM_CEILING_G
-                        ? "≥ 16 G"
-                        : `${proNumber(summary.maxG, locale, 2)} G`
-                  }
+          tab === "overview" && (
+            // One row from `xl` (seven with a GPS track, six without); four
+            // across on a tablet, two on a phone.
+            <div
+              className={cn(
+                "grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-[22px]",
+                summary.maxSpeedKmh != null
+                  ? "xl:grid-cols-7"
+                  : "xl:grid-cols-6",
+              )}
+            >
+              {/* "High G" (by request, 2026-10-26): the high-g sensor's peak
+              when it caught a harder hit than the main IMU reads. Without
+              one, the main IMU's peak, "≥ 16" at its ceiling. */}
+              <HighlightCard
+                Icon={StatMetricIcon}
+                label={t.resume.maxG}
+                value={
+                  highGPeak != null && highGPeak > summary.maxG
+                    ? proNumber(highGPeak, locale, 0)
+                    : summary.maxG >= LSM_CEILING_G
+                      ? "≥ 16"
+                      : proNumber(summary.maxG, locale, 2)
+                }
+                unit="G"
+              />
+              {/* Top speed only with a GPS track: the same figure the Rider
+              dial ends at, so the two never disagree. */}
+              {summary.maxSpeedKmh != null && (
+                <HighlightCard
+                  Icon={StatGaugeIcon}
+                  label={t.resume.maxSpeed}
+                  value={proNumber(summary.maxSpeedKmh, locale, 1)}
+                  unit="km/h"
                 />
-                {/* Top speed back in the strip (by request, 2026-12-14),
-                  only with a GPS track: the same figure the Rider dial
-                  ends at, so the two never disagree. Seven tiles need
-                  ~80px each ("Acidentado" and its mark are 79px), so
-                  where the box is narrower — below md, and from lg to
-                  1120px where the corner takes a column — they sit 4 + 3
-                  with the last one spanning two cells, so no empty cell
-                  shows the divider colour. */}
-                {summary.maxSpeedKmh != null && (
-                  <CompactStat
-                    Icon={StatGaugeIcon}
-                    label={t.resume.maxSpeed}
-                    value={`${proNumber(summary.maxSpeedKmh, locale, 1)} km/h`}
-                  />
-                )}
-                <CompactStat
-                  Icon={StatImpactIcon}
-                  label={t.resume.impacts}
-                  value={String(summary.impactCount)}
-                />
-                <CompactStat
-                  Icon={StatTurnIcon}
-                  label={t.resume.curves}
-                  value={String(summary.curveCount)}
-                />
-                <CompactStat
-                  Icon={StatJumpIcon}
-                  label={t.resume.jumps}
-                  value={String(summary.jumpCount)}
-                />
-                <CompactStat
-                  Icon={StatStopwatchIcon}
-                  label={t.resume.airtime}
-                  value={`${proNumber(summary.airtimeMs / 1000, locale, 1)} s`}
-                />
-                <CompactStat
-                  Icon={StatImpactIcon}
-                  label={t.resume.rough}
-                  value={formatSessionTime(roughMs)}
-                />
-              </div>
+              )}
+              <HighlightCard
+                Icon={StatImpactIcon}
+                label={t.resume.impacts}
+                value={String(summary.impactCount)}
+              />
+              <HighlightCard
+                Icon={StatTurnIcon}
+                label={t.resume.curves}
+                value={String(summary.curveCount)}
+              />
+              <HighlightCard
+                Icon={StatJumpIcon}
+                label={t.resume.jumps}
+                value={String(summary.jumpCount)}
+              />
+              <HighlightCard
+                Icon={StatStopwatchIcon}
+                label={t.resume.airtime}
+                value={proNumber(summary.airtimeMs / 1000, locale, 1)}
+                unit="s"
+              />
+              <HighlightCard
+                Icon={StatImpactIcon}
+                label={t.resume.rough}
+                value={formatSessionTime(roughMs)}
+              />
             </div>
-          </div>
+          )
         }
       >
-        {/* The filters, at the head of the telemetry card on a phone. From
+        {tab === "telemetry" ? (
+          telemetryView
+        ) : tab === "sectors" && sectorsView ? (
+          sectorsView
+        ) : tab === "events" ? (
+          eventsView
+        ) : (
+          <>
+            {/* The filters, at the head of the telemetry card on a phone. From
           `sm` up the very same two menus move to the Telemetria heading row
           — see below — and this copy stands down. "Velocidade" and
           "Altitude" stay listed but disabled without a GPS track, because a
           line invented from acceleration would lie. */}
-        {/* No panel switches in this copy: on a phone the Rider panel is not
+            {/* No panel switches in this copy: on a phone the Rider panel is not
           shown at all and the map is a thumbnail that costs nothing to
           leave standing, so both switches would govern something the reader
           cannot see the point of. Two menus, one row. */}
-        <div className="grid grid-cols-2 gap-1.5 px-5 pt-[22px] pb-5 sm:hidden">
-          {metricsMenu}
-          {eventsMenu}
-        </div>
+            <div className="grid grid-cols-2 gap-1.5 px-5 pt-[22px] pb-5 sm:hidden">
+              {metricsMenu}
+              {eventsMenu}
+            </div>
 
-        {/* Only the panel switches stand on the page now. The two menus went
+            {/* Only the panel switches stand on the page now. The two menus went
           down onto the plot's own head, where the thing they configure is:
           they never governed the Rider panel or the map, and a heading over
           all three cards said they did. What is left up here is the pair
           that decides which cards exist at all, which is nobody's card. */}
-        <PanelSwitchRow>
-          {panelToggles}
-          {layoutEditable && <LayoutEditButtons layout={layout} />}
-        </PanelSwitchRow>
+            <PanelSwitchRow>{panelToggles}</PanelSwitchRow>
 
-        {/* The plot and the route: one card each from `sm` up, side by side
+            {/* The plot and the route: one card each from `sm` up, side by side
           from `lg`. The plot runs to its card's edges — on a 375px phone
           the padding was over a tenth of it, and on desktop the card has no
           side padding for it to cancel; only the axis labels and the zoom
           row keep an inset. Without a GPS track the grid never engages and
           the chart keeps the whole width, as before. */}
-        <div
-          ref={cardRowRef}
-          style={{ "--imu-map-w": `${mapWidth}px` } as React.CSSProperties}
-          // The proximity tracking that used to live here is gone with the
-          // fade: the handle is a bar that stands in the channel at all times,
-          // so nothing has to measure the pointer against the boundary on
-          // every move to decide whether to show it.
-          //
-          // The grid's shape follows the switches: chart alone, chart with one
-          // panel, or all three. Spelled out as whole literal classes because
-          // Tailwind only generates what it can read in the source.
-          //
-          // `flex flex-col` below `lg` so `order` has a formatting context to
-          // work in: stacked, this was a plain block and `order` is inert
-          // there. No `gap` with it — the children keep their own `mt-4`, and
-          // since the phone's first item carries none while the rest do, the
-          // spacing lands the same as when they stacked in source order.
-          className={cn(
-            "flex flex-col",
-            // The test copy: a wrapping row instead of the grid, each card
-            // keeping its width and taking its place from the saved order.
-            layoutEditable
-              ? // Stacked, the column's gap spaces the cards: in the rider's
-                // order the cards' own top margins no longer line up.
-                "sm:gap-y-[22px] lg:relative lg:flex-row lg:flex-wrap lg:gap-x-[22px] lg:gap-y-[22px] min-[100rem]:gap-x-9 min-[100rem]:gap-y-9"
-              : lapsShown && dashOn
-                ? data.gps && mapOn
-                  ? "lg:grid lg:grid-cols-[240px_300px_minmax(0,1fr)_var(--imu-map-w)] lg:gap-x-[22px]"
-                  : "lg:grid lg:grid-cols-[240px_300px_minmax(0,1fr)] lg:gap-x-[22px]"
-                : lapsShown || dashOn
-                  ? data.gps && mapOn
-                    ? "lg:grid lg:grid-cols-[300px_minmax(0,1fr)_var(--imu-map-w)] lg:gap-x-[22px]"
-                    : "lg:grid lg:grid-cols-[300px_minmax(0,1fr)] lg:gap-x-[22px]"
-                  : data.gps && mapOn
-                    ? "lg:grid lg:grid-cols-[minmax(0,1fr)_var(--imu-map-w)] lg:gap-x-[22px]"
-                    : undefined,
-          )}
-        >
-          {/* The four blocks are placed by `order` and not by moving them in
+            <div
+              ref={cardRowRef}
+              style={{ "--imu-map-w": `${mapWidth}px` } as React.CSSProperties}
+              // The proximity tracking that used to live here is gone with the
+              // fade: the handle is a bar that stands in the channel at all times,
+              // so nothing has to measure the pointer against the boundary on
+              // every move to decide whether to show it.
+              //
+              // The grid's shape follows the switches: chart alone, chart with one
+              // panel, or all three. Spelled out as whole literal classes because
+              // Tailwind only generates what it can read in the source.
+              //
+              // `flex flex-col` below `lg` so `order` has a formatting context to
+              // work in: stacked, this was a plain block and `order` is inert
+              // there. No `gap` with it — the children keep their own `mt-4`, and
+              // since the phone's first item carries none while the rest do, the
+              // spacing lands the same as when they stacked in source order.
+              className={cn(
+                "flex flex-col",
+                // The test copy: a wrapping row instead of the grid, each card
+                // keeping its width and taking its place from the saved order.
+                layoutEditable
+                  ? // Stacked, the column's gap spaces the cards: in the rider's
+                    // order the cards' own top margins no longer line up.
+                    "sm:gap-y-[22px] lg:relative lg:flex-row lg:flex-wrap lg:gap-x-[22px] lg:gap-y-[22px] min-[100rem]:gap-x-9 min-[100rem]:gap-y-9"
+                  : lapsShown && dashOn
+                    ? data.gps && mapOn
+                      ? "lg:grid lg:grid-cols-[240px_300px_minmax(0,1fr)_var(--imu-map-w)] lg:gap-x-[22px]"
+                      : "lg:grid lg:grid-cols-[240px_300px_minmax(0,1fr)] lg:gap-x-[22px]"
+                    : lapsShown || dashOn
+                      ? data.gps && mapOn
+                        ? "lg:grid lg:grid-cols-[300px_minmax(0,1fr)_var(--imu-map-w)] lg:gap-x-[22px]"
+                        : "lg:grid lg:grid-cols-[300px_minmax(0,1fr)] lg:gap-x-[22px]"
+                      : data.gps && mapOn
+                        ? "lg:grid lg:grid-cols-[minmax(0,1fr)_var(--imu-map-w)] lg:gap-x-[22px]"
+                        : undefined,
+              )}
+            >
+              {/* The four blocks are placed by `order` and not by moving them in
             the source. The chart comes first on either layout — it is the
             thing you drag, and everything else only says what the cursor
             found. Phone: chart, map, reading, Rider. Desktop: Rider, chart,
             map, then the reading across the foot. */}
-          {/* The plot's column: one card from `sm` up, its head inside it with
+              {/* The plot's column: one card from `sm` up, its head inside it with
             the title and the menus over the plot (by request, 2026-11-12) —
             it had stood on the page above the card. */}
-          {/* While a card is dragged: the zone for a row of its own. Placed
+              {/* While a card is dragged: the zone for a row of its own. Placed
             by its `order`, at the foot of the cards. */}
-          {layoutEditable && <NewRowZone layout={layout} />}
-          {layoutEditable && <RowGapZones layout={layout} />}
-          {slot(
-            "chart",
-            <div
-              className={cn(
-                "order-1 flex min-w-0 flex-col lg:order-2 sm:overflow-hidden sm:rounded-lg sm:bg-card",
-                DARK_CARD_HAIRLINE_SM,
-              )}
-            >
-              <ChartCardHeading
-                legend={<MetricLegend defs={activeSeriesDefs} />}
-                controls={
-                  <>
-                    {sharpMenu}
-                    {metricsMenu}
-                    {eventsMenu}
-                  </>
-                }
-              />
-              <div
-                className={cn(
-                  // `flex-1` so the card takes what the head leaves: at `lg` the
-                  // grid row is as tall as the tallest column, and without it
-                  // the card would stop at its content and leave the map and the
-                  // Rider standing past its foot.
-                  "min-w-0 flex-1 sm:pt-4 sm:pb-5",
-                  // The test copy: a column, so the plot can fill a row made
-                  // taller by hand.
-                  layoutEditable && "lg:flex lg:flex-col",
-                )}
-              >
-                <ImuChart
-                  fill={layoutEditable}
-                  tMs={tMs}
-                  series={chartSeries}
-                  events={eventsOn ? data.events : []}
-                  eventKinds={activeKinds}
-                  shocks={shocksOn ? data.highG : undefined}
-                  windowMs={win}
-                  fullMs={full}
-                  cursorMs={cursorMs}
-                  onCursorChange={setCursorMs}
-                  onLockChange={setCursorLocked}
-                  // A pinch that grows back to the whole recording IS "reset zoom".
-                  onWindowChange={([from, to]) =>
-                    setWindowMs(
-                      from <= full[0] && to >= full[1] ? null : [from, to],
-                    )
-                  }
-                  showValues={valuesOn}
-                  lapBand={lapBand}
-                  splitMarks={splitMarks}
-                  sectorBand={sectorBand}
-                  bestLabel={tracksT.best}
-                />
-                <div className="mt-2 flex items-center gap-1.5 px-5 sm:px-6">
-                  <ZoomButton label={t.zoom.in} onClick={() => zoomAround(0.5)}>
-                    <Plus className="size-3.5" />
-                  </ZoomButton>
-                  <ZoomButton
-                    label={t.zoom.out}
-                    onClick={() => zoomAround(2)}
-                    disabled={!zoomed}
+              {layoutEditable && <NewRowZone layout={layout} />}
+              {layoutEditable && <RowGapZones layout={layout} />}
+              {slot(
+                "chart",
+                <div
+                  className={cn(
+                    "order-1 flex min-w-0 flex-col lg:order-2 sm:overflow-hidden sm:rounded-lg sm:bg-card",
+                    DARK_CARD_HAIRLINE_SM,
+                  )}
+                >
+                  <ChartCardHeading
+                    legend={<MetricLegend defs={activeSeriesDefs} />}
+                    controls={
+                      <>
+                        {sharpMenu}
+                        {metricsMenu}
+                        {eventsMenu}
+                      </>
+                    }
+                  />
+                  <div
+                    className={cn(
+                      // `flex-1` so the card takes what the head leaves: at `lg` the
+                      // grid row is as tall as the tallest column, and without it
+                      // the card would stop at its content and leave the map and the
+                      // Rider standing past its foot.
+                      "min-w-0 flex-1 sm:pt-4 sm:pb-5",
+                      // The test copy: a column, so the plot can fill a row made
+                      // taller by hand.
+                      layoutEditable && "lg:flex lg:flex-col",
+                    )}
                   >
-                    <Minus className="size-3.5" />
-                  </ZoomButton>
-                  {zoomed && (
-                    <button
-                      type="button"
-                      onClick={() => setWindowMs(null)}
-                      className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3 text-xs font-medium transition-colors hover:bg-muted"
-                    >
-                      <Undo2 className="size-3.5" />
-                      {t.zoom.reset}
-                    </button>
-                  )}
-                  {whole && trimOpen && (
-                    <ImuSessionTrimDialog
-                      open={trimOpen}
-                      onOpenChange={setTrimOpen}
-                      sessionId={sessionId}
-                      whole={whole}
-                      trim={trim}
-                      // The plot's window is on the trimmed clock; the dialog
-                      // speaks the whole recording's, so the trim's start is
-                      // added back.
-                      // The first sample sits a millisecond or two after zero;
-                      // an unzoomed left edge is "from the start", not 00:00.001.
-                      visibleMs={[
-                        (zoomed ? Math.round(win[0]) : 0) +
-                          (trim?.startMs ?? 0),
-                        Math.round(win[1]) + (trim?.startMs ?? 0),
-                      ]}
+                    <ImuChart
+                      fill={layoutEditable}
+                      tMs={tMs}
+                      series={chartSeries}
+                      events={eventsOn ? data.events : []}
+                      eventKinds={activeKinds}
+                      shocks={shocksOn ? data.highG : undefined}
+                      windowMs={win}
+                      fullMs={full}
+                      cursorMs={cursorMs}
+                      onCursorChange={setCursorMs}
+                      onLockChange={setCursorLocked}
+                      // A pinch that grows back to the whole recording IS "reset zoom".
+                      onWindowChange={([from, to]) =>
+                        setWindowMs(
+                          from <= full[0] && to >= full[1] ? null : [from, to],
+                        )
+                      }
+                      showValues={valuesOn}
+                      lapBand={lapBand}
+                      splitMarks={splitMarks}
+                      sectorBand={sectorBand}
+                      bestLabel={tracksT.best}
                     />
-                  )}
-                  {/* The value pills' control, on the zoom row because both
+                    <div className="mt-2 flex items-center gap-1.5 px-5 sm:px-6">
+                      <ZoomButton
+                        label={t.zoom.in}
+                        onClick={() => zoomAround(0.5)}
+                      >
+                        <Plus className="size-3.5" />
+                      </ZoomButton>
+                      <ZoomButton
+                        label={t.zoom.out}
+                        onClick={() => zoomAround(2)}
+                        disabled={!zoomed}
+                      >
+                        <Minus className="size-3.5" />
+                      </ZoomButton>
+                      {zoomed && (
+                        <button
+                          type="button"
+                          onClick={() => setWindowMs(null)}
+                          className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3 text-xs font-medium transition-colors hover:bg-muted"
+                        >
+                          <Undo2 className="size-3.5" />
+                          {t.zoom.reset}
+                        </button>
+                      )}
+                      {whole && trimOpen && (
+                        <ImuSessionTrimDialog
+                          open={trimOpen}
+                          onOpenChange={setTrimOpen}
+                          sessionId={sessionId}
+                          whole={whole}
+                          trim={trim}
+                          // The plot's window is on the trimmed clock; the dialog
+                          // speaks the whole recording's, so the trim's start is
+                          // added back.
+                          // The first sample sits a millisecond or two after zero;
+                          // an unzoomed left edge is "from the start", not 00:00.001.
+                          visibleMs={[
+                            (zoomed ? Math.round(win[0]) : 0) +
+                              (trim?.startMs ?? 0),
+                            Math.round(win[1]) + (trim?.startMs ?? 0),
+                          ]}
+                        />
+                      )}
+                      {/* The value pills' control, on the zoom row because both
                   shape what the plot shows of the cursor. A small switch, by
                   request — the panel toggles' track-and-thumb at two thirds
                   the size, since it shares a row with 32px buttons rather
                   than 40px menus. Same inks as theirs: `bg-foreground` track
                   when on, `bg-background` thumb (NOT white — the on-track is
                   light in the dark theme, and a white thumb would sink). */}
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={valuesOn}
-                    onClick={() => setValuesOn((on) => !on)}
-                    // At the row's far end, apart from the zoom cluster it shares a line
-                    // with: the three buttons act on the window, this one only dresses
-                    // the cursor's reading.
-                    // The word in the quiet ink: the switch beside it is the part
-                    // that says on/off, and a foreground label pulled this to the
-                    // same weight as the axis figures around it.
-                    className="ml-auto flex h-8 cursor-pointer items-center gap-2 text-xs font-medium text-muted-foreground"
-                  >
-                    {t.zoom.values}
-                    <span
-                      aria-hidden
-                      className={cn(
-                        "relative h-4 w-7 shrink-0 rounded-full transition-colors",
-                        valuesOn ? "bg-foreground" : "bg-muted-foreground/30",
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "absolute top-0.5 left-0.5 size-3 rounded-full bg-background transition-transform",
-                          valuesOn && "translate-x-3",
-                        )}
-                      />
-                    </span>
-                  </button>
-                  {/* The rider-sag reference, only while the pitch is drawn and
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={valuesOn}
+                        onClick={() => setValuesOn((on) => !on)}
+                        // At the row's far end, apart from the zoom cluster it shares a line
+                        // with: the three buttons act on the window, this one only dresses
+                        // the cursor's reading.
+                        // The word in the quiet ink: the switch beside it is the part
+                        // that says on/off, and a foreground label pulled this to the
+                        // same weight as the axis figures around it.
+                        className="ml-auto flex h-8 cursor-pointer items-center gap-2 text-xs font-medium text-muted-foreground"
+                      >
+                        {t.zoom.values}
+                        <span
+                          aria-hidden
+                          className={cn(
+                            "relative h-4 w-7 shrink-0 rounded-full transition-colors",
+                            valuesOn
+                              ? "bg-foreground"
+                              : "bg-muted-foreground/30",
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "absolute top-0.5 left-0.5 size-3 rounded-full bg-background transition-transform",
+                              valuesOn && "translate-x-3",
+                            )}
+                          />
+                        </span>
+                      </button>
+                      {/* The rider-sag reference, only while the pitch is drawn and
                   the file has the step (2026-10-27): its line, and the pitch
                   read from it rather than from the empty bike. Looking
                   only — nothing measured changes. */}
-                  {pitchOn && (
-                    <>
-                      <SmallSwitch
-                        label={t.sag.lineToggle}
-                        checked={sagLineOn}
-                        onToggle={() => setSagLineOn((on) => !on)}
-                      />
-                      <SmallSwitch
-                        label={t.sag.relativeToggle}
-                        checked={pitchFromSag}
-                        onToggle={() => setPitchFromSag((on) => !on)}
-                      />
-                    </>
-                  )}
-                  {/* The scissors: trim the session to the window shown. On the
+                      {pitchOn && (
+                        <>
+                          <SmallSwitch
+                            label={t.sag.lineToggle}
+                            checked={sagLineOn}
+                            onToggle={() => setSagLineOn((on) => !on)}
+                          />
+                          <SmallSwitch
+                            label={t.sag.relativeToggle}
+                            checked={pitchFromSag}
+                            onToggle={() => setPitchFromSag((on) => !on)}
+                          />
+                        </>
+                      )}
+                      {/* The scissors: trim the session to the window shown. On the
                   zoom row because that is the gesture — zoom onto the run,
                   cut — and flush right, an icon in a circle like the zoom
                   pair, and dressed like them whether or not a trim is in
                   force (by request, 2026-09-13) — the label and the dialog
                   say which. */}
-                  {SHOW_TRIM && whole && (
-                    <button
-                      type="button"
-                      onClick={() => setTrimOpen(true)}
-                      aria-label={trim ? t.zoom.trimSet : t.zoom.trim}
-                      title={trim ? t.zoom.trimSet : t.zoom.trim}
-                      className="ml-3 flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-card transition-colors hover:bg-muted"
-                    >
-                      <Scissors className="size-3.5" />
-                    </button>
-                  )}
-                  {/* Start and finish (2026-10-24): beside the scissors, which
+                      {SHOW_TRIM && whole && (
+                        <button
+                          type="button"
+                          onClick={() => setTrimOpen(true)}
+                          aria-label={trim ? t.zoom.trimSet : t.zoom.trim}
+                          title={trim ? t.zoom.trimSet : t.zoom.trim}
+                          className="ml-3 flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-card transition-colors hover:bg-muted"
+                        >
+                          <Scissors className="size-3.5" />
+                        </button>
+                      )}
+                      {/* Start and finish (2026-10-24): beside the scissors, which
                   only tidy the page — these lines time the run, on the whole
                   recording's clock like the trim dialog's. */}
-                  {whole && timed && (
-                    <ImuSessionTrackButton
-                      sessionId={sessionId}
-                      whole={whole}
-                      trim={trim}
-                      trimByTrack={trimByTrack}
-                      visibleMs={[
-                        (zoomed ? Math.round(win[0]) : 0) +
-                          (trim?.startMs ?? 0),
-                        Math.round(win[1]) + (trim?.startMs ?? 0),
-                      ]}
-                      tracks={ownTracksFirst}
-                      candidates={trackCandidates}
-                      timed={timed}
-                      editorPage={perfectRun}
-                    />
-                  )}
-                </div>
-              </div>
-            </div>,
-          )}
+                      {whole && timed && (
+                        <ImuSessionTrackButton
+                          sessionId={sessionId}
+                          whole={whole}
+                          trim={trim}
+                          trimByTrack={trimByTrack}
+                          visibleMs={[
+                            (zoomed ? Math.round(win[0]) : 0) +
+                              (trim?.startMs ?? 0),
+                            Math.round(win[1]) + (trim?.startMs ?? 0),
+                          ]}
+                          tracks={ownTracksFirst}
+                          candidates={trackCandidates}
+                          timed={timed}
+                          editorPage={perfectRun}
+                        />
+                      )}
+                    </div>
+                  </div>
+                </div>,
+              )}
 
-          {/* A circuit's laps: the row's first column, before the Rider's. */}
-          {circuitRuns &&
-            lapsOn &&
-            slot(
-              "laps",
-              <ImuSessionLaps
-                laps={circuitRuns}
-                sectors={lapSectors}
-                onExpand={() => setTrackPopup("laps")}
-                trimStartMs={trim?.startMs ?? 0}
-                onPick={setWindowMs}
-                className={cn(
-                  "order-3 mt-4 flex min-w-0 sm:rounded-lg sm:bg-card lg:order-1 lg:mt-0",
-                  DARK_CARD_HAIRLINE_SM,
+              {/* A circuit's laps: the row's first column, before the Rider's. */}
+              {circuitRuns &&
+                lapsOn &&
+                slot(
+                  "laps",
+                  <ImuSessionLaps
+                    laps={circuitRuns}
+                    sectors={lapSectors}
+                    onExpand={() => setTrackPopup("laps")}
+                    trimStartMs={trim?.startMs ?? 0}
+                    onPick={setWindowMs}
+                    className={cn(
+                      "order-3 mt-4 flex min-w-0 sm:rounded-lg sm:bg-card lg:order-1 lg:mt-0",
+                      DARK_CARD_HAIRLINE_SM,
+                    )}
+                  />,
                 )}
-              />,
-            )}
-          {/* A start-to-finish track's sectors, in the laps card's place. */}
-          {pointRuns &&
-            pointSectors &&
-            lapsOn &&
-            slot(
-              "laps",
-              <ImuSessionSplits
-                runs={pointRuns}
-                sectors={pointSectors}
-                bests={pointBests}
-                // Always there (by request, 2026-11-12): the popup on its
-                // "Sectors" tab, which every track with sector lines has.
-                onExpand={() => setTrackPopup("laps")}
-                trimStartMs={trim?.startMs ?? 0}
-                onPick={setWindowMs}
-                className={cn(
-                  "order-3 mt-4 flex min-w-0 sm:rounded-lg sm:bg-card lg:order-1 lg:mt-0",
-                  DARK_CARD_HAIRLINE_SM,
+              {/* A start-to-finish track's sectors, in the laps card's place. */}
+              {pointRuns &&
+                pointSectors &&
+                lapsOn &&
+                slot(
+                  "laps",
+                  <ImuSessionSplits
+                    runs={pointRuns}
+                    sectors={pointSectors}
+                    bests={pointBests}
+                    // Always there (by request, 2026-11-12): the popup on its
+                    // "Sectors" tab, which every track with sector lines has.
+                    onExpand={() => setTrackPopup("laps")}
+                    trimStartMs={trim?.startMs ?? 0}
+                    onPick={setWindowMs}
+                    className={cn(
+                      "order-3 mt-4 flex min-w-0 sm:rounded-lg sm:bg-card lg:order-1 lg:mt-0",
+                      DARK_CARD_HAIRLINE_SM,
+                    )}
+                  />,
                 )}
-              />,
-            )}
 
-          {/* The instant dashboard — the same cursor, read as instruments. A
+              {/* The instant dashboard — the same cursor, read as instruments. A
             card of its own beside the chart on desktop, a stacked section
             on a phone. */}
-          {dashOn &&
-            slot(
-              "rider",
-              <ImuSessionDashboard
-                riderName={riderName}
-                motorbike={engineFilter}
-                progress={dashProgress}
-                headline={
-                  dashSpeedKmh != null
-                    ? proNumber(dashSpeedKmh, locale, 1)
-                    : formatSessionTime(tMs[dashIndex])
-                }
-                headlineUnit={dashSpeedKmh != null ? "km/h" : undefined}
-                gForce={gForce[dashIndex]}
-                ax={data.channels.ax[dashIndex]}
-                axPeak={seriesStats.ax.peak}
-                ay={data.channels.ay[dashIndex]}
-                leanDeg={seriesValues.lean[dashIndex] as number}
-                pitchDeg={pitchValues[dashIndex]}
-                pitchUnreliable={
-                  vibrationValues != null &&
-                  vibrationValues[dashIndex] > VIBRATION_LIMIT_G
-                }
-                // No padding on the card itself: its sections are told apart by
-                // rules that have to reach both edges, and a padded card would
-                // hold every one of them off by 15px. Each section pads itself
-                // instead.
-                //
-                // Off the phone entirely. It is the one block that says nothing
-                // the plot and the reading have not already said — a dial and
-                // two attitudes of the instant under a cursor you are holding
-                // with the same thumb — and on a screen you scroll it was a
-                // whole panel between the reader and the end of the page. Hidden
-                // and not unmounted: the same instance is back at `sm` with no
-                // state to rebuild.
-                //
-                // `order-4` is still live where it IS shown and stacked — the
-                // `sm`-to-`lg` band — and puts it under the reading there for
-                // the same reason. From `lg` it is the first column again.
-                className={cn(
-                  "order-4 mt-4 hidden min-w-0 sm:flex sm:rounded-lg sm:bg-card lg:order-1 lg:mt-0",
-                  DARK_CARD_HAIRLINE_SM,
+              {dashOn &&
+                slot(
+                  "rider",
+                  <ImuSessionDashboard
+                    riderName={riderName}
+                    motorbike={engineFilter}
+                    progress={dashProgress}
+                    headline={
+                      dashSpeedKmh != null
+                        ? proNumber(dashSpeedKmh, locale, 1)
+                        : formatSessionTime(tMs[dashIndex])
+                    }
+                    headlineUnit={dashSpeedKmh != null ? "km/h" : undefined}
+                    gForce={gForce[dashIndex]}
+                    ax={data.channels.ax[dashIndex]}
+                    axPeak={seriesStats.ax.peak}
+                    ay={data.channels.ay[dashIndex]}
+                    leanDeg={seriesValues.lean[dashIndex] as number}
+                    pitchDeg={pitchValues[dashIndex]}
+                    pitchUnreliable={
+                      vibrationValues != null &&
+                      vibrationValues[dashIndex] > VIBRATION_LIMIT_G
+                    }
+                    // No padding on the card itself: its sections are told apart by
+                    // rules that have to reach both edges, and a padded card would
+                    // hold every one of them off by 15px. Each section pads itself
+                    // instead.
+                    //
+                    // Off the phone entirely. It is the one block that says nothing
+                    // the plot and the reading have not already said — a dial and
+                    // two attitudes of the instant under a cursor you are holding
+                    // with the same thumb — and on a screen you scroll it was a
+                    // whole panel between the reader and the end of the page. Hidden
+                    // and not unmounted: the same instance is back at `sm` with no
+                    // state to rebuild.
+                    //
+                    // `order-4` is still live where it IS shown and stacked — the
+                    // `sm`-to-`lg` band — and puts it under the reading there for
+                    // the same reason. From `lg` it is the first column again.
+                    className={cn(
+                      "order-4 mt-4 hidden min-w-0 sm:flex sm:rounded-lg sm:bg-card lg:order-1 lg:mt-0",
+                      DARK_CARD_HAIRLINE_SM,
+                    )}
+                  />,
                 )}
-              />,
-            )}
 
-          {/* The route, cursor-synchronized both ways. On a phone it takes a
+              {/* The route, cursor-synchronized both ways. On a phone it takes a
               band of its own under the chart; from `sm` it becomes a card of
               its own, and from `lg` that card stands beside the plot at its
               full height — the mockup's shape. Its card is the app's fixed
@@ -3301,130 +3723,130 @@ export function ImuSessionAnalysis({
               around it would be a bright frame on a dark picture. The filter
               switches govern its marks too — the rule that a kind switched
               off is off everywhere. */}
-          {data.gps &&
-            mapOn &&
-            slot(
-              "map",
-              // `isolate` fences the map in. Leaflet gives its panes z-indexes
-              // from 200 to 1000, and with no stacking context around them those
-              // numbers competed with the whole page — the filter menus opened
-              // from the heading row and the map painted straight over them,
-              // because a popover sits at z-40 and a Leaflet control at 800.
-              // Raising the popover was the wrong lever: it is a shared primitive
-              // and above 1000 it would also cover dialogs (z-50) and toasts.
-              // Isolating turns the map into one opaque layer that stacks by
-              // document order, so its internals stop bidding against the app.
-              // The resize handle is inside this same fence, which is why its
-              // z-[1100] still clears the panes.
-              //
-              // `//` and not `{/* */}`: this div is the whole of a `&&`
-              // expression, and a JSX comment there is a second child where only
-              // one is allowed. That trap has now bitten seven times.
-              // A card at every width, under the plot on a phone and beside it
-              // from `lg`. It was a 104px thumbnail on the phone for a week
-              // (2026-08-26 to 09-05), inert and lifted over the plot's corner,
-              // on the argument that the map made itself the subject of a
-              // screen about numbers. The first rides on a real bike said the
-              // opposite: a map you cannot read or touch is a picture, and the
-              // rider wanted to see where the curve was. So it is a map again —
-              // 280px tall, interactive, credited — and the reading follows it.
-              <div
-                className="relative isolate order-2 mt-4 min-w-0 lg:order-3 lg:mt-0"
-                style={
-                  { "--imu-map-h": `${mapHeight}px` } as React.CSSProperties
-                }
-              >
-                <ImuSessionMap
-                  gps={data.gps}
-                  trackName={timed?.passed[0]?.track.name ?? null}
-                  lines={splitsOn ? splitLines : undefined}
-                  events={
-                    eventsOn
-                      ? data.events.filter((event) =>
-                          activeKinds.has(event.kind),
-                        )
-                      : []
-                  }
-                  windowMs={win}
-                  speedOn={activeSeries.has("speed")}
-                  cursorMs={cursorMs}
-                  // A pinned cursor stays pinned: only the plot locks and
-                  // unlocks (by request, 2026-09-10), so a tap on the map while
-                  // it holds is not a seek.
-                  onSeek={(ms) => {
-                    if (!cursorLocked) setCursorMs(ms);
-                  }}
-                  // An event's mark brings the chart to it (by request,
-                  // 2026-11-06): the window slides, keeping its width, until
-                  // the event stands in it, and the cursor goes to the event.
-                  onEventPick={(event) => {
-                    const [from, to] = eventSpanMs(event);
-                    setCursorMs(from);
-                    revealSpan(from, to);
-                  }}
-                  title={t.map.title}
-                  // The hairline reaches the map too. Its surface is `--sidebar`
-                  // rather than `--card` — a fixed dark panel in both themes — so
-                  // in the light theme it is already a dark card on a light page
-                  // and needs no help; in the dark one it is #1c1c1c against
-                  // #17181b, the same vanishing edge every other card had.
-                  className={cn(
-                    // A card with the card radius at every width — as tall as
-                    // the grip under it says, 280px until dragged; from `lg` it
-                    // fills the column beside the plot.
-                    "h-[var(--imu-map-h)] rounded-lg lg:h-full",
-                    DARK_CARD_HAIRLINE_SM,
-                  )}
-                />
-                {/* The resize handle, straddling the edge the two columns
+              {data.gps &&
+                mapOn &&
+                slot(
+                  "map",
+                  // `isolate` fences the map in. Leaflet gives its panes z-indexes
+                  // from 200 to 1000, and with no stacking context around them those
+                  // numbers competed with the whole page — the filter menus opened
+                  // from the heading row and the map painted straight over them,
+                  // because a popover sits at z-40 and a Leaflet control at 800.
+                  // Raising the popover was the wrong lever: it is a shared primitive
+                  // and above 1000 it would also cover dialogs (z-50) and toasts.
+                  // Isolating turns the map into one opaque layer that stacks by
+                  // document order, so its internals stop bidding against the app.
+                  // The resize handle is inside this same fence, which is why its
+                  // z-[1100] still clears the panes.
+                  //
+                  // `//` and not `{/* */}`: this div is the whole of a `&&`
+                  // expression, and a JSX comment there is a second child where only
+                  // one is allowed. That trap has now bitten seven times.
+                  // A card at every width, under the plot on a phone and beside it
+                  // from `lg`. It was a 104px thumbnail on the phone for a week
+                  // (2026-08-26 to 09-05), inert and lifted over the plot's corner,
+                  // on the argument that the map made itself the subject of a
+                  // screen about numbers. The first rides on a real bike said the
+                  // opposite: a map you cannot read or touch is a picture, and the
+                  // rider wanted to see where the curve was. So it is a map again —
+                  // 280px tall, interactive, credited — and the reading follows it.
+                  <div
+                    className="relative isolate order-2 mt-4 min-w-0 lg:order-3 lg:mt-0"
+                    style={
+                      { "--imu-map-h": `${mapHeight}px` } as React.CSSProperties
+                    }
+                  >
+                    <ImuSessionMap
+                      gps={data.gps}
+                      trackName={timed?.passed[0]?.track.name ?? null}
+                      lines={splitsOn ? splitLines : undefined}
+                      events={
+                        eventsOn
+                          ? data.events.filter((event) =>
+                              activeKinds.has(event.kind),
+                            )
+                          : []
+                      }
+                      windowMs={win}
+                      speedOn={activeSeries.has("speed")}
+                      cursorMs={cursorMs}
+                      // A pinned cursor stays pinned: only the plot locks and
+                      // unlocks (by request, 2026-09-10), so a tap on the map while
+                      // it holds is not a seek.
+                      onSeek={(ms) => {
+                        if (!cursorLocked) setCursorMs(ms);
+                      }}
+                      // An event's mark brings the chart to it (by request,
+                      // 2026-11-06): the window slides, keeping its width, until
+                      // the event stands in it, and the cursor goes to the event.
+                      onEventPick={(event) => {
+                        const [from, to] = eventSpanMs(event);
+                        setCursorMs(from);
+                        revealSpan(from, to);
+                      }}
+                      title={t.map.title}
+                      // The hairline reaches the map too. Its surface is `--sidebar`
+                      // rather than `--card` — a fixed dark panel in both themes — so
+                      // in the light theme it is already a dark card on a light page
+                      // and needs no help; in the dark one it is #1c1c1c against
+                      // #17181b, the same vanishing edge every other card had.
+                      className={cn(
+                        // A card with the card radius at every width — as tall as
+                        // the grip under it says, 280px until dragged; from `lg` it
+                        // fills the column beside the plot.
+                        "h-[var(--imu-map-h)] rounded-lg lg:h-full",
+                        DARK_CARD_HAIRLINE_SM,
+                      )}
+                    />
+                    {/* The resize handle, straddling the edge the two columns
                   share — the split is what it adjusts, so it stands on the
                   split. A separator by role, with the separator's keyboard
                   contract; the arrows move the edge the way they point, and
                   a double click restores the default framing. Desktop only:
                   below `lg` the two are stacked and there is no split. */}
-                <button
-                  type="button"
-                  role="separator"
-                  aria-orientation="vertical"
-                  aria-label={t.map.resizeWidth}
-                  aria-valuenow={Math.round(mapWidth)}
-                  aria-valuemin={MAP_MIN_W}
-                  onPointerDown={startMapResize}
-                  onPointerMove={moveMapResize}
-                  onPointerUp={endMapResize}
-                  onPointerCancel={endMapResize}
-                  onPointerEnter={(event) => {
-                    if (event.pointerType === "mouse") setSplitHover(true);
-                  }}
-                  onPointerLeave={() => setSplitHover(false)}
-                  onBlur={() => setSplitHover(false)}
-                  onDoubleClick={() => setMapWidth(MAP_DEFAULT_W)}
-                  onKeyDown={(event) => {
-                    if (event.key === "ArrowLeft")
-                      setMapWidth((w) => Math.min(maxMapWidth(), w + 24));
-                    else if (event.key === "ArrowRight")
-                      setMapWidth((w) => Math.max(MAP_MIN_W, w - 24));
-                    else return;
-                    event.preventDefault();
-                  }}
-                  // z above 1000: the Leaflet panes inside the sibling map div
-                  // carry z-indexes up to 1000 (controls) in this same stacking
-                  // context, and at z-20 the map painted over the handle.
-                  //
-                  // The button is a 32px-wide grab area and the bar inside it is
-                  // 4px of it. A 4px target is a target you miss; a 32px one
-                  // that LOOKS 4px is the grip every split view uses. Centred on
-                  // the channel between the cards — half the gap left of the
-                  // map's edge — where it reads against the page instead of
-                  // against the dark map it would otherwise sit on.
-                  className={cn(
-                    "absolute top-1/2 left-0 z-[1100] hidden h-24 w-8 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize touch-none items-center justify-center outline-none focus-visible:[&>span]:bg-foreground lg:-ml-[11px]",
-                    // Not in the test copy: there the card's own edge, in
-                    // edit mode, sets every width (by request, 2026-11-12).
-                    !layoutEditable && "lg:flex",
-                  )}
-                >
-                  {/* Always there, and grey until the hand is on it. The disc it
+                    <button
+                      type="button"
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label={t.map.resizeWidth}
+                      aria-valuenow={Math.round(mapWidth)}
+                      aria-valuemin={MAP_MIN_W}
+                      onPointerDown={startMapResize}
+                      onPointerMove={moveMapResize}
+                      onPointerUp={endMapResize}
+                      onPointerCancel={endMapResize}
+                      onPointerEnter={(event) => {
+                        if (event.pointerType === "mouse") setSplitHover(true);
+                      }}
+                      onPointerLeave={() => setSplitHover(false)}
+                      onBlur={() => setSplitHover(false)}
+                      onDoubleClick={() => setMapWidth(MAP_DEFAULT_W)}
+                      onKeyDown={(event) => {
+                        if (event.key === "ArrowLeft")
+                          setMapWidth((w) => Math.min(maxMapWidth(), w + 24));
+                        else if (event.key === "ArrowRight")
+                          setMapWidth((w) => Math.max(MAP_MIN_W, w - 24));
+                        else return;
+                        event.preventDefault();
+                      }}
+                      // z above 1000: the Leaflet panes inside the sibling map div
+                      // carry z-indexes up to 1000 (controls) in this same stacking
+                      // context, and at z-20 the map painted over the handle.
+                      //
+                      // The button is a 32px-wide grab area and the bar inside it is
+                      // 4px of it. A 4px target is a target you miss; a 32px one
+                      // that LOOKS 4px is the grip every split view uses. Centred on
+                      // the channel between the cards — half the gap left of the
+                      // map's edge — where it reads against the page instead of
+                      // against the dark map it would otherwise sit on.
+                      className={cn(
+                        "absolute top-1/2 left-0 z-[1100] hidden h-24 w-8 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize touch-none items-center justify-center outline-none focus-visible:[&>span]:bg-foreground lg:-ml-[11px]",
+                        // Not in the test copy: there the card's own edge, in
+                        // edit mode, sets every width (by request, 2026-11-12).
+                        !layoutEditable && "lg:flex",
+                      )}
+                    >
+                      {/* Always there, and grey until the hand is on it. The disc it
                   replaces only appeared within 48px of the boundary, which
                   meant the split existed but nothing said so — you had to
                   already know to go looking. A rule standing in the channel
@@ -3433,57 +3855,59 @@ export function ImuSessionAnalysis({
                   `--border` on the page is a hair too faint to read as a
                   grip, so it takes the `--muted-foreground` at 40%, and goes
                   to full `--foreground` under the hand or through a drag. */}
-                  <span
-                    aria-hidden
-                    className={cn(
-                      "h-full w-1 rounded-full transition-colors",
-                      splitActive || splitHover
-                        ? "bg-foreground"
-                        : "bg-muted-foreground/40",
-                    )}
-                  />
-                </button>
-                {/* The phone's grip: under the map, where its bottom edge is
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "h-full w-1 rounded-full transition-colors",
+                          splitActive || splitHover
+                            ? "bg-foreground"
+                            : "bg-muted-foreground/40",
+                        )}
+                      />
+                    </button>
+                    {/* The phone's grip: under the map, where its bottom edge is
                 the one that moves. Full width so a thumb finds it, 32px
                 tall, and the same 4px bar as the split handle — a short one,
                 lying down. A separator by role with the arrows moving the
                 edge the way they point and a double tap restoring 280px.
                 `lg:hidden`, the mirror of the split handle's `lg:flex`. */}
-                <button
-                  type="button"
-                  role="separator"
-                  aria-orientation="horizontal"
-                  aria-label={t.map.resizeHeight}
-                  aria-valuenow={Math.round(mapHeight)}
-                  aria-valuemin={MAP_MIN_H}
-                  aria-valuemax={MAP_MAX_H}
-                  onPointerDown={startMapHeightResize}
-                  onPointerMove={moveMapHeightResize}
-                  onPointerUp={endMapHeightResize}
-                  onPointerCancel={endMapHeightResize}
-                  onDoubleClick={() => setMapHeight(MAP_DEFAULT_H)}
-                  onKeyDown={(event) => {
-                    if (event.key === "ArrowDown")
-                      setMapHeight((h) => Math.min(MAP_MAX_H, h + 24));
-                    else if (event.key === "ArrowUp")
-                      setMapHeight((h) => Math.max(MAP_MIN_H, h - 24));
-                    else return;
-                    event.preventDefault();
-                  }}
-                  className="flex h-8 w-full cursor-ns-resize touch-none items-center justify-center outline-none focus-visible:[&>span]:bg-foreground lg:hidden"
-                >
-                  <span
-                    aria-hidden
-                    className={cn(
-                      "h-1 w-12 rounded-full transition-colors",
-                      heightActive ? "bg-foreground" : "bg-muted-foreground/40",
-                    )}
-                  />
-                </button>
-              </div>,
-            )}
+                    <button
+                      type="button"
+                      role="separator"
+                      aria-orientation="horizontal"
+                      aria-label={t.map.resizeHeight}
+                      aria-valuenow={Math.round(mapHeight)}
+                      aria-valuemin={MAP_MIN_H}
+                      aria-valuemax={MAP_MAX_H}
+                      onPointerDown={startMapHeightResize}
+                      onPointerMove={moveMapHeightResize}
+                      onPointerUp={endMapHeightResize}
+                      onPointerCancel={endMapHeightResize}
+                      onDoubleClick={() => setMapHeight(MAP_DEFAULT_H)}
+                      onKeyDown={(event) => {
+                        if (event.key === "ArrowDown")
+                          setMapHeight((h) => Math.min(MAP_MAX_H, h + 24));
+                        else if (event.key === "ArrowUp")
+                          setMapHeight((h) => Math.max(MAP_MIN_H, h - 24));
+                        else return;
+                        event.preventDefault();
+                      }}
+                      className="flex h-8 w-full cursor-ns-resize touch-none items-center justify-center outline-none focus-visible:[&>span]:bg-foreground lg:hidden"
+                    >
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "h-1 w-12 rounded-full transition-colors",
+                          heightActive
+                            ? "bg-foreground"
+                            : "bg-muted-foreground/40",
+                        )}
+                      />
+                    </button>
+                  </div>,
+                )}
 
-          {/* Details of the instant under the cursor — the headline is the main
+              {/* Details of the instant under the cursor — the headline is the main
             event (or "Andamento normal"), its figures computed from the raw
             channels over the event's window, and the raw sample itself sits
             underneath, all channels, whatever the chart is drawing.
@@ -3497,91 +3921,93 @@ export function ImuSessionAnalysis({
             of padding) — enough that entering or leaving an event moves
             nothing. Two events at the same instant — an impact inside a rough
             section — still stack two cards and still grow past it. */}
-          <div
-            className={cn(
-              "min-h-[248px] border-t border-border px-5 pt-5 pb-6 sm:border-0 sm:p-0",
-              // The editable layout: no box of its own from `sm`; its two
-              // halves stand among the cards as cards of their own.
-              layoutEditable && "sm:contents lg:contents",
-              // It lives inside the columns block now, which is what lets the
-              // Rider panel fall past it on a phone — `order` can only shuffle
-              // siblings, and these two were in different parents.
-              //
-              // `order-3` on a phone: third of four, straight after the map,
-              // still flush against it with its own top rule. `lg:order-4`
-              // plus `col-span-full` puts it across the foot of the grid,
-              // where it stood as the block's last sibling before.
-              //
-              // The 22px above it is a margin at every width from `sm`, and
-              // the grid's gap was narrowed to `gap-x` so nothing adds to it.
-              // The block used to get that space from the parent's `space-y`,
-              // which stops reaching it a level down. Leaving it to a row gap
-              // instead does not cover the case where both panels are off:
-              // there the grid never engages, the container stays a flex
-              // column, and there is no row gap to give — measured, the card
-              // came up flush against the plot. One rule owns the distance in
-              // every combination. Zero only on a phone, where the top rule is
-              // the divider and a gap would leave it floating.
-              "order-3 sm:mt-[22px] lg:order-4 lg:col-span-full",
-              // No card of its own from `sm` (by request, 2026-09-28): the
-              // channel cards and the event cards stand straight on the page,
-              // each a card, instead of boxes inside a translucent one.
-            )}
-          >
-            {cursorIndex < 0 ? (
-              <p
-                className={cn(
-                  "text-sm text-muted-foreground",
-                  layoutEditable && "sm:order-last sm:basis-full",
-                )}
-              >
-                {t.reading.prompt}
-              </p>
-            ) : (
-              // Desktop reads the two side by side — the channels on the left, the
-              // event on the right — because they answer the same instant from two
-              // directions and stacking them puts a scroll between the question and
-              // its answer. The phone keeps them stacked, channels first.
               <div
-                ref={readGridRef}
-                // The split rides a custom property for the reason the map's
-                // does: the grid only exists from `lg` up, and an inline style
-                // cannot carry a breakpoint. `1fr` at rest, so an untouched
-                // panel is the halves it always was.
-                style={
-                  {
-                    // `minmax(0,1fr)` at rest and not a bare `1fr`: a plain
-                    // `1fr` is `minmax(auto,1fr)`, so the track refuses to go
-                    // below its content's minimum and the halves come out
-                    // uneven the moment the channels hold two cards side by
-                    // side — measured, 776/507 where 646/646 was meant.
-                    "--imu-read-w":
-                      readWidth != null ? `${readWidth}px` : "minmax(0,1fr)",
-                  } as React.CSSProperties
-                }
                 className={cn(
-                  // 22px, the lab's channel between cards — the same one the
-                  // chart, the Rider and the map already stand apart by, so the
-                  // reading below them reads as the same page and not as a
-                  // block with a rhythm of its own.
-                  "lg:items-start lg:gap-[22px] lg:grid",
-                  // The events' half always stands, empty or not — an outline
-                  // where the cards would be, because it carries the handle.
-                  // The channels' half does not (by request, 2026-09-11): with
-                  // no metric on it folds away, the split and its handle go
-                  // with it, and the events take the whole row. An outline
-                  // saying "no metrics" beside a full-width card was a column
-                  // reserved for nothing.
-                  activeSeriesDefs.length > 0
-                    ? "lg:grid-cols-[var(--imu-read-w)_minmax(0,1fr)]"
-                    : "lg:grid-cols-1",
-                  // `lg:contents` too: `lg:grid` above comes later in the
-                  // stylesheet and would otherwise win from `lg` up, putting
-                  // the metrics and events back in two equal halves.
+                  "min-h-[248px] border-t border-border px-5 pt-5 pb-6 sm:border-0 sm:p-0",
+                  // The editable layout: no box of its own from `sm`; its two
+                  // halves stand among the cards as cards of their own.
                   layoutEditable && "sm:contents lg:contents",
+                  // It lives inside the columns block now, which is what lets the
+                  // Rider panel fall past it on a phone — `order` can only shuffle
+                  // siblings, and these two were in different parents.
+                  //
+                  // `order-3` on a phone: third of four, straight after the map,
+                  // still flush against it with its own top rule. `lg:order-4`
+                  // plus `col-span-full` puts it across the foot of the grid,
+                  // where it stood as the block's last sibling before.
+                  //
+                  // The 22px above it is a margin at every width from `sm`, and
+                  // the grid's gap was narrowed to `gap-x` so nothing adds to it.
+                  // The block used to get that space from the parent's `space-y`,
+                  // which stops reaching it a level down. Leaving it to a row gap
+                  // instead does not cover the case where both panels are off:
+                  // there the grid never engages, the container stays a flex
+                  // column, and there is no row gap to give — measured, the card
+                  // came up flush against the plot. One rule owns the distance in
+                  // every combination. Zero only on a phone, where the top rule is
+                  // the divider and a gap would leave it floating.
+                  "order-3 sm:mt-[22px] lg:order-4 lg:col-span-full",
+                  // No card of its own from `sm` (by request, 2026-09-28): the
+                  // channel cards and the event cards stand straight on the page,
+                  // each a card, instead of boxes inside a translucent one.
                 )}
               >
-                {/* Only what the chart is drawing — toggling a pill toggles its
+                {cursorIndex < 0 ? (
+                  <p
+                    className={cn(
+                      "text-sm text-muted-foreground",
+                      layoutEditable && "sm:order-last sm:basis-full",
+                    )}
+                  >
+                    {t.reading.prompt}
+                  </p>
+                ) : (
+                  // Desktop reads the two side by side — the channels on the left, the
+                  // event on the right — because they answer the same instant from two
+                  // directions and stacking them puts a scroll between the question and
+                  // its answer. The phone keeps them stacked, channels first.
+                  <div
+                    ref={readGridRef}
+                    // The split rides a custom property for the reason the map's
+                    // does: the grid only exists from `lg` up, and an inline style
+                    // cannot carry a breakpoint. `1fr` at rest, so an untouched
+                    // panel is the halves it always was.
+                    style={
+                      {
+                        // `minmax(0,1fr)` at rest and not a bare `1fr`: a plain
+                        // `1fr` is `minmax(auto,1fr)`, so the track refuses to go
+                        // below its content's minimum and the halves come out
+                        // uneven the moment the channels hold two cards side by
+                        // side — measured, 776/507 where 646/646 was meant.
+                        "--imu-read-w":
+                          readWidth != null
+                            ? `${readWidth}px`
+                            : "minmax(0,1fr)",
+                      } as React.CSSProperties
+                    }
+                    className={cn(
+                      // 22px, the lab's channel between cards — the same one the
+                      // chart, the Rider and the map already stand apart by, so the
+                      // reading below them reads as the same page and not as a
+                      // block with a rhythm of its own.
+                      "lg:items-start lg:gap-[22px] lg:grid",
+                      // The events' half always stands, empty or not — an outline
+                      // where the cards would be, because it carries the handle.
+                      // The channels' half does not (by request, 2026-09-11): with
+                      // no metric on it folds away, the split and its handle go
+                      // with it, and the events take the whole row. An outline
+                      // saying "no metrics" beside a full-width card was a column
+                      // reserved for nothing.
+                      activeSeriesDefs.length > 0
+                        ? "lg:grid-cols-[var(--imu-read-w)_minmax(0,1fr)]"
+                        : "lg:grid-cols-1",
+                      // `lg:contents` too: `lg:grid` above comes later in the
+                      // stylesheet and would otherwise win from `lg` up, putting
+                      // the metrics and events back in two equal halves.
+                      layoutEditable && "sm:contents lg:contents",
+                    )}
+                  >
+                    {/* Only what the chart is drawing — toggling a pill toggles its
                   reading here too. Each channel is a row of its own, ruled off
                   from the next. The recorded ones carry no heading; the computed
                   ones keep theirs, because "Derivadas (calculadas)" is the label
@@ -3592,181 +4018,183 @@ export function ImuSessionAnalysis({
                   reading's own card would draw a second frame a few pixels
                   from the first — the rule the Rider panel already carries.
                   Below `lg` they stay plain rows told apart by a rule. */}
-                {/* Gone entirely while no metric is on — not an outline, at
+                    {/* Gone entirely while no metric is on — not an outline, at
                   any width: stacked it was 128px of nothing to scroll past
                   (2026-09-10), side by side it was a column held open for
                   nothing (2026-09-11). The ref stays on it for the drag,
                   which cannot start while it is hidden. */}
-                {slot(
-                  "metrics",
-                  <div
-                    ref={readLeftRef}
-                    className={cn(
-                      "min-w-0",
-                      activeSeriesDefs.length === 0 && "hidden",
-                      // The test copy: the metrics as one white card around
-                      // their outlined cards (2026-11-12).
-                      layoutEditable &&
-                        "sm:rounded-lg sm:bg-card sm:p-[22px] lg:overflow-y-auto",
-                      layoutEditable && DARK_CARD_HAIRLINE_SM,
-                    )}
-                  >
-                    {[
-                      {
-                        key: "raw",
-                        heading: null,
-                        defs: activeSeriesDefs.filter(
-                          (def) => !DERIVED_IDS.has(def.id),
-                        ),
-                      },
-                      {
-                        key: "derived",
-                        heading: t.reading.derived,
-                        defs: activeSeriesDefs.filter((def) =>
-                          DERIVED_IDS.has(def.id),
-                        ),
-                      },
-                    ]
-                      .filter((group) => group.defs.length > 0)
-                      .map((group, gi) => (
-                        <div
-                          key={group.key}
-                          // Two sub-columns where the half is wide enough for
-                          // them, one where it is not — and never three. The
-                          // edge the reader drags is what chooses, since this
-                          // column's width is not the window's and no breakpoint
-                          // could see it.
-                          //
-                          // The ceiling of two is the `max()` inside the track's
-                          // minimum: half the row, less one channel, is a floor
-                          // no third column can squeeze past, and on a narrow
-                          // half the 320px floor wins instead and leaves one.
-                          // The 11 in it IS the gap below — the two are one
-                          // number written twice, because a track function
-                          // cannot read the gap it is laid out with. Half the
-                          // 22px between the halves: cards of one group are one
-                          // subject, and the wider channel is what tells the two
-                          // subjects apart.
-                          //
-                          // `auto-fit` and not `auto-fill`: with one card the
-                          // second track collapses instead of standing there
-                          // empty, so a lone channel takes the half it was given
-                          // rather than half of it.
-                          className={cn(
-                            "lg:grid lg:gap-[11px]",
-                            // The test copy's card can stand narrower than
-                            // 320px: there a channel never goes wider than it.
-                            layoutEditable
-                              ? "lg:grid-cols-[repeat(auto-fit,minmax(min(100%,max(320px,(100%_-_11px)/2)),1fr))]"
-                              : "lg:grid-cols-[repeat(auto-fit,minmax(max(320px,(100%_-_11px)/2),1fr))]",
-                          )}
-                        >
-                          {group.heading && (
-                            <p
-                              className={cn(
-                                "text-xs font-medium text-muted-foreground lg:col-span-full",
-                                // The rule under it is a phone affair: at `lg` the
-                                // channels are separate cards, and a line drawn
-                                // across the gap between them would belong to
-                                // neither.
-                                gi > 0 &&
-                                  "mt-5 border-t border-border pt-5 lg:border-t-0 lg:pt-0",
-                              )}
-                            >
-                              {group.heading}
-                            </p>
-                          )}
-                          {group.defs.map((def, i) => (
+                    {slot(
+                      "metrics",
+                      <div
+                        ref={readLeftRef}
+                        className={cn(
+                          "min-w-0",
+                          activeSeriesDefs.length === 0 && "hidden",
+                          // The test copy: the metrics as one white card around
+                          // their outlined cards (2026-11-12).
+                          layoutEditable &&
+                            "sm:rounded-lg sm:bg-card sm:p-[22px] lg:overflow-y-auto",
+                          layoutEditable && DARK_CARD_HAIRLINE_SM,
+                        )}
+                      >
+                        {[
+                          {
+                            key: "raw",
+                            heading: null,
+                            defs: activeSeriesDefs.filter(
+                              (def) => !DERIVED_IDS.has(def.id),
+                            ),
+                          },
+                          {
+                            key: "derived",
+                            heading: t.reading.derived,
+                            defs: activeSeriesDefs.filter((def) =>
+                              DERIVED_IDS.has(def.id),
+                            ),
+                          },
+                        ]
+                          .filter((group) => group.defs.length > 0)
+                          .map((group, gi) => (
                             <div
-                              key={def.id}
+                              key={group.key}
+                              // Two sub-columns where the half is wide enough for
+                              // them, one where it is not — and never three. The
+                              // edge the reader drags is what chooses, since this
+                              // column's width is not the window's and no breakpoint
+                              // could see it.
+                              //
+                              // The ceiling of two is the `max()` inside the track's
+                              // minimum: half the row, less one channel, is a floor
+                              // no third column can squeeze past, and on a narrow
+                              // half the 320px floor wins instead and leaves one.
+                              // The 11 in it IS the gap below — the two are one
+                              // number written twice, because a track function
+                              // cannot read the gap it is laid out with. Half the
+                              // 22px between the halves: cards of one group are one
+                              // subject, and the wider channel is what tells the two
+                              // subjects apart.
+                              //
+                              // `auto-fit` and not `auto-fill`: with one card the
+                              // second track collapses instead of standing there
+                              // empty, so a lone channel takes the half it was given
+                              // rather than half of it.
                               className={cn(
-                                // A card of its own from `lg`. Below that, the rule
-                                // separates one channel from the next, and the
-                                // first of a group never carries one: above it
-                                // there is either the group's heading or the top of
-                                // the panel, both of which already close the space.
-                                // The margins are the phone's rhythm only: at `lg`
-                                // the cards are grid items and the gap between
-                                // them is the grid's, so a margin here would add
-                                // to it instead of replacing it.
-                                "lg:mt-0 lg:rounded-[22px] lg:bg-card lg:p-[22px] lg:dark:ring-1 lg:dark:ring-inset lg:dark:ring-border/60",
-                                // The test copy: inside the metrics' own white
-                                // card, an outline each instead (2026-11-12).
-                                layoutEditable &&
-                                  "lg:bg-transparent lg:ring-1 lg:ring-inset lg:ring-border",
-                                i > 0
-                                  ? "mt-5 border-t border-border pt-5"
-                                  : group.heading
-                                    ? "mt-3"
-                                    : gi > 0 && "mt-5",
+                                "lg:grid lg:gap-[11px]",
+                                // The test copy's card can stand narrower than
+                                // 320px: there a channel never goes wider than it.
+                                layoutEditable
+                                  ? "lg:grid-cols-[repeat(auto-fit,minmax(min(100%,max(320px,(100%_-_11px)/2)),1fr))]"
+                                  : "lg:grid-cols-[repeat(auto-fit,minmax(max(320px,(100%_-_11px)/2),1fr))]",
                               )}
                             >
-                              {/* The head: what the channel IS on the left, what it
+                              {group.heading && (
+                                <p
+                                  className={cn(
+                                    "text-xs font-medium text-muted-foreground lg:col-span-full",
+                                    // The rule under it is a phone affair: at `lg` the
+                                    // channels are separate cards, and a line drawn
+                                    // across the gap between them would belong to
+                                    // neither.
+                                    gi > 0 &&
+                                      "mt-5 border-t border-border pt-5 lg:border-t-0 lg:pt-0",
+                                  )}
+                                >
+                                  {group.heading}
+                                </p>
+                              )}
+                              {group.defs.map((def, i) => (
+                                <div
+                                  key={def.id}
+                                  className={cn(
+                                    // A card of its own from `lg`. Below that, the rule
+                                    // separates one channel from the next, and the
+                                    // first of a group never carries one: above it
+                                    // there is either the group's heading or the top of
+                                    // the panel, both of which already close the space.
+                                    // The margins are the phone's rhythm only: at `lg`
+                                    // the cards are grid items and the gap between
+                                    // them is the grid's, so a margin here would add
+                                    // to it instead of replacing it.
+                                    "lg:mt-0 lg:rounded-[22px] lg:bg-card lg:p-[22px] lg:dark:ring-1 lg:dark:ring-inset lg:dark:ring-border/60",
+                                    // The test copy: inside the metrics' own white
+                                    // card, an outline each instead (2026-11-12).
+                                    layoutEditable &&
+                                      "lg:bg-transparent lg:ring-1 lg:ring-inset lg:ring-border",
+                                    i > 0
+                                      ? "mt-5 border-t border-border pt-5"
+                                      : group.heading
+                                        ? "mt-3"
+                                        : gi > 0 && "mt-5",
+                                  )}
+                                >
+                                  {/* The head: what the channel IS on the left, what it
                               did across the whole recording on the right.
                               The two lines on the left are `leading-tight` and
                               carry no margin between them: at this size the gap
                               that shows is half-leading, not margin, so
                               tightening the boxes is what halves it — the bike
                               header's totals again. */}
-                              <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-3">
-                                {/* 160 px at least for the name and its line
+                                  <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-3">
+                                    {/* 160 px at least for the name and its line
                                   (2026-11-12): with two cards side by side the
                                   min/max/mean box, which never shrinks, ate the
                                   name down to "Forç…" or to nothing; now the
                                   box wraps under the name instead. */}
-                                <div className="min-w-[160px] flex-1">
-                                  <span className="flex items-center gap-1.5 text-base leading-tight font-semibold">
-                                    <span
-                                      aria-hidden
-                                      className="size-2 shrink-0 rounded-full"
-                                      style={{ backgroundColor: def.color }}
-                                    />
-                                    {/* The name is the only part allowed to give:
+                                    <div className="min-w-[160px] flex-1">
+                                      <span className="flex items-center gap-1.5 text-base leading-tight font-semibold">
+                                        <span
+                                          aria-hidden
+                                          className="size-2 shrink-0 rounded-full"
+                                          style={{ backgroundColor: def.color }}
+                                        />
+                                        {/* The name is the only part allowed to give:
                                     if a longer one ever arrives it ellipsizes
                                     rather than pushing the figures out of the
                                     card. */}
-                                    <span className="truncate">
-                                      {def.label}
-                                    </span>
-                                    {/* The full sentence lives behind the (i) so
+                                        <span className="truncate">
+                                          {def.label}
+                                        </span>
+                                        {/* The full sentence lives behind the (i) so
                                   the line under the name can be a two-word
                                   summary. A popover and not a tooltip: this is
                                   read on a phone, and hover is not a thing a
                                   finger does. */}
-                                    <Popover>
-                                      <PopoverTrigger
-                                        aria-label={t.reading.whatIs(def.label)}
-                                        className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-                                      >
-                                        <Info className="size-3.5" />
-                                      </PopoverTrigger>
-                                      <PopoverContent
-                                        align="start"
-                                        className="p-4"
-                                      >
-                                        <p className="text-sm font-semibold">
-                                          {def.label}
-                                        </p>
-                                        <p className="mt-1.5 text-sm text-muted-foreground">
-                                          {def.description}
-                                        </p>
-                                      </PopoverContent>
-                                    </Popover>
-                                  </span>
-                                  <p className="pl-3.5 text-sm leading-tight text-muted-foreground">
-                                    {def.summary}
-                                  </p>
-                                </div>
-                                <SessionStatLine
-                                  stats={seriesStats[def.id]}
-                                  unit={def.unit}
-                                  locale={locale}
-                                  fit={layoutEditable}
-                                  decimals={seriesDecimals(def.unit)}
-                                />
-                              </div>
+                                        <Popover>
+                                          <PopoverTrigger
+                                            aria-label={t.reading.whatIs(
+                                              def.label,
+                                            )}
+                                            className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                                          >
+                                            <Info className="size-3.5" />
+                                          </PopoverTrigger>
+                                          <PopoverContent
+                                            align="start"
+                                            className="p-4"
+                                          >
+                                            <p className="text-sm font-semibold">
+                                              {def.label}
+                                            </p>
+                                            <p className="mt-1.5 text-sm text-muted-foreground">
+                                              {def.description}
+                                            </p>
+                                          </PopoverContent>
+                                        </Popover>
+                                      </span>
+                                      <p className="pl-3.5 text-sm leading-tight text-muted-foreground">
+                                        {def.summary}
+                                      </p>
+                                    </div>
+                                    <SessionStatLine
+                                      stats={seriesStats[def.id]}
+                                      unit={def.unit}
+                                      locale={locale}
+                                      fit={layoutEditable}
+                                      decimals={seriesDecimals(def.unit)}
+                                    />
+                                  </div>
 
-                              {/* The instant itself, and its gauge. The gauge's
+                                  {/* The instant itself, and its gauge. The gauge's
                               full end is that channel's own peak in this
                               session — for the G force, the same 7.41 printed
                               up in the stats. Nothing global: two recordings
@@ -3778,334 +4206,192 @@ export function ImuSessionAnalysis({
                               there: without it a sign appearing or an integer
                               digit arriving shoved every ramp sideways while
                               the cursor moved. */}
-                              <div className="mt-4 flex items-center justify-between gap-3">
-                                {/* 22px and not the scale's 24: two points down,
+                                  <div className="mt-4 flex items-center justify-between gap-3">
+                                    {/* 22px and not the scale's 24: two points down,
                                 asked for after seeing it beside the stat box.
                                 Written as a value because the scale has no
                                 rung there — `text-xl` is 20. */}
-                                <span className="min-w-[132px] text-[22px] leading-none font-semibold tabular-nums whitespace-nowrap sm:min-w-[164px]">
-                                  {/* Two decimals, as the rest of the page
+                                    <span className="min-w-[132px] text-[22px] leading-none font-semibold tabular-nums whitespace-nowrap sm:min-w-[164px]">
+                                      {/* Two decimals, as the rest of the page
                                     (2026-11-12): four were finer than the
                                     sensor reads. */}
-                                  {proNumber(
-                                    shownValues[def.id][cursorIndex],
-                                    locale,
-                                    seriesDecimals(def.unit),
-                                  )}{" "}
-                                  <span className="text-sm font-normal text-muted-foreground">
-                                    {def.unit}
-                                  </span>
-                                </span>
-                                <MetricGauge
-                                  value={shownValues[def.id][cursorIndex]}
-                                  peak={seriesStats[def.id].peak}
-                                  signed={!UNSIGNED_IDS.has(def.id)}
-                                />
-                              </div>
+                                      {proNumber(
+                                        shownValues[def.id][cursorIndex],
+                                        locale,
+                                        seriesDecimals(def.unit),
+                                      )}{" "}
+                                      <span className="text-sm font-normal text-muted-foreground">
+                                        {def.unit}
+                                      </span>
+                                    </span>
+                                    <MetricGauge
+                                      value={shownValues[def.id][cursorIndex]}
+                                      peak={seriesStats[def.id].peak}
+                                      signed={!UNSIGNED_IDS.has(def.id)}
+                                    />
+                                  </div>
+                                </div>
+                              ))}
                             </div>
                           ))}
-                        </div>
-                      ))}
-                  </div>,
-                )}
+                      </div>,
+                    )}
 
-                {/* The instant's headline event as a card of its own: mark, name,
+                    {/* The instant's headline event as a card of its own: mark, name,
                   confidence, then its figures as labelled columns.
 
                   "Andamento normal" is the card for an instant no event covers.
                   Turning the events off leaves the channels alone and puts an
                   outline here instead — the half stays, because it carries the
                   handle that splits the two. */}
-                {slot(
-                  "events",
-                  <div
-                    className={cn(
-                      // No top margin stacked when there is nothing above to
-                      // stand apart from — the metrics half is gone.
-                      activeSeriesDefs.length > 0 && "mt-5",
-                      "lg:relative lg:mt-0",
-                      // The same `auto-fit` the channels use, against the same
-                      // floor: a half wide enough for two event cards side by
-                      // side gets them, and the cards themselves never had to
-                      // know about it.
-                      //
-                      // Only while there ARE cards. That floor is 320px — a
-                      // card's width — and a track cannot go under it, so with
-                      // the events hidden the outline was held at 320 inside a
-                      // half the handle had taken down to 200 and spilled 120px
-                      // out of the card. Nothing to lay out, no layout: the
-                      // outline is then the half's only child and simply fills
-                      // it.
-                      // The events' high-water mark (by request, 2026-09-28):
-                      // an outline the height of the tallest the cards have been
-                      // this session, never less, so a shorter card leaves room
-                      // in it instead of shortening the page — which pulled the
-                      // page up under the reader whenever it shrank near the
-                      // bottom. Dashed (by request, the same day): a place for
-                      // cards, not a card. `isolate` keeps the outline, drawn behind the
-                      // cards, inside this box rather than behind the page.
-                      // The test copy: a filled card instead, whatever height
-                      // its row gives it (by request, 2026-11-12).
-                      layoutEditable
-                        ? cn(
-                            "sm:rounded-[22px] sm:bg-card lg:overflow-y-auto",
-                            DARK_CARD_HAIRLINE_SM,
-                          )
-                        : "lg:isolate lg:before:absolute lg:before:inset-0 lg:before:-z-10 lg:before:rounded-[22px] lg:before:border lg:before:border-dashed lg:before:border-foreground/15 lg:before:content-['']",
-                    )}
-                    // The high-water mark only while the row has no height set
-                    // by hand: there the set height is a ceiling, and a floor
-                    // above it would push the card past it.
-                    style={
-                      eventsMinH && layout.heightOf("events") == null
-                        ? { minHeight: eventsMinH }
-                        : undefined
-                    }
-                  >
-                    {/* The cards' own height, measured for the mark above. One
+                    {slot(
+                      "events",
+                      <div
+                        className={cn(
+                          // No top margin stacked when there is nothing above to
+                          // stand apart from — the metrics half is gone.
+                          activeSeriesDefs.length > 0 && "mt-5",
+                          "lg:relative lg:mt-0",
+                          // The same `auto-fit` the channels use, against the same
+                          // floor: a half wide enough for two event cards side by
+                          // side gets them, and the cards themselves never had to
+                          // know about it.
+                          //
+                          // Only while there ARE cards. That floor is 320px — a
+                          // card's width — and a track cannot go under it, so with
+                          // the events hidden the outline was held at 320 inside a
+                          // half the handle had taken down to 200 and spilled 120px
+                          // out of the card. Nothing to lay out, no layout: the
+                          // outline is then the half's only child and simply fills
+                          // it.
+                          // The events' high-water mark (by request, 2026-09-28):
+                          // an outline the height of the tallest the cards have been
+                          // this session, never less, so a shorter card leaves room
+                          // in it instead of shortening the page — which pulled the
+                          // page up under the reader whenever it shrank near the
+                          // bottom. Dashed (by request, the same day): a place for
+                          // cards, not a card. `isolate` keeps the outline, drawn behind the
+                          // cards, inside this box rather than behind the page.
+                          // The test copy: a filled card instead, whatever height
+                          // its row gives it (by request, 2026-11-12).
+                          layoutEditable
+                            ? cn(
+                                "sm:rounded-[22px] sm:bg-card lg:overflow-y-auto",
+                                DARK_CARD_HAIRLINE_SM,
+                              )
+                            : "lg:isolate lg:before:absolute lg:before:inset-0 lg:before:-z-10 lg:before:rounded-[22px] lg:before:border lg:before:border-dashed lg:before:border-foreground/15 lg:before:content-['']",
+                        )}
+                        // The high-water mark only while the row has no height set
+                        // by hand: there the set height is a ceiling, and a floor
+                        // above it would push the card past it.
+                        style={
+                          eventsMinH && layout.heightOf("events") == null
+                            ? { minHeight: eventsMinH }
+                            : undefined
+                        }
+                      >
+                        {/* The cards' own height, measured for the mark above. One
                       column: each event a full card, 18px apart. */}
-                    <div
-                      ref={setEventsInner}
-                      className={cn(
-                        eventsOn && "lg:flex lg:flex-col lg:gap-[18px]",
-                      )}
-                    >
-                      {!eventsOn && (
-                        <ReadingPlaceholder>
-                          {t.menus.eventsHidden}
-                        </ReadingPlaceholder>
-                      )}
-                      {eventsOn && (
-                        // A fragment because the switch guards two things — the
-                        // headline card and whatever else covers the same instant.
-                        <>
-                          {/* The instant's own card only when it is not a
-                            high-g shock's (by request, 2026-09-28): on a
-                            shock the plain "time and G" card said nothing the
-                            shock's card below does not. */}
-                          {(primaryDesc || !cursorShock) && (
-                            <EventCard
-                              title={primaryDesc ? primaryDesc.title : null}
-                              Icon={
-                                primaryDesc ? primaryDesc.Icon : EnduroBikeIcon
-                              }
-                              timeMs={tMs[cursorIndex]}
-                              outsideMs={primaryOffsetMs}
-                              confidence={primaryEvent?.confidence ?? null}
-                              // "Snapshot" on an event the cursor is INSIDE, when
-                              // the recording has a track to put gates on. Not on
-                              // the ghost card outside the event — that one is a
-                              // neighbour's, and a Snapshot made from it would be
-                              // of a corner the cursor is not in.
-                              action={
-                                // Passed outside the event too: the card keeps its
-                                // place, invisible and inert (EventCard), so the head
-                                // holds its height as the cursor crosses the edge.
-                                snapshotSession &&
-                                primaryEvent &&
-                                snapshotKindOf(primaryEvent) ? (
-                                  <ImuSnapshotCreate
-                                    prepared={snapshotSession}
-                                    event={primaryEvent}
-                                    sessionId={sessionId}
-                                    existing={existingSnapshots}
-                                    loadSession={loadSnapshotSession}
-                                  />
-                                ) : undefined
-                              }
-                              metrics={
-                                primaryDesc
-                                  ? primaryDesc.metrics
-                                  : [
-                                      {
-                                        label: t.event.gforce,
-                                        value: proNumber(
-                                          gForce[cursorIndex],
-                                          locale,
-                                          2,
-                                        ),
-                                        unit: "G",
-                                      },
-                                    ]
-                              }
-                            />
+                        <div
+                          ref={setEventsInner}
+                          className={cn(
+                            eventsOn && "lg:flex lg:flex-col lg:gap-[18px]",
                           )}
-
-                          {/* Anything else COVERING the same instant — a rough section
-                      under an impact, say — gets the same card, one rung
-                      quieter. Covering, not merely within reach: the reach
-                      is what keeps the headline card standing past its
-                      event's edges, and with two seconds of it a panel that
-                      listed every neighbour showed four corners at once. */}
-                          {cursorHits
-                            .slice(1)
-                            .filter(({ offsetMs }) => offsetMs === 0)
-                            .map(({ event, offsetMs }, i) => {
-                              const desc = describeEvent(
-                                event,
-                                eventContext,
-                                t,
-                                locale,
-                              );
-                              return (
-                                <EventCard
-                                  key={i}
-                                  // Phone rhythm only — at `lg` these are grid items and
-                                  // the gap is the grid's.
-                                  className="mt-2 lg:mt-0"
-                                  title={desc.title}
-                                  Icon={desc.Icon}
-                                  outsideMs={offsetMs}
-                                  confidence={event.confidence}
-                                  // "Comparar" here too (by request, 2026-09-20):
-                                  // a brake inside a corner is never the headline
-                                  // card, and was the one event with gates of its
-                                  // own that could not be compared. These cards
-                                  // only stand while the cursor is inside their
-                                  // event, which is the headline's own rule.
-                                  action={
-                                    snapshotSession && snapshotKindOf(event) ? (
-                                      <ImuSnapshotCreate
-                                        prepared={snapshotSession}
-                                        event={event}
-                                        sessionId={sessionId}
-                                        existing={existingSnapshots}
-                                        loadSession={loadSnapshotSession}
-                                      />
-                                    ) : undefined
-                                  }
-                                  metrics={desc.metrics}
-                                />
-                              );
-                            })}
-                          {cursorShock && (
-                            <EventCard
-                              className="mt-2 lg:mt-0"
-                              title={t.event.shockTitle}
-                              Icon={Activity}
-                              timeMs={cursorShock.timeMs}
-                              confidence={null}
-                              action={<ShockWindow hit={cursorShock} />}
-                              metrics={[
-                                {
-                                  label: t.event.peak,
-                                  value: proNumber(
-                                    cursorShock.peakG,
-                                    locale,
-                                    1,
-                                  ),
-                                  unit: "G",
-                                },
-                                {
-                                  label: t.event.width,
-                                  value: proNumber(
-                                    highGWidthMs(cursorShock),
-                                    locale,
-                                    1,
-                                  ),
-                                  unit: "ms",
-                                },
-                                // What the main IMU read of the same hit — the
-                                // figure every other card and the plot go by.
-                                ...(() => {
-                                  const peak = windowPeak(
-                                    tMs,
-                                    gForce,
-                                    cursorShock.timeMs - HIGHG_LINK_MS,
-                                    cursorShock.timeMs + HIGHG_LINK_MS,
-                                  );
-                                  return peak != null
-                                    ? [
-                                        {
-                                          label: t.event.mainImu,
-                                          value: proNumber(peak, locale, 1),
-                                          unit: "G",
-                                        },
-                                      ]
-                                    : [];
-                                })(),
-                              ]}
-                            />
+                        >
+                          {!eventsOn && (
+                            <ReadingPlaceholder>
+                              {t.menus.eventsHidden}
+                            </ReadingPlaceholder>
                           )}
-                        </>
-                      )}
-                    </div>
+                          {eventsOn &&
+                            // A fragment because the switch guards two things — the
+                            // headline card and whatever else covers the same instant.
+                            eventCards}
+                        </div>
 
-                    {/* The handle on the halves' shared edge — the chart/map
+                        {/* The handle on the halves' shared edge — the chart/map
                       split's twin, and deliberately the same object: one
                       grip idiom on this page, not two. Standing in the
                       channel it always says the edge moves, instead of
                       waiting to be discovered. Arrows move it the way they
                       point; a double click puts the halves back. */}
-                    <button
-                      type="button"
-                      role="separator"
-                      aria-orientation="vertical"
-                      aria-label={t.reading.split}
-                      // Only once the reader has moved it: at rest the split is
-                      // `1fr` and its width lives in the DOM, and reading a ref
-                      // during render is exactly what this project's lint rule
-                      // forbids. No value beats a value measured at the wrong
-                      // moment.
-                      aria-valuenow={
-                        readWidth != null ? Math.round(readWidth) : undefined
-                      }
-                      aria-valuemin={readMinLeft}
-                      onPointerDown={startReadResize}
-                      onPointerMove={moveReadResize}
-                      onPointerUp={endReadResize}
-                      onPointerCancel={endReadResize}
-                      onPointerEnter={(event) => {
-                        if (event.pointerType === "mouse") setReadHover(true);
-                      }}
-                      onPointerLeave={() => setReadHover(false)}
-                      onBlur={() => setReadHover(false)}
-                      onDoubleClick={() => setReadWidth(null)}
-                      onKeyDown={(event) => {
-                        if (event.key === "ArrowRight")
-                          setReadWidth(
-                            Math.min(maxReadWidth(), currentReadWidth() + 24),
-                          );
-                        else if (event.key === "ArrowLeft")
-                          setReadWidth(
-                            Math.max(readMinLeft, currentReadWidth() - 24),
-                          );
-                        else return;
-                        event.preventDefault();
-                      }}
-                      // A 32px grab area showing 4px of bar: a 4px target is a
-                      // target you miss. Centred on the channel — half the gap
-                      // left of this column's edge. It is a grid item like the
-                      // cards, so it is taken out of the flow with `absolute`;
-                      // otherwise it would claim a cell of its own and push one
-                      // card off the row. Near the top and not centred (by
-                      // request, 2026-09-28): the column is as tall as its
-                      // tallest card, and centred the grip slid out of reach
-                      // below the fold.
-                      className={cn(
-                        "absolute top-6 left-0 z-20 hidden h-24 w-8 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center outline-none focus-visible:[&>span]:bg-foreground lg:-ml-[11px]",
-                        // No split to move while the channels' half is gone.
-                        activeSeriesDefs.length > 0 && "lg:flex",
-                        // Nor in the test copy, where the halves are cards.
-                        layoutEditable && "lg:hidden",
-                      )}
-                    >
-                      <span
-                        aria-hidden
-                        className={cn(
-                          "h-full w-1 rounded-full transition-colors",
-                          readActive || readHover
-                            ? "bg-foreground"
-                            : "bg-muted-foreground/40",
-                        )}
-                      />
-                    </button>
-                  </div>,
+                        <button
+                          type="button"
+                          role="separator"
+                          aria-orientation="vertical"
+                          aria-label={t.reading.split}
+                          // Only once the reader has moved it: at rest the split is
+                          // `1fr` and its width lives in the DOM, and reading a ref
+                          // during render is exactly what this project's lint rule
+                          // forbids. No value beats a value measured at the wrong
+                          // moment.
+                          aria-valuenow={
+                            readWidth != null
+                              ? Math.round(readWidth)
+                              : undefined
+                          }
+                          aria-valuemin={readMinLeft}
+                          onPointerDown={startReadResize}
+                          onPointerMove={moveReadResize}
+                          onPointerUp={endReadResize}
+                          onPointerCancel={endReadResize}
+                          onPointerEnter={(event) => {
+                            if (event.pointerType === "mouse")
+                              setReadHover(true);
+                          }}
+                          onPointerLeave={() => setReadHover(false)}
+                          onBlur={() => setReadHover(false)}
+                          onDoubleClick={() => setReadWidth(null)}
+                          onKeyDown={(event) => {
+                            if (event.key === "ArrowRight")
+                              setReadWidth(
+                                Math.min(
+                                  maxReadWidth(),
+                                  currentReadWidth() + 24,
+                                ),
+                              );
+                            else if (event.key === "ArrowLeft")
+                              setReadWidth(
+                                Math.max(readMinLeft, currentReadWidth() - 24),
+                              );
+                            else return;
+                            event.preventDefault();
+                          }}
+                          // A 32px grab area showing 4px of bar: a 4px target is a
+                          // target you miss. Centred on the channel — half the gap
+                          // left of this column's edge. It is a grid item like the
+                          // cards, so it is taken out of the flow with `absolute`;
+                          // otherwise it would claim a cell of its own and push one
+                          // card off the row. Near the top and not centred (by
+                          // request, 2026-09-28): the column is as tall as its
+                          // tallest card, and centred the grip slid out of reach
+                          // below the fold.
+                          className={cn(
+                            "absolute top-6 left-0 z-20 hidden h-24 w-8 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center outline-none focus-visible:[&>span]:bg-foreground lg:-ml-[11px]",
+                            // No split to move while the channels' half is gone.
+                            activeSeriesDefs.length > 0 && "lg:flex",
+                            // Nor in the test copy, where the halves are cards.
+                            layoutEditable && "lg:hidden",
+                          )}
+                        >
+                          <span
+                            aria-hidden
+                            className={cn(
+                              "h-full w-1 rounded-full transition-colors",
+                              readActive || readHover
+                                ? "bg-foreground"
+                                : "bg-muted-foreground/40",
+                            )}
+                          />
+                        </button>
+                      </div>,
+                    )}
+                  </div>
                 )}
               </div>
-            )}
-          </div>
-        </div>
+            </div>
+          </>
+        )}
       </SessionCards>
     </SessionDataContext.Provider>
   );
@@ -4145,11 +4431,20 @@ function SessionCards({
   header,
   resume,
   corner,
+  tabs,
+  overview = true,
   children,
 }: {
   header: ReactNode;
-  /** The résumé figures, once the file has been parsed. */
+  /** False on the other tabs: their blocks are cards of their own at every
+   * width, so the phone's single card and its "Telemetria" head stand down. */
+  overview?: boolean;
+  /** The résumé figures, once the file has been parsed: since 2026-12-16
+   * a row of cards of their own under the section tabs, no longer inside
+   * the identity's card. */
   resume?: ReactNode;
+  /** The session's section tabs, between the identity and the figures. */
+  tabs?: ReactNode;
   /** The duration and the track's buttons: from `lg` a column of their
    * own on the card's right, behind a rule; on a phone, between the
    * identity and the figures. */
@@ -4190,13 +4485,17 @@ function SessionCards({
       >
         <div className="min-w-0 lg:col-start-1 lg:row-start-1">{header}</div>
         {corner && (
-          <div className="px-5 pb-5 sm:px-6 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:flex lg:items-center lg:justify-center lg:border-l lg:border-border lg:px-14 lg:py-6">
+          <div className="px-5 pb-5 sm:px-6 lg:col-start-2 lg:row-start-1 lg:flex lg:items-center lg:justify-center lg:border-l lg:border-border lg:px-14 lg:py-6">
             {corner}
           </div>
         )}
-        <div className="min-w-0 lg:col-start-1 lg:row-start-2">{resume}</div>
       </div>
-      {/* `mt-5` — 20px above this block, half the 40 it carried. The 40 was
+      {tabs}
+      {resume}
+      {!overview && <div className="mt-5 space-y-[18px]">{children}</div>}
+      {overview && (
+        <>
+          {/* `mt-5` — 20px above this block, half the 40 it carried. The 40 was
           there to make the recording's identity and its reading read as two
           chapters rather than two cards in a list, and it no longer has to
           do that work alone: the block below now opens on the page with its
@@ -4209,23 +4508,27 @@ function SessionCards({
           adjacent sibling margins collapse to the greater of the two rather
           than adding up, so anything up to 18 here would change nothing —
           which is also the floor this value cannot go under. */}
-      <div
-        className={cn(
-          "mt-5 rounded-lg bg-card sm:space-y-[18px] sm:rounded-none sm:bg-transparent",
-          // A card only on a phone: the ring goes with the background.
-          DARK_CARD_HAIRLINE,
-          "sm:dark:ring-0",
-        )}
-      >
-        {/* The reading's title. On a phone it is the head of the one card
+          <div
+            className={cn(
+              "mt-5 rounded-lg bg-card sm:space-y-[18px] sm:rounded-none sm:bg-transparent",
+              // A card only on a phone: the ring goes with the background.
+              DARK_CARD_HAIRLINE,
+              "sm:dark:ring-0",
+            )}
+          >
+            {/* The reading's title. On a phone it is the head of the one card
             that follows; on desktop it stands on the page between the
             filters and the plot they configure — see the twin below. */}
-        <div className="flex items-center gap-2.5 px-5 pt-5 sm:hidden">
-          <ImuChartGlyph className={TELEMETRY_GLYPH_CLASS} />
-          <h2 className="font-display text-xl font-semibold">{t.telemetry}</h2>
-        </div>
-        {children}
-      </div>
+            <div className="flex items-center gap-2.5 px-5 pt-5 sm:hidden">
+              <ImuChartGlyph className={TELEMETRY_GLYPH_CLASS} />
+              <h2 className="font-display text-xl font-semibold">
+                {t.telemetry}
+              </h2>
+            </div>
+            {children}
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -4301,12 +4604,13 @@ const SHOW_MOUNTING_BADGE = false;
 export function SessionFileBadges() {
   const session = useContext(SessionDataContext);
   // How the IMU's words were put back is the analysis's business: Dev info
-  // (2026-11-23). The vibration warning stays — it asks the rider to act.
+  // (2026-11-23). The vibration warning joined it on 2026-12-16, by
+  // request: both are the owner's reading of the file, not the rider's.
   const adminUi = useAdminUi();
-  if (!session) return null;
+  if (!session || !adminUi) return null;
   return (
     <p className="mt-1 flex flex-wrap items-baseline gap-x-2.5">
-      {adminUi && <RealignmentBadge session={session} />}
+      <RealignmentBadge session={session} />
       {/* "Bicycle · forward by the logger (57%)" hidden for now (by
           request, 2026-11-12); kept to come back. */}
       {SHOW_MOUNTING_BADGE && <MountingBadge session={session} />}
@@ -5454,32 +5758,132 @@ function StatDropIcon({ className }: { className?: string }) {
   return <TrendingDown strokeWidth={1.5} className={className} />;
 }
 
-/** A figure of the header's compact box (2026-10-26, from a mockup): the
- * mark and its name on one line, the figure under them. */
-function CompactStat({
+/**
+ * The session's sections (2026-12-16, from the Figma redesign): a pill of
+ * tabs centred under the identity, and on its right what arranges the
+ * cards. Order agreed on the design: the overview, the two readings already
+ * interpreted (sectors, events), then the raw signal. Sectors is not built
+ * yet — it stands disabled and says "coming soon", so the bar keeps its
+ * shape while it is made.
+ */
+type SessionTabId = "overview" | "sectors" | "events" | "telemetry";
+
+function SessionTabs({
+  active,
+  onChange,
+  sectorsReady,
+  trailing,
+}: {
+  active: SessionTabId;
+  onChange: (tab: SessionTabId) => void;
+  /** Whether this recording has sectors to show: a track with lines. */
+  sectorsReady: boolean;
+  trailing?: ReactNode;
+}) {
+  const t = useProDict().analysis;
+  const tabs: {
+    id: SessionTabId;
+    label: string;
+    Icon: ComponentType<{ className?: string }>;
+    ready: boolean;
+  }[] = [
+    { id: "overview", label: t.tabs.overview, Icon: Gauge, ready: true },
+    { id: "sectors", label: t.tabs.sectors, Icon: Flag, ready: sectorsReady },
+    { id: "events", label: t.tabs.events, Icon: Split, ready: true },
+    {
+      id: "telemetry",
+      label: t.tabs.telemetry,
+      Icon: ImuChartGlyph,
+      ready: true,
+    },
+  ];
+  return (
+    <div className="flex items-center gap-3 sm:grid sm:grid-cols-[1fr_auto_1fr]">
+      {/* Scrolls sideways on a phone rather than wrapping. */}
+      <div className="-mx-[15px] min-w-0 overflow-x-auto px-[15px] [scrollbar-width:none] sm:col-start-2 sm:mx-0 sm:px-0">
+        <div
+          role="tablist"
+          aria-label={t.tabs.label}
+          className={cn(
+            "flex w-max items-center gap-1 rounded-full bg-card p-1",
+            DARK_CARD_HAIRLINE,
+          )}
+        >
+          {tabs.map(({ id, label, Icon, ready }) => {
+            const on = id === active;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                aria-disabled={!ready}
+                aria-label={label}
+                title={ready ? undefined : t.tabs.noSectors}
+                onClick={() => ready && onChange(id)}
+                className={cn(
+                  "flex h-[42px] items-center gap-2 rounded-full px-5 text-base font-medium whitespace-nowrap transition-colors",
+                  on
+                    ? "bg-foreground text-background"
+                    : ready
+                      ? "cursor-pointer text-muted-foreground hover:text-foreground"
+                      : "cursor-not-allowed text-muted-foreground/60",
+                )}
+              >
+                <Icon className="size-4 shrink-0" />
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      {trailing && (
+        <div className="hidden justify-end sm:col-start-3 sm:flex">
+          {trailing}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * One of the overview's highlights (2026-12-16, from the Figma redesign):
+ * a card of its own, the mark and its name in the muted ink, the figure
+ * big under them with its unit small beside it.
+ */
+function HighlightCard({
   Icon,
   label,
   value,
-  note,
+  unit,
 }: {
   Icon: ComponentType<{ className?: string }>;
   label: string;
   value: string;
-  note?: string;
+  unit?: string;
 }) {
   return (
-    <div className="flex flex-col items-start gap-1 sm:items-center sm:bg-card sm:px-3 sm:py-3.5 sm:text-center 2xl:min-w-[104px]">
-      {/* The mark and its name in the ink (by request, 2026-10-26). */}
-      <p className="flex items-center gap-1.5 text-xs leading-tight text-foreground">
+    <div
+      className={cn(
+        // 16px a side from `xl` to 100rem: seven across, "40,5 km/h" needs
+        // the room; the design's 24 comes back on the wide screen.
+        "flex min-w-0 flex-col gap-2.5 rounded-lg bg-card px-5 py-4 sm:px-6 sm:py-5 xl:px-4 min-[100rem]:px-6",
+        DARK_CARD_HAIRLINE,
+      )}
+    >
+      <p className="flex items-center gap-1.5 text-sm leading-tight text-muted-foreground">
         <Icon className="size-4 shrink-0" />
-        {label}
+        <span className="truncate">{label}</span>
       </p>
-      {/* The note beside the figure, not under it (by request,
-          2026-10-26): "≥ 16  High-G 42 G" on one line keeps the tile as
-          tall as the rest. */}
-      <p className="flex items-baseline gap-1.5 leading-tight tabular-nums">
-        <span className="font-semibold">{value}</span>
-        {note && <span className="text-xs text-muted-foreground">{note}</span>}
+      <p className="flex items-baseline gap-1 font-display leading-none tabular-nums">
+        <span className="text-3xl font-bold min-[100rem]:text-4xl">
+          {value}
+        </span>
+        {unit && (
+          <span className="text-sm font-medium text-muted-foreground">
+            {unit}
+          </span>
+        )}
       </p>
     </div>
   );

@@ -52,7 +52,7 @@ import { ImuRoutePlate } from "@/components/imu-route-plate";
  * the same from one opening to the next.
  */
 
-type RunLabel = {
+export type RunLabel = {
   sessionId: string;
   name: string;
   createdAt: string | null;
@@ -81,6 +81,13 @@ export type PerfectRunState =
       paths: [number, number][][];
       riderName: string | null;
       motorbike: boolean;
+      /** Every run read into sectors, the session tab's comparisons
+       * (2026-12-16): their times, where each crossed the lines on its own
+       * recording's clock, and the recording itself — already loaded here,
+       * kept so a sector's speed can be drawn against this one's. */
+      runs: SectorRun[];
+      bounds: Record<string, number[]>;
+      sessions: Record<string, SnapshotSession>;
     };
 
 function riderKey(name: string | null): string {
@@ -218,6 +225,8 @@ export function usePerfectRun({
       const split = { ...definition, splits };
       const sectorRuns: SectorRun[] = [];
       const labels: Record<string, RunLabel> = {};
+      const boundsOf: Record<string, number[]> = {};
+      const sessionsOf: Record<string, SnapshotSession> = {};
       for (const r of reads) {
         const read = readSectorRun(r.prepared, split, r.run, {
           id: r.id,
@@ -228,6 +237,9 @@ export function usePerfectRun({
         if (!read) continue;
         sectorRuns.push(read);
         labels[r.id] = r.label;
+        const b = sectorBoundaries(r.prepared, splits, r.run);
+        if (b) boundsOf[r.id] = b;
+        sessionsOf[r.id] = r.prepared;
       }
       const result = perfectRun(sectorRuns);
       if (!result) {
@@ -244,6 +256,9 @@ export function usePerfectRun({
         paths: bestRead ? sectorPaths(bestRead, splits) : [],
         riderName,
         motorbike,
+        runs: sectorRuns,
+        bounds: boundsOf,
+        sessions: sessionsOf,
       });
     })();
     return () => {
@@ -433,9 +448,7 @@ export function PerfectRunView({
         {/* Lime, the text in ink (by request, 2026-11-12): the gain is
             what the tab is for. */}
         <div className="col-span-2 flex flex-col items-center justify-center rounded-md bg-[#D9FF00] text-center px-4 py-3 text-[#101014] sm:col-span-1">
-          <p className="text-xs font-medium text-[#101014]/70">
-            {t.gainTitle}
-          </p>
+          <p className="text-xs font-medium text-[#101014]/70">{t.gainTitle}</p>
           {gains ? (
             <p className="flex items-center gap-1.5 font-display text-2xl font-bold tabular-nums sm:text-3xl">
               <ArrowDown className="size-5 shrink-0" strokeWidth={2.5} />
@@ -510,7 +523,9 @@ export function PerfectRunView({
                   {" · "}
                   {shortName(s.bestRunId)}
                   {" · "}
-                  <span className="tabular-nums">{seconds(s.bestMs, locale)} s</span>
+                  <span className="tabular-nums">
+                    {seconds(s.bestMs, locale)} s
+                  </span>
                 </span>
               </span>
             );
