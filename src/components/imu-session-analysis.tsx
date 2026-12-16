@@ -3195,9 +3195,69 @@ export function ImuSessionAnalysis({
       (event) =>
         event.kind === kind || (kind === "jump" && event.kind === "drop"),
     ).length;
+  // The event kinds as pills under the distribution's title, where the card
+  // has the room (by request, 2026-12-16); a narrow card keeps the menu.
+  const kindCount = (kind: string) =>
+    kind === HIGHG_KIND ? (data.highG?.length ?? 0) : countOf(kind);
+  const eventPills = (
+    <div className="hidden flex-wrap justify-end gap-2 @3xl:flex">
+      {kindDefs.map((def) => {
+        const on = activeKinds.has(def.kind);
+        return (
+          <button
+            key={def.kind}
+            type="button"
+            aria-pressed={on}
+            onClick={() => toggleKind(def.kind)}
+            className={cn(
+              "flex h-8 cursor-pointer items-center gap-2 rounded-full border px-3 text-[13px] font-medium whitespace-nowrap transition-colors",
+              on
+                ? // On reads as the active tab does: the solid pill (by
+                  // request, 2026-12-16 — the grey fill said too little).
+                  "border-transparent bg-foreground text-background"
+                : "border-border text-muted-foreground hover:bg-muted/60",
+            )}
+          >
+            <span
+              aria-hidden
+              className={cn(
+                "size-2 shrink-0 rounded-full",
+                on
+                  ? // High-G's dot is the text colour: on the solid pill
+                    // it takes the pill's text colour instead.
+                    def.kind === HIGHG_KIND
+                    ? "bg-background"
+                    : markClass[def.kind]
+                  : "bg-muted-foreground/40",
+              )}
+            />
+            {t.kinds[def.kind]}
+            <span
+              className={cn(
+                "tabular-nums",
+                on ? "text-background/60" : "text-muted-foreground",
+              )}
+            >
+              {kindCount(def.kind)}
+            </span>
+            {!on && <Plus aria-hidden className="size-3.5" />}
+          </button>
+        );
+      })}
+    </div>
+  );
   const eventsBlocks = {
     distribution: (
-      <TabCard title={t.tabs.distribution} controls={eventsMenu}>
+      <TabCard
+        title={t.tabs.distribution}
+        className="@container"
+        controls={
+          <>
+            <div className="@3xl:hidden">{eventsMenu}</div>
+            {eventPills}
+          </>
+        }
+      >
         <EventDistribution
           lanes={distributionLanes}
           windowMs={win}
@@ -4220,7 +4280,7 @@ export function ImuSessionAnalysis({
                           // The test copy: the metrics as one white card around
                           // their outlined cards (2026-11-12).
                           layoutEditable &&
-                            "sm:rounded-lg sm:bg-card sm:p-[22px] lg:overflow-y-auto",
+                            "sm:rounded-lg sm:bg-card sm:p-[22px] sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9 lg:overflow-y-auto",
                           layoutEditable && DARK_CARD_HAIRLINE_SM,
                         )}
                       >
@@ -4302,7 +4362,7 @@ export function ImuSessionAnalysis({
                                     // the cards are grid items and the gap between
                                     // them is the grid's, so a margin here would add
                                     // to it instead of replacing it.
-                                    "lg:mt-0 lg:rounded-[22px] lg:bg-card lg:p-[22px] lg:dark:ring-1 lg:dark:ring-inset lg:dark:ring-border/60",
+                                    "lg:mt-0 lg:rounded-[22px] lg:bg-card lg:p-[22px] lg:px-8 lg:py-7 min-[100rem]:px-10 min-[100rem]:py-9 lg:dark:ring-1 lg:dark:ring-inset lg:dark:ring-border/60",
                                     // The test copy: inside the metrics' own white
                                     // card, an outline each instead (2026-11-12).
                                     layoutEditable &&
@@ -5016,7 +5076,7 @@ function ChartCardHeading({
     // Inside the plot's card since 2026-11-12: the card's 20 px padding
     // around it, a rule under it from edge to edge (by request, the same
     // day), and the plot 16 px below.
-    <div className="hidden flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-border px-5 pt-5 pb-5 sm:flex">
+    <div className="hidden flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-border px-5 pt-5 pb-5 sm:flex sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9">
       <ImuChartGlyph className={TELEMETRY_GLYPH_CLASS} />
       <h2 className="font-display text-xl font-semibold whitespace-nowrap">
         {t.telemetry}
@@ -5422,7 +5482,7 @@ function EventCard({
           event), so the card does not jump as the cursor crosses an edge. */}
       <div
         className={cn(
-          "flex min-h-[88px] flex-wrap items-center justify-between gap-3 p-[22px]",
+          "flex min-h-[88px] flex-wrap items-center justify-between gap-3 p-[22px] sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9",
           hasBody && "border-b border-border",
         )}
       >
@@ -5504,7 +5564,7 @@ function EventCard({
           grid, so a short last row stretches instead of leaving an empty
           track; a box whose figure is wider than its share grows. */}
       {hasBody && (
-        <div className="space-y-4 p-[22px]">
+        <div className="space-y-4 p-[22px] sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9">
           {featured.map((metric) => (
             <div
               key={metric.label}
@@ -5641,7 +5701,7 @@ function EventCard({
           bottom of the box that scrolls around it, under a rule like the
           head's. */}
       {actionInFoot && (
-        <div className="sticky bottom-0 z-10 border-t border-border bg-card p-[22px] [&_button]:w-full [&_button]:justify-center">
+        <div className="sticky bottom-0 z-10 border-t border-border bg-card p-[22px] sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9 [&_button]:w-full [&_button]:justify-center">
           {actionNode}
         </div>
       )}

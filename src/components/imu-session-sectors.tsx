@@ -83,7 +83,7 @@ function Kpi({
   return (
     <div
       className={cn(
-        "flex min-w-0 flex-col rounded-lg p-5 sm:p-7",
+        "flex min-w-0 flex-col rounded-lg p-5 sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9",
         accent ? "bg-[#C8F500] text-[#101014]" : card(),
       )}
     >
@@ -528,7 +528,11 @@ export function PointSectors({
       </div>
     ),
     table: (
-      <section className={card("p-5 sm:p-7")}>
+      <section
+        className={card(
+          "p-5 sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9",
+        )}
+      >
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="font-display text-xl font-semibold">{w.byS}</h2>
           {ready && (
@@ -726,7 +730,11 @@ export function PointSectors({
       </div>
     ),
     detail: (
-      <section className={card("p-5 sm:p-7")}>
+      <section
+        className={card(
+          "p-5 sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9",
+        )}
+      >
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3 sm:gap-x-6">
           <SectorBadge n={String(sel + 1)} on />
           <div className="min-w-0">
@@ -1005,7 +1013,11 @@ export function LapSectors({
       </div>
     ),
     table: (
-      <section className={card("p-5 sm:p-7")}>
+      <section
+        className={card(
+          "p-5 sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9",
+        )}
+      >
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Flag className="size-5 shrink-0" />
           <h2 className="font-display text-xl font-semibold">
@@ -1139,7 +1151,11 @@ export function LapSectors({
       </div>
     ),
     trend: (
-      <section className={card("p-5 sm:p-7")}>
+      <section
+        className={card(
+          "p-5 sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9",
+        )}
+      >
         <h2 className="font-display text-xl font-semibold">{w.lapTrend}</h2>
         <div className="relative mt-6 h-[240px] sm:mt-8 sm:h-[280px]">
           <svg
@@ -1200,7 +1216,11 @@ export function LapSectors({
       </section>
     ),
     potential: (
-      <section className={card("p-5 sm:p-7")}>
+      <section
+        className={card(
+          "p-5 sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9",
+        )}
+      >
         <h2 className="font-display text-xl font-semibold">{w.potential}</h2>
         <p className="text-sm text-muted-foreground">{w.bestLapVsPerfect}</p>
         <div className="mt-6 space-y-5 sm:mt-8">
@@ -1244,7 +1264,11 @@ export function LapSectors({
       </section>
     ),
     detail: (
-      <section className={card("p-5 sm:p-7")}>
+      <section
+        className={card(
+          "p-5 sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9",
+        )}
+      >
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3 sm:gap-x-6">
           <SectorBadge n={`S${sel.sector + 1}`} on />
           <div className="min-w-0">

@@ -417,7 +417,7 @@ export function PlotZoomBar({
   const button =
     "flex size-8 cursor-pointer items-center justify-center rounded-full border border-border bg-card transition-colors hover:bg-muted disabled:cursor-default disabled:opacity-40 disabled:hover:bg-card";
   return (
-    <div className="flex items-center gap-1.5 px-5 pb-4 sm:px-6">
+    <div className="flex items-center gap-1.5 px-5 pb-5 sm:px-8 sm:pb-7 min-[100rem]:px-10 min-[100rem]:pb-9">
       <button
         type="button"
         aria-label={zoom.words.in}
@@ -511,12 +511,14 @@ export function TabCard({
         className,
       )}
     >
-      <div className="flex flex-wrap items-center gap-3 border-b border-border px-5 py-4 sm:px-6">
+      <div className="flex flex-wrap items-center gap-3 px-5 pt-4 pb-6 sm:px-8 sm:pt-6 min-[100rem]:px-10 min-[100rem]:pt-7">
         {Icon && <Icon className="size-5 shrink-0" />}
         <h2 className="font-display text-xl font-semibold">{title}</h2>
         {legend}
         {controls && (
-          <div className="ml-auto flex items-center gap-2">{controls}</div>
+          <div className="ml-auto flex max-w-full min-w-0 items-center justify-end gap-2">
+            {controls}
+          </div>
         )}
       </div>
       {children}
@@ -660,7 +662,7 @@ export function StackedTelemetry({
     );
 
   return (
-    <div className="grid grid-cols-[112px_minmax(0,1fr)] pr-5 sm:grid-cols-[200px_minmax(0,1fr)] sm:pr-6">
+    <div className="grid grid-cols-[112px_minmax(0,1fr)] pr-5 sm:grid-cols-[200px_minmax(0,1fr)] sm:pr-8 min-[100rem]:pr-10">
       {/* The names and the figures, one cell per lane. */}
       <div>
         <div className="h-8" />
@@ -668,7 +670,7 @@ export function StackedTelemetry({
           <div
             key={lane.id}
             style={laneStyle(lane.id)}
-            className="flex h-[150px] flex-col justify-center gap-3 overflow-hidden border-t border-border pl-5 sm:h-[180px] sm:pl-6"
+            className="flex h-[150px] flex-col justify-center gap-3 overflow-hidden border-t border-border pl-5 sm:h-[180px] sm:pl-8 min-[100rem]:pl-10"
           >
             <div>
               <p className="flex items-center gap-2 text-base font-semibold">
@@ -942,13 +944,13 @@ export function EventDistribution({
     best?.pick();
   };
   return (
-    <div className="grid grid-cols-[132px_minmax(0,1fr)] pr-5 sm:grid-cols-[200px_minmax(0,1fr)] sm:pr-6">
+    <div className="grid grid-cols-[132px_minmax(0,1fr)] pr-5 sm:grid-cols-[200px_minmax(0,1fr)] sm:pr-8 min-[100rem]:pr-10">
       <div>
         <div className="h-8" />
         {lanes.map((lane) => (
           <div
             key={lane.kind}
-            className="flex h-[88px] items-center gap-2.5 border-t border-border pl-5 sm:pl-6"
+            className="flex h-[88px] items-center gap-2.5 border-t border-border pl-5 sm:pl-8 min-[100rem]:pl-10"
           >
             <lane.Icon className="size-5 shrink-0" />
             <div className="min-w-0">
@@ -1053,7 +1055,7 @@ export function EventTotals({
   }[];
 }) {
   return (
-    <div className="grid grid-cols-2 gap-x-6 gap-y-5 px-5 py-5 sm:grid-cols-3 sm:px-6 lg:grid-cols-6">
+    <div className="grid grid-cols-2 gap-x-6 gap-y-5 px-5 pt-1 pb-5 sm:grid-cols-3 sm:px-8 sm:pb-7 min-[100rem]:px-10 min-[100rem]:pb-9 lg:grid-cols-6">
       {items.map((item) => (
         <div key={item.key} className="min-w-0">
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
