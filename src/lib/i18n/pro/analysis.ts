@@ -418,6 +418,8 @@ const en = {
     namesCredit: "Names &copy; OpenStreetMap",
     /** Over the map while the cursor sits where the receiver had no fix. */
     noGps: "No GPS signal",
+    /** The switch that keeps the cursor in the middle of the map. */
+    follow: "Follow the cursor",
   },
 
   /** The reading panel under the plot. */
@@ -438,7 +440,15 @@ const en = {
     /** The word before the live reading, the value set bold after it. */
     nowWord: "Now",
     speedNow: "Speed in the corner",
-    profileMarks: ["Entry", "Min", "Exit"],
+    profileMarks: ["Entry", "Min.", "Exit"],
+    /** The corner's own span on the pace chart. */
+    curveSpan: "Corner span",
+    minSpeed: "Minimum speed",
+    exitSpeed: "Exit speed",
+    /** Over a peak's bar: the figure is the event's highest. */
+    peak: "Peak",
+    /** Under the bar: the reading at the cursor. */
+    current: "Current value",
     before: (seconds: string): string => `${seconds} s before`,
     after: (seconds: string): string => `${seconds} s after`,
   },
@@ -890,6 +900,7 @@ const pt: typeof en = {
     resizeHeight: "Redimensionar a altura do mapa",
     namesCredit: "Nomes &copy; OpenStreetMap",
     noGps: "Sem sinal de GPS",
+    follow: "Seguir o cursor",
   },
 
   reading: {
@@ -907,7 +918,12 @@ const pt: typeof en = {
     now: (value) => `Agora ${value}`,
     nowWord: "Agora",
     speedNow: "Velocidade na curva",
-    profileMarks: ["Entrada", "Mín", "Saída"],
+    profileMarks: ["Entrada", "Mín.", "Saída"],
+    curveSpan: "Intervalo da curva",
+    minSpeed: "Velocidade mínima",
+    exitSpeed: "Velocidade à saída",
+    peak: "Máximo",
+    current: "Valor atual",
     before: (seconds) => `${seconds} s antes`,
     after: (seconds) => `${seconds} s depois`,
   },

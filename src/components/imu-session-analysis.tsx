@@ -33,7 +33,6 @@ import {
   ShieldCheck,
   Split,
   TrendingDown,
-  TrendingUp,
   Undo2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -482,6 +481,11 @@ interface SpeedProfile {
    * are the peaks either side of it, so they stand outside it. */
   curveFromMs: number;
   curveToMs: number;
+  /** Shown in the dark block, not as boxes of their own (the layout,
+   * 2026-12-17): the corner's length under the big figure, and its
+   * retention beside the minimum and the exit. */
+  duration?: string;
+  retention?: string;
 }
 
 interface MetricInfoWords {
@@ -491,15 +495,27 @@ interface MetricInfoWords {
 
 /** A metric's (i): a popover and not a tooltip, as the reading's — this is
  * read on a phone, and a finger does not hover. */
-function MetricInfo({ label, info }: { label: string; info: MetricInfoWords }) {
+function MetricInfo({
+  label,
+  info,
+  className,
+}: {
+  label: string;
+  info: MetricInfoWords;
+  /** The trigger's colours, where it stands on the dark block. */
+  className?: string;
+}) {
   const t = useProDict().analysis.reading;
   return (
     <Popover>
       <PopoverTrigger
         aria-label={t.whatIs(label)}
-        className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full align-[-3px] text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+        className={cn(
+          "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full align-[-3px] text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50",
+          className,
+        )}
       >
-        <Info className="size-3.5" />
+        <Info className="size-4" />
       </PopoverTrigger>
       <PopoverContent align="start" className="max-w-80 p-4">
         <p className="text-sm font-semibold">{label}</p>
@@ -851,14 +867,13 @@ function describeEvent(
           // corrected by stands beside it, so the reader can see how much
           // of the raw ratio was the hill: a "−4 m" next to "88 %" says the
           // corner was ridden well on a descent, not coasted.
-          metrics.push({
-            label: t.event.retention,
-            value: Math.round(
+          // Into the dark block, beside the minimum and the exit (the
+          // layout, 2026-12-17), not a box of its own.
+          const paceProfile = metrics[metrics.length - 1].profile;
+          if (paceProfile)
+            paceProfile.retention = `${Math.round(
               100 * (momentum.retentionCorrected ?? momentum.retention),
-            ).toString(),
-            unit: "%",
-            Icon: StatMomentumIcon,
-          });
+            )} %`;
           if (momentum.dropM != null && Math.abs(momentum.dropM) >= 0.5)
             metrics.push({
               label: t.event.elevationDrop,
@@ -868,7 +883,12 @@ function describeEvent(
             });
         }
       }
-      metrics.push(seconds(event.startMs, event.endMs));
+      // The length under the pace's big figure when there is a pace block
+      // (the layout, 2026-12-17); a box of its own otherwise.
+      const duration = seconds(event.startMs, event.endMs);
+      const pace = metrics.find((m) => m.profile)?.profile;
+      if (pace) pace.duration = `${duration.value} ${duration.unit}`;
+      else metrics.push(duration);
       return {
         title:
           event.direction === "left" ? t.event.curveLeft : t.event.curveRight,
@@ -1647,8 +1667,11 @@ export function ImuSessionAnalysis({
   // without the sensor (kindsOn), where it has no switch either.
   // Crashes on from the start too (2026-09-26): rare, and the first thing
   // a rider who fell wants to find.
+  // Since 2026-12-17 (by request) the page opens on curves, jumps and
+  // braking instead — the three the events view is read for; crashes and
+  // the high-g shocks are one tick away like the rest.
   const [activeKinds, setActiveKinds] = useState<Set<string>>(
-    new Set(["curve", "crash", HIGHG_KIND]),
+    new Set(["curve", "jump", "braking"]),
   );
   const hasHighG = data?.highG != null;
   const kindsOn = (kinds: ReadonlySet<string>) =>
@@ -3149,22 +3172,63 @@ export function ImuSessionAnalysis({
       <PlotZoomBar zoom={plotZoom} windowMs={win} cursorMs={cursorMs} />
     </TabCard>
   );
+  // The route beside the lanes (by request, 2026-12-17): the overview's
+  // map, its colour by the same rule — the speed gradient while the
+  // Velocidade lane is on — and a switch to keep the cursor in view.
+  const telemetryMap = data.gps ? (
+    <PinnedInView>
+      <ImuSessionMap
+        gps={data.gps}
+        trackName={timed?.passed[0]?.track.name ?? null}
+        lines={splitsOn ? splitLines : undefined}
+        events={
+          eventsOn
+            ? data.events.filter((event) => activeKinds.has(event.kind))
+            : []
+        }
+        windowMs={win}
+        speedOn={telSeries.has("speed")}
+        cursorMs={cursorMs}
+        onSeek={(ms) => {
+          if (!cursorLocked) setCursorMs(ms);
+        }}
+        onEventPick={(event) => setCursorMs(eventSpanMs(event)[0])}
+        followable
+        title={t.map.title}
+        className={cn(
+          "h-[360px] rounded-lg lg:h-[min(440px,calc(100dvh-48px))]",
+          DARK_CARD_HAIRLINE_SM,
+        )}
+      />
+    </PinnedInView>
+  ) : null;
   const telemetryView = layoutEditable ? (
     <TabCards
       layout={telemetryLayout}
-      cards={[{ id: "telemetry", node: telemetryCard, rowResize: false }]}
+      ownW={{ map: 320 }}
+      cards={[
+        { id: "telemetry", node: telemetryCard, rowResize: false },
+        {
+          id: "map",
+          node: telemetryMap,
+          shown: telemetryMap != null,
+        },
+      ]}
     />
   ) : (
     telemetryCard
   );
   const markClass: Record<string, string> = {
-    curve: "bg-[#8A8D93] dark:bg-[#6B6E75]",
-    jump: "bg-[#C8F500]",
-    impact: "bg-[#F5533D]",
-    rough_section: "bg-[#5B5E66] dark:bg-[#B0B3B8]",
-    braking: "bg-[#FFD466]",
-    crash: "bg-[#E5484D]",
-    [HIGHG_KIND]: "bg-foreground",
+    // The text colour too: the mark under the needle draws its outline
+    // in it (by request, 2026-12-17).
+    curve: "bg-[#8A8D93] text-[#8A8D93] dark:bg-[#6B6E75] dark:text-[#6B6E75]",
+    jump: "bg-[#C8F500] text-[#C8F500]",
+    impact: "bg-[#F5533D] text-[#F5533D]",
+    rough_section:
+      "bg-[#5B5E66] text-[#5B5E66] dark:bg-[#B0B3B8] dark:text-[#B0B3B8]",
+    braking: "bg-[#FFD466] text-[#FFD466]",
+    crash: "bg-[#E5484D] text-[#E5484D]",
+    [HIGHG_KIND]: "bg-foreground text-foreground",
   };
   const distributionLanes: DistributionLane[] = activeKindDefs
     .filter((def) => kindOn(def.kind))
@@ -3262,7 +3326,9 @@ export function ImuSessionAnalysis({
       </TabCard>
     ),
     reading: (
-      <div className="flex min-w-0 flex-col gap-2.5">
+      // Scrolls inside its card's corners where its height is set by hand
+      // (TabCards' `scroll`); the event card's foot sticks to its bottom.
+      <div className="flex min-w-0 flex-col gap-2.5 lg:overflow-y-auto lg:rounded-[22px]">
         {eventsOn ? (
           eventCards
         ) : (
@@ -3353,7 +3419,7 @@ export function ImuSessionAnalysis({
       ownW={{ map: 429 }}
       cards={[
         { id: "distribution", node: eventsBlocks.distribution },
-        { id: "reading", node: eventsBlocks.reading },
+        { id: "reading", node: eventsBlocks.reading, scroll: true },
         { id: "map", node: eventsBlocks.map, shown: eventsBlocks.map != null },
         { id: "totals", node: eventsBlocks.totals },
       ]}
@@ -4807,6 +4873,53 @@ function SessionCards({
  */
 /** The zoom row's small switch — "Valores"'s track and thumb, for the
  * rider-sag reference's two. */
+/**
+ * Holds its child still on the screen from the first scroll (the telemetry
+ * map, by request, 2026-12-17: "fixo ao browser"). A sticky whose `top` is
+ * where the child already stands with the page at its head, so the page
+ * moves and it does not — kept short of the window's foot, and let go
+ * where its row of cards ends, so it never sits over what follows. From
+ * `lg`; below it the child stays in the flow.
+ */
+function PinnedInView({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [top, setTop] = useState<number | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    const slot = el?.parentElement;
+    if (!el || !slot) return;
+    const measure = () => {
+      // The slot is not sticky: its place on the page is the child's
+      // place at scroll 0.
+      const atHead = slot.getBoundingClientRect().top + window.scrollY;
+      setTop(
+        Math.max(
+          24,
+          Math.min(atHead, window.innerHeight - el.offsetHeight - 24),
+        ),
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(document.body);
+    observer.observe(el);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+  return (
+    <div
+      ref={ref}
+      className="min-w-0 lg:sticky lg:flex-none!"
+      style={{ top: top ?? 24 }}
+    >
+      {children}
+    </div>
+  );
+}
+
 function SmallSwitch({
   label,
   checked,
@@ -5449,11 +5562,17 @@ function EventCard({
       {action}
     </div>
   );
+  const words = useProDict().analysis;
+  /** The unit after a figure: no space before "°" or "/…". */
+  const unitGap = (unit: string) => (/^[°/]/.test(unit) ? "" : " ");
+  // The plain boxes wear marks only when every one of them has one: a
+  // lonely glyph in a row reads as the others having lost theirs.
+  const plainIcons = plain.length > 0 && plain.every((m) => m.Icon);
   return (
-    // A card of its own on the page (2026-09-28, the supplied layout): no
-    // longer a box inside the reading's card. White, the lab's 22px
-    // corner; the head ruled off from the figures, and the figures in
-    // boxes of their own under it. Outside the event — within its reach
+    // A card of its own on the page. Redrawn 2026-12-17 from a supplied
+    // layout, for a clearer order of reading: the event's name big, then
+    // its headline figure in a dark block, then the facts in grey boxes
+    // and the peaks with their bars. Outside the event — within its reach
     // but not inside it — the whole card dims to a ghost of the event the
     // cursor just left.
     // `overflow-clip`, not `hidden`: it still trims the corners, but it is
@@ -5468,234 +5587,282 @@ function EventCard({
         className,
       )}
     >
-      {/* The head: mark, name and time on the left; the confidence and the
-          Compare button on the right, the button last (the layout).
-          Wrapping, so in a narrow card the right-hand pair drops to a line
-          of its own, right-aligned by `ml-auto`. `min-h-[88px]` holds the
-          head's height with the button when it is not there (outside the
-          event), so the card does not jump as the cursor crosses an edge. */}
+      {/* The TabCard's insets (2026-12-17): its head's top, so this
+          card's title stands level with its neighbour's, and its body's
+          sides and bottom. */}
       <div
         className={cn(
-          "flex min-h-[88px] flex-wrap items-center justify-between gap-3 p-[22px] sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9",
-          hasBody && "border-b border-border",
+          "px-5 pt-4 sm:px-8 sm:pt-6 min-[100rem]:px-10 min-[100rem]:pt-7",
+          // A head alone (no event under the cursor) as much under as over.
+          hasBody
+            ? "pb-5 sm:pb-7 min-[100rem]:pb-9"
+            : "pb-4 sm:pb-6 min-[100rem]:pb-7",
         )}
       >
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-sidebar text-white">
-            <Icon className="h-5 w-auto max-w-6" />
-          </span>
-          <div className="min-w-0">
-            {title && <p className="leading-tight font-semibold">{title}</p>}
-            {timeMs != null && (
-              <p
-                className={cn(
-                  "flex items-center gap-1 tabular-nums",
-                  title
-                    ? "text-sm text-muted-foreground"
-                    : "leading-tight font-semibold",
-                )}
-              >
-                <ImuClockIcon
-                  className={cn("shrink-0", title ? "size-3" : "size-4")}
-                />
-                {formatSessionTime(timeMs, true)}
-                {outside && (
+        {/* The head: the mark, the name big, and under it the time and the
+            confidence on one quiet line; the actions on the right.
+            `min-h-14` holds its height when the actions are not there
+            (outside the event), so the card does not jump. */}
+        <div className="flex min-h-12 flex-wrap items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-[12px] bg-[#18191C] text-[#C8F500] dark:bg-white/[0.06]">
+              <Icon className="h-5 w-auto max-w-6" />
+            </span>
+            <div className="min-w-0">
+              {title && (
+                <p className="font-display text-xl leading-tight font-semibold">
+                  {title}
+                </p>
+              )}
+              {timeMs != null && (
+                <p
+                  className={cn(
+                    "mt-0.5 flex items-center gap-1.5 tabular-nums",
+                    title
+                      ? "text-xs text-muted-foreground"
+                      : "leading-tight font-semibold",
+                  )}
+                >
+                  <ImuClockIcon
+                    className={cn("shrink-0", title ? "size-3" : "size-4")}
+                  />
                   <span className="truncate">
-                    {" · "}
-                    {/* Rounded UP to the tenth: 20 ms outside is "0,1 s",
-                        never "0,0 s antes", which contradicts itself. */}
-                    {(outsideMs < 0 ? t.before : t.after)(
-                      proNumber(
-                        Math.ceil(Math.abs(outsideMs) / 100) / 10,
-                        locale,
-                        1,
-                      ),
-                    )}
+                    {formatSessionTime(timeMs, true)}
+                    {outside &&
+                      ` · ${(outsideMs < 0 ? t.before : t.after)(
+                        // Rounded UP to the tenth: 20 ms outside is "0,1 s",
+                        // never "0,0 s antes", which contradicts itself.
+                        proNumber(
+                          Math.ceil(Math.abs(outsideMs) / 100) / 10,
+                          locale,
+                          1,
+                        ),
+                      )}`}
+                    {shownConfidence != null &&
+                      ` · ${t.confidence} ${Math.round(shownConfidence * 100)}%`}
                   </span>
-                )}
-              </p>
-            )}
+                </p>
+              )}
+            </div>
           </div>
-        </div>
-        {((action && !actionInFoot) || shownConfidence != null) && (
-          <div className="ml-auto flex shrink-0 items-center gap-3">
-            {/* The confidence as a quiet outlined tag with the event's own
-                mark — a note on the reading, not a figure. */}
-            {shownConfidence != null && (
-              <span className="inline-flex items-center gap-3 rounded-[6px] border-[0.5px] border-[#c9c9c9] px-2.5 py-0.5 text-xs leading-4 text-[#c9c9c9] dark:border-[#4a4d53] dark:text-[#75787e]">
-                <Icon className="h-3 w-auto max-w-4 shrink-0" />
-                <span>
-                  {t.confidence}{" "}
-                  <span className="tabular-nums">
-                    {Math.round(shownConfidence * 100)}%
-                  </span>
-                </span>
-              </span>
-            )}
-            {!actionInFoot && actionNode}
-          </div>
-        )}
-        {/* The titleless card's figure rides the head's far end: an instant
-            no event covers carries one number, and a box around a single
-            cell is a container drawn for nothing. */}
-        {title == null && soleFigure && (
-          <p className="shrink-0 leading-tight font-semibold tabular-nums">
-            {soleFigure.value}
-            {soleFigure.unit && (
-              <span className="text-sm font-normal text-muted-foreground">
-                {/^[°/]/.test(soleFigure.unit) ? "" : " "}
-                {soleFigure.unit}
-              </span>
-            )}
-          </p>
-        )}
-      </div>
-
-      {/* The figures, in boxes (the layout): the plain facts first, in one
-          row of equal boxes that wraps when the card is narrow; under them
-          the peaks — the figures with an "agora" and a bar — in bigger
-          boxes. The event first, then the instant inside it. Flex and not a
-          grid, so a short last row stretches instead of leaving an empty
-          track; a box whose figure is wider than its share grows. */}
-      {hasBody && (
-        <div className="space-y-4 p-[22px] sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9">
-          {featured.map((metric) => (
-            <div
-              key={metric.label}
-              className="relative flex flex-wrap items-center gap-x-8 gap-y-4 rounded-[16px] border border-border px-5 pt-6 pb-3"
-            >
-              {/* How the three are read, in the corner (by request,
-                  2026-11-25): the entry and exit are peaks either side of
-                  the corner, not its ends. */}
-              {metric.info && (
-                <span className="absolute top-4 right-4">
-                  <MetricInfo label={metric.label} info={metric.info} />
+          {action && !actionInFoot && (
+            <div className="ml-auto shrink-0">{actionNode}</div>
+          )}
+          {/* The titleless card's figure rides the head's far end: an
+              instant no event covers carries one number, and a box around a
+              single cell is a container drawn for nothing. */}
+          {title == null && soleFigure && (
+            <p className="shrink-0 leading-tight font-semibold tabular-nums">
+              {soleFigure.value}
+              {soleFigure.unit && (
+                <span className="text-sm font-normal text-muted-foreground">
+                  {unitGap(soleFigure.unit)}
+                  {soleFigure.unit}
                 </span>
               )}
-              {/* The speed at the cursor, big (by request, 2026-11-25);
-                  the corner's three figures are the chart's tags. */}
-              <div className="shrink-0">
-                {/* The gauge over the word (by request, 2026-11-25). */}
-                {metric.Icon && <metric.Icon className="mb-2 size-7" />}
-                <p className="flex items-center gap-1.5 text-xs leading-4">
-                  {t.speedNow}
-                </p>
-                <p className="mt-1 text-[48px] leading-[52px] font-semibold whitespace-nowrap tabular-nums">
-                  {metric.profile?.nowKmh != null
-                    ? Math.round(metric.profile.nowKmh)
-                    : "–"}
-                  <span className="text-xl font-normal"> km/h</span>
-                </p>
-              </div>
-              {metric.profile && <SpeedProfileChart profile={metric.profile} />}
-            </div>
-          ))}
-          {plain.length > 0 && (
-            <div className="flex flex-wrap gap-4">
-              {plain.map((metric) => (
-                <div
-                  key={metric.label}
-                  className="flex grow basis-[130px] items-center justify-between gap-3 rounded-[16px] border border-border p-5"
-                >
-                  <div>
-                    <p className="flex items-center gap-1 text-xs leading-4">
-                      {metric.label}
-                      {metric.info && (
-                        <MetricInfo label={metric.label} info={metric.info} />
-                      )}
-                    </p>
-                    {/* The figure never wraps, so "24 → 16 → 24 km/h"
-                        keeps its unit on the line and its box grows. */}
-                    <p className="mt-0.5 text-base leading-6 font-semibold whitespace-nowrap tabular-nums">
-                      {metric.value}
-                      {metric.unit && (
-                        <span className="font-normal">
-                          {/^[°/]/.test(metric.unit) ? "" : " "}
-                          {metric.unit}
-                        </span>
-                      )}
-                    </p>
-                  </div>
-                  {metric.side && (
-                    <div className="flex shrink-0 flex-col items-center text-center text-xs leading-3">
-                      {metric.side.arrow === "down" ? (
-                        <ArrowDown className="size-5" strokeWidth={1.5} />
-                      ) : (
-                        <ArrowUp className="size-5" strokeWidth={1.5} />
-                      )}
-                      <span className="mt-0.5 whitespace-pre-line">
-                        {metric.side.text}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
+            </p>
           )}
-          {compared.length > 0 && (
-            <div className="flex flex-wrap gap-4">
-              {compared.map((metric) => (
+        </div>
+
+        {hasBody && (
+          <div className="mt-5 space-y-3 border-t border-border pt-5 sm:mt-6 sm:space-y-4 sm:pt-6">
+            {/* The headline: the corner's pace in a dark block, the speed at
+                the cursor big in the brand's lime, the chart beside it, and
+                under a rule the three figures the chart names. */}
+            {featured.map((metric) => {
+              const profile = metric.profile;
+              if (!profile) return null;
+              const stats = [
+                {
+                  label: t.minSpeed,
+                  value: `${Math.round(profile.marks[1]?.kmh ?? NaN)} km/h`,
+                },
+                {
+                  label: t.exitSpeed,
+                  value: `${Math.round(profile.marks[2]?.kmh ?? NaN)} km/h`,
+                },
+                ...(profile.retention
+                  ? [{ label: words.event.retention, value: profile.retention }]
+                  : []),
+              ];
+              return (
                 <div
                   key={metric.label}
-                  className="min-w-0 grow basis-[260px] rounded-[16px] border border-border px-5 py-10"
+                  className="rounded-[16px] bg-[#18191C] p-4 text-white sm:p-5 dark:bg-white/[0.04] dark:ring-1 dark:ring-white/10 dark:ring-inset"
                 >
-                  <p className="flex items-center gap-1.5 text-xs leading-4">
-                    {metric.label}
-                    {metric.info && (
-                      <MetricInfo label={metric.label} info={metric.info} />
+                  <div className="flex items-center gap-2.5">
+                    {metric.Icon && (
+                      <metric.Icon className="size-4 shrink-0 text-[#C8F500]" />
                     )}
-                  </p>
-                  <div className="mt-0.5 flex items-center gap-[30px]">
-                    {/* The figure, with its detail line right under it. */}
+                    <p className="min-w-0 flex-1 truncate text-sm">
+                      {t.speedNow}
+                    </p>
+                    {metric.info && (
+                      <MetricInfo
+                        label={metric.label}
+                        info={metric.info}
+                        className="text-white/50 hover:text-white"
+                      />
+                    )}
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center gap-x-8 gap-y-5">
                     <div className="shrink-0">
-                      <p className="text-[20px] leading-6 font-semibold tabular-nums">
+                      <p className="font-display text-[48px] leading-none font-semibold whitespace-nowrap text-[#C8F500] tabular-nums">
+                        {profile.nowKmh != null
+                          ? Math.round(profile.nowKmh)
+                          : "–"}
+                        <span className="ml-1.5 text-base font-normal">
+                          km/h
+                        </span>
+                      </p>
+                      {profile.duration && (
+                        <p className="mt-2 text-sm text-white/60 tabular-nums">
+                          {words.event.duration} · {profile.duration}
+                        </p>
+                      )}
+                    </div>
+                    <SpeedProfileChart profile={profile} />
+                  </div>
+                  <div className="mt-5 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-white/10 pt-5 @lg:grid-cols-3">
+                    {stats.map((stat) => (
+                      <div key={stat.label} className="min-w-0">
+                        <p className="truncate text-xs text-white/60">
+                          {stat.label}
+                        </p>
+                        <p className="mt-1 text-xl leading-7 font-semibold whitespace-nowrap tabular-nums">
+                          {stat.value}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+            {/* The facts, in grey boxes of equal share that wrap when the
+                card is narrow; a box whose figure is wider than its share
+                grows. */}
+            {plain.length > 0 && (
+              <div className="flex flex-wrap gap-3 sm:gap-4">
+                {plain.map((metric) => (
+                  <div
+                    key={metric.label}
+                    className="flex grow basis-[140px] items-end justify-between gap-3 rounded-[16px] bg-muted p-4 sm:p-5"
+                  >
+                    <div className="min-w-0">
+                      {plainIcons && metric.Icon && (
+                        <metric.Icon className="mb-3 size-5 text-muted-foreground" />
+                      )}
+                      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                        {metric.label}
+                        {metric.info && (
+                          <MetricInfo label={metric.label} info={metric.info} />
+                        )}
+                      </p>
+                      {/* The figure never wraps, so "24 → 16 → 24 km/h"
+                          keeps its unit on the line and its box grows. */}
+                      <p className="mt-2 text-2xl leading-8 font-semibold whitespace-nowrap tabular-nums">
                         {metric.value}
                         {metric.unit && (
-                          <span className="font-normal">
-                            {/^[°/]/.test(metric.unit) ? "" : " "}
+                          <span className="text-sm font-normal text-muted-foreground">
+                            {unitGap(metric.unit)}
                             {metric.unit}
                           </span>
                         )}
                       </p>
-                      {metric.detail && (
-                        <p className="mt-1 text-xs leading-4 tabular-nums">
-                          {metric.detail}
-                        </p>
-                      )}
                     </div>
-                    <div className="min-w-0 flex-1">
-                      {metric.now && (
-                        <p className="truncate text-xs leading-4 tabular-nums">
-                          {t.nowWord}{" "}
-                          <span className="font-semibold">{metric.now}</span>
-                        </p>
-                      )}
-                      {/* Where the instant sits between the event's own
-                          floor and its peak — nothing global. */}
-                      {metric.progress != null && (
-                        <span
-                          aria-hidden
-                          className="mt-1.5 block h-1.5 w-full overflow-hidden rounded-full bg-muted"
-                        >
-                          <span
-                            className="block h-full rounded-full bg-foreground transition-[width] duration-100"
-                            style={{ width: `${metric.progress * 100}%` }}
-                          />
+                    {metric.side && (
+                      <div className="flex shrink-0 flex-col items-center text-center text-xs leading-3">
+                        {metric.side.arrow === "down" ? (
+                          <ArrowDown className="size-5" strokeWidth={1.5} />
+                        ) : (
+                          <ArrowUp className="size-5" strokeWidth={1.5} />
+                        )}
+                        <span className="mt-0.5 whitespace-pre-line">
+                          {metric.side.text}
                         </span>
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+                ))}
+              </div>
+            )}
+            {/* The peaks: the event's figure big, "Máximo" beside it where
+                it is one, the bar of where the instant sits, and the
+                instant's reading under it. */}
+            {compared.length > 0 && (
+              <div className="flex flex-wrap gap-3 sm:gap-4">
+                {compared.map((metric) => (
+                  <div
+                    key={metric.label}
+                    className="min-w-0 grow basis-[240px] rounded-[16px] bg-muted p-4 sm:p-5"
+                  >
+                    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      {metric.Icon && (
+                        <metric.Icon className="size-4 shrink-0" />
+                      )}
+                      <span className="min-w-0 truncate">{metric.label}</span>
+                      {metric.info && (
+                        <MetricInfo label={metric.label} info={metric.info} />
+                      )}
+                    </p>
+                    <div className="mt-2 flex items-end justify-between gap-3">
+                      <p className="text-2xl leading-8 font-semibold whitespace-nowrap tabular-nums">
+                        {metric.value}
+                        {metric.unit && (
+                          <span className="text-sm font-normal text-muted-foreground">
+                            {unitGap(metric.unit)}
+                            {metric.unit}
+                          </span>
+                        )}
+                      </p>
+                      {/* "Máximo" only over a single figure: a range
+                          ("19–26") or a change ("31 → 0") is not one. */}
+                      {metric.progress != null &&
+                        !/[–→]/.test(metric.value) && (
+                          <span className="pb-0.5 text-xs text-muted-foreground">
+                            {t.peak}
+                          </span>
+                        )}
+                    </div>
+                    {metric.detail && (
+                      <p className="mt-1 text-xs tabular-nums">
+                        {metric.detail}
+                      </p>
+                    )}
+                    {/* Where the instant sits between the event's own floor
+                        and its peak — nothing global. */}
+                    {metric.progress != null && (
+                      <span
+                        aria-hidden
+                        className="mt-3 block h-1.5 w-full overflow-hidden rounded-full bg-foreground/10"
+                      >
+                        <span
+                          className="block h-full rounded-full bg-foreground transition-[width] duration-100"
+                          style={{ width: `${metric.progress * 100}%` }}
+                        />
+                      </span>
+                    )}
+                    {metric.now && (
+                      <p className="mt-2 flex items-baseline justify-between gap-3 text-xs">
+                        <span className="text-muted-foreground">
+                          {t.current}
+                        </span>
+                        <span className="font-semibold whitespace-nowrap tabular-nums">
+                          {metric.now}
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
       {/* The narrow card's foot: the action, the card's width, held at the
-          bottom of the box that scrolls around it, under a rule like the
-          head's. */}
+          bottom of the box that scrolls around it, under a rule. */}
       {actionInFoot && (
-        <div className="sticky bottom-0 z-10 border-t border-border bg-card p-[22px] sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9 [&_button]:w-full [&_button]:justify-center">
+        <div className="sticky bottom-0 z-10 border-t border-border bg-card p-5 sm:px-8 sm:py-6 min-[100rem]:px-10 min-[100rem]:py-7 [&_button]:w-full [&_button]:justify-center">
           {actionNode}
         </div>
       )}
@@ -5722,14 +5889,15 @@ function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
     curveToMs,
   } = profile;
   const words = useProDict().analysis.card;
-  /** Room under the plot for each instant's name (by request, 2026-11-25). */
-  const CAPTION = 20;
-  const H = 112;
-  const TOP = 40;
-  const PLOT = 60;
-  // Smoothed for the drawing, as the reference reads: the speed series
-  // carries the wheel's jitter, which at this size is noise. The dots sit
-  // on the smoothed line; their tags keep the figures as measured.
+  /** Room under the plot for each instant's name. */
+  const CAPTION = 24;
+  const H = 132;
+  /** Room over the line for the span's name and the tags. */
+  const TOP = 50;
+  const PLOT = 66;
+  // Smoothed for the drawing: the speed series carries the wheel's jitter,
+  // which at this size is noise. The dots sit on the smoothed line; their
+  // tags keep the figures as measured.
   const points = raw.map(([ms], i): [number, number] => {
     const a = Math.max(0, i - 4);
     const b = Math.min(raw.length - 1, i + 4);
@@ -5751,7 +5919,7 @@ function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
   const xPct = (ms: number) => ((ms - fromMs) / (toMs - fromMs)) * 100;
   const yPx = (kmh: number) => TOP + (1 - (kmh - lo) / span) * PLOT;
   // Two instants at one place (an entry that was already the slowest) are
-  // drawn once; near ones both stay — the tags climb, the names join.
+  // drawn once; near ones both stay — the names join.
   const shown = marks.filter(
     (m, i) =>
       marks.findIndex((n) => Math.abs(xPct(n.ms) - xPct(m.ms)) < 0.5) === i,
@@ -5759,27 +5927,70 @@ function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
   const joined = shown.map(
     (m, i) => i > 0 && Math.abs(xPct(m.ms) - xPct(shown[i - 1].ms)) < 12,
   );
-  // A tag too near the one before it climbs over it rather than cover it.
-  const lifted = shown.map(
-    (m, i) => i > 0 && Math.abs(xPct(m.ms) - xPct(shown[i - 1].ms)) < 20,
-  );
-  for (let i = 2; i < lifted.length; i++) if (lifted[i - 1]) lifted[i] = false;
+  // The exit's tag climbs over the minimum's when the two are near, rather
+  // than cover it.
+  const tagged = shown.filter((m) => marks.indexOf(m) > 0);
+  const lifted = (m: { ms: number }) => {
+    const i = tagged.indexOf(m as (typeof tagged)[number]);
+    return i > 0 && Math.abs(xPct(m.ms) - xPct(tagged[i - 1].ms)) < 20;
+  };
   const W = 1000;
   const line = points
     .map(([ms, v], i) => `${i ? "L" : "M"}${(xPct(ms) / 100) * W},${yPx(v)}`)
     .join(" ");
+  const floor = H;
+  const spanLeft = Math.max(0, xPct(curveFromMs));
+  const spanRight = Math.max(0, 100 - xPct(curveToMs));
   return (
-    // Three fifths of the box, on its right (by request, 2026-11-25); a row
-    // of its own, the box's width, once the box is too narrow to share —
-    // never wider than it (a 240 px floor ran off a phone's card).
+    // On the dark block (the layout, 2026-12-17; grey tried and dropped): the line in the brand's
+    // lime over three faint rules, the corner's own span tinted and named,
+    // the instants as dots with their figures in dark tags — the minimum
+    // and the exit, the two the block's figures name. Three fifths of the
+    // block on its right; a row of its own once the block is too narrow.
     <div
-      className="relative ml-auto w-full min-w-0 text-primary @2xl:w-3/5"
+      className="relative ml-auto w-full min-w-0 @2xl:w-3/5"
       style={{ height: H + CAPTION }}
     >
+      {/* The rules: three across the plot and the floor. */}
+      {[0, 0.5, 1].map((f) => (
+        <div
+          key={f}
+          aria-hidden
+          className="absolute inset-x-0 h-px bg-white/[0.08]"
+          style={{ top: TOP - 8 + f * (PLOT + 8) }}
+        />
+      ))}
+      <div
+        aria-hidden
+        className="absolute inset-x-0 h-px bg-white/15"
+        style={{ top: floor }}
+      />
+      {/* The corner's own span: the entry's and exit's peaks were read
+          either side of it, and without it they read as its ends. */}
+      <div
+        aria-hidden
+        className="absolute bg-[#C8F500]/[0.08]"
+        style={{
+          left: `${spanLeft}%`,
+          right: `${spanRight}%`,
+          top: TOP - 24,
+          height: floor - (TOP - 24),
+          // The hatch it wore before (by request, 2026-12-17).
+          backgroundImage:
+            "repeating-linear-gradient(135deg, rgb(255 255 255 / 0.09) 0 1px, transparent 1px 7px)",
+        }}
+      />
+      <span
+        className="absolute -translate-x-1/2 text-xs leading-4 whitespace-nowrap text-white/60"
+        style={{
+          left: `${(spanLeft + (100 - spanRight)) / 2}%`,
+          top: TOP - 44,
+        }}
+      >
+        {words.curveSpan}
+      </span>
       <svg
         aria-hidden
-        // The plot's own height, not the box's: the names' row under it
-        // would stretch the line off its dots.
         className="absolute inset-x-0 top-0 z-[1] w-full overflow-visible"
         style={{ height: H }}
         viewBox={`0 0 ${W} ${H}`}
@@ -5788,8 +5999,8 @@ function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
         <path
           d={line}
           fill="none"
-          stroke="currentColor"
-          strokeWidth={2}
+          stroke="#C8F500"
+          strokeWidth={3}
           strokeLinejoin="round"
           strokeLinecap="round"
           vectorEffect="non-scaling-stroke"
@@ -5799,27 +6010,15 @@ function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
         <div
           key={i}
           aria-hidden
-          className="absolute bottom-5 border-l border-dashed border-muted-foreground/40"
-          style={{ left: `${xPct(m.ms)}%`, top: yPx(onLine(m.ms)) }}
+          className="absolute border-l border-dashed border-white/30"
+          style={{
+            left: `${xPct(m.ms)}%`,
+            top: yPx(onLine(m.ms)),
+            height: Math.max(0, floor - yPx(onLine(m.ms))),
+          }}
         />
       ))}
-      {/* The corner's own span, hatched as on the telemetry (2026-11-25):
-          the entry's and exit's peaks were read either side of it, and
-          without it they read as the corner's ends. */}
-      <div
-        aria-hidden
-        className="absolute top-0 bottom-5 bg-foreground/[0.03]"
-        style={{
-          left: `${Math.max(0, xPct(curveFromMs))}%`,
-          right: `${Math.max(0, 100 - xPct(curveToMs))}%`,
-          backgroundImage:
-            "repeating-linear-gradient(135deg, color-mix(in srgb, var(--foreground) 7%, transparent) 0 1px, transparent 1px 7px)",
-        }}
-      />
-      {/* The floor (by request, 2026-11-25): a plain dark rule the drops
-          stand on. */}
-      <div aria-hidden className="absolute inset-x-0 bottom-5 h-px bg-border" />
-      {/* Each instant named under its drop. */}
+      {/* Each instant named under the floor. */}
       {shown.map((m, i) => {
         if (joined[i]) return null;
         const k = marks.indexOf(m);
@@ -5828,8 +6027,8 @@ function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
         return (
           <span
             key={`name-${k}`}
-            className="absolute bottom-0 -translate-x-1/2 text-xs leading-4 whitespace-nowrap text-muted-foreground"
-            style={{ left: `${at}%` }}
+            className="absolute -translate-x-1/2 text-xs leading-4 whitespace-nowrap text-white/60"
+            style={{ left: `${at}%`, top: floor + 6 }}
           >
             {words.profileMarks[k]}
             {next && ` · ${words.profileMarks[marks.indexOf(next)]}`}
@@ -5839,32 +6038,40 @@ function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
       {nowMs != null && (
         <div
           aria-hidden
-          className="absolute top-[28px] bottom-5 w-px bg-foreground/70"
-          style={{ left: `${xPct(nowMs)}%` }}
+          className="absolute z-[2] w-px bg-white/60"
+          style={{
+            left: `${xPct(nowMs)}%`,
+            top: TOP - 24,
+            height: floor - (TOP - 24),
+          }}
         />
       )}
-      {shown.map((m, i) => (
-        <div
-          key={`dot-${i}`}
-          className="absolute"
-          style={{ left: `${xPct(m.ms)}%`, top: yPx(onLine(m.ms)) }}
-        >
-          <span className="absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white" />
-          {/* The figure big, its unit small (by request, 2026-11-25). */}
-          {/* Kept inside the box near its ends: held by its edge there,
-              not its middle. */}
-          <span
-            style={{
-              marginBottom: lifted[i] ? 30 : 0,
-              transform: `translateX(${xPct(m.ms) > 82 ? "calc(-100% + 8px)" : xPct(m.ms) < 18 ? "-8px" : "-50%"})`,
-            }}
-            className="absolute bottom-[12px] rounded-[10px] border border-border bg-card px-2.5 py-0.5 text-base leading-6 font-semibold whitespace-nowrap text-foreground tabular-nums"
+      {shown.map((m, i) => {
+        const k = marks.indexOf(m);
+        const x = xPct(m.ms);
+        return (
+          <div
+            key={`dot-${i}`}
+            className="absolute z-[3]"
+            style={{ left: `${x}%`, top: yPx(onLine(m.ms)) }}
           >
-            {Math.round(m.kmh)}
-            <span className="text-xs font-normal"> km/h</span>
-          </span>
-        </div>
-      ))}
+            <span className="absolute size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#18191C] bg-[#C8F500]" />
+            {/* The minimum's and the exit's figures; the entry's dot alone
+                (the layout). Held by an edge near the chart's ends. */}
+            {k > 0 && (
+              <span
+                style={{
+                  marginBottom: lifted(m) ? 26 : 0,
+                  transform: `translateX(${x > 82 ? "calc(-100% + 10px)" : x < 18 ? "-10px" : "-50%"})`,
+                }}
+                className="absolute bottom-[10px] rounded-[6px] bg-[#2A2B2F] px-1.5 py-0.5 text-xs leading-4 font-semibold whitespace-nowrap text-white tabular-nums"
+              >
+                {Math.round(m.kmh)} km/h
+              </span>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -6113,11 +6320,6 @@ function ImuFilterMenu({
  * the supplied stat art paints — until that set gains its own glyphs. */
 function StatGaugeIcon({ className }: { className?: string }) {
   return <Gauge strokeWidth={1.5} className={className} />;
-}
-
-/** The corner's retention figure — pace carried out over pace carried in. */
-function StatMomentumIcon({ className }: { className?: string }) {
-  return <TrendingUp strokeWidth={1.5} className={className} />;
 }
 
 /** The height the corner's stretch lost — what the retention was corrected
@@ -6426,7 +6628,9 @@ const EVENTS_LAYOUT = tabLayout("events", [
   ["reading"],
   ["totals"],
 ]);
-const TELEMETRY_LAYOUT = tabLayout("telemetry", [["telemetry"]]);
+// The route in a column on the right (by request, 2026-12-17), in the
+// overview's own map style.
+const TELEMETRY_LAYOUT = tabLayout("telemetry", [["telemetry", "map"]]);
 const POINT_SECTORS_LAYOUT = tabLayout("sectors", [
   ["kpis"],
   ["table", "map"],
@@ -7256,6 +7460,9 @@ function TabCards({
     node: React.ReactNode;
     shown?: boolean;
     rowResize?: boolean;
+    /** With a height set by hand, asks the row for none of its own and
+     * scrolls inside it, as the overview's reading cards (2026-12-17). */
+    scroll?: boolean;
   }[];
   /** The widths a card keeps of its own, px; the rest share the row. */
   ownW?: Partial<Record<LayoutId, number>>;
@@ -7289,6 +7496,11 @@ function TabCards({
           width={widths[card.id]}
           hidden={!shown.has(card.id)}
           rowResize={card.rowResize}
+          className={
+            card.scroll && layout.heightOf(card.id) != null
+              ? "lg:[&>:first-child]:h-0 lg:[&>:first-child]:min-h-0 lg:[&>:first-child]:basis-0"
+              : undefined
+          }
         >
           {card.node}
         </LayoutSlot>

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeftRight, Play, X } from "lucide-react";
+import { ArrowLeftRight, CirclePlay, X } from "lucide-react";
 import { ImuSnapshotGlyph } from "@/components/imu-snapshot-glyph";
 import {
   ImuSnapshotView,
@@ -217,9 +217,15 @@ export function ImuSnapshotCreate({
   // the word (the supplied layout, 2026-09-10) — a control, not a figure,
   // so it wears the page's outline and not a tile's rules.
   const pill = cn(
-    "inline-flex shrink-0 items-center justify-center gap-2.5 rounded-[14px] whitespace-nowrap border border-border bg-card px-5 py-3 font-semibold text-foreground",
+    "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2.5 rounded-[14px] whitespace-nowrap border border-border bg-card px-5 py-3 font-semibold text-foreground",
     CLICKABLE_CARD_HOVER,
   );
+  // The simulation solid, the comparison outlined (the event card's
+  // layout, 2026-12-17): the one most reached for stands out. The app's
+  // two buttons exactly — the session head's outline and the report's
+  // solid "Comparar Setups".
+  const solidPill =
+    "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2.5 rounded-[14px] whitespace-nowrap border border-transparent bg-foreground px-5 py-3 font-semibold text-background transition-opacity hover:opacity-90";
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
       {/* Two doors to the one dialog (by request, 2026-11-25): the
@@ -227,20 +233,28 @@ export function ImuSnapshotCreate({
           side, as wide as each other — in the card's foot too. */}
       <div className="grid auto-cols-fr grid-flow-col gap-2">
         <DialogTrigger title={t.snapshots.create.compareTitle} className={pill}>
-          <ArrowLeftRight className="size-5 shrink-0" strokeWidth={1.75} aria-hidden />
+          <ArrowLeftRight
+            className="size-[18px] shrink-0"
+            strokeWidth={1.75}
+            aria-hidden
+          />
           {t.snapshots.create.compare}
         </DialogTrigger>
         {(kind === "curve" || kind === "jump") && (
           <button
             type="button"
             title={t.snapshots.create.simulateTitle}
-            className={pill}
+            className={solidPill}
             onClick={() => {
               changeOpen(true);
               setToSimulation(true);
             }}
           >
-            <Play className="size-4 shrink-0" strokeWidth={2} aria-hidden />
+            <CirclePlay
+              className="size-[18px] shrink-0"
+              strokeWidth={1.75}
+              aria-hidden
+            />
             {t.snapshots.create.simulate}
           </button>
         )}

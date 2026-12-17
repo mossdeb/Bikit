@@ -2,7 +2,7 @@
 
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef, useState } from "react";
-import { Crosshair, Minus, Plus } from "lucide-react";
+import { Crosshair, LocateFixed, Minus, Plus } from "lucide-react";
 import { ImuMapNorthBadge } from "@/components/imu-map-north-badge";
 import { useProDict, useProLocale } from "@/components/pro-locale";
 import type {
@@ -372,7 +372,11 @@ export function ImuSessionMap({
   lines,
   endMarkPx,
   fadeEnds = false,
+  followable = false,
 }: {
+  /** Offers a switch that keeps the cursor's mark in the middle of the
+   * map as it moves (the telemetry tab, by request, 2026-12-17). */
+  followable?: boolean;
   /** The recording's own start dot and finish disc faded, with a copy of
    * each drawn at the end of the track's start and finish lines (the
    * track editor, by request, 2026-11-10). */
@@ -438,6 +442,8 @@ export function ImuSessionMap({
   /** Mirrors `markScale` for the current box, so the effects that draw marks
    * re-run when the map crosses between thumbnail and card. */
   const [markS, setMarkS] = useState(1);
+  /** The follow switch (`followable`): off until the reader turns it on. */
+  const [follow, setFollow] = useState(false);
   /** The whole route's bounds — what the crosshair reframes to. */
   const boundsRef = useRef<LatLngBounds | null>(null);
   /** Cancels the vignette's per-frame follow — held so teardown can stop a
@@ -1145,7 +1151,12 @@ export function ImuSessionMap({
     for (const part of needlePartsRef.current)
       part.setLatLng([pos.latDeg, pos.lonDeg]);
     if (!map.hasLayer(needle)) needle.addTo(map);
-  }, [cursorMs, gps, ready]);
+    // Following: the map moves under the mark, at the reader's zoom.
+    if (follow) {
+      framedRef.current = false;
+      map.panTo([pos.latDeg, pos.lonDeg], { animate: false });
+    }
+  }, [cursorMs, gps, ready, follow]);
 
   return (
     // The app's fixed dark surface while the tiles arrive: this box IS the
@@ -1216,6 +1227,24 @@ export function ImuSessionMap({
           >
             <Crosshair className="size-4" />
           </button>
+          {followable && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={follow}
+              aria-label={t.follow}
+              title={t.follow}
+              onClick={() => setFollow((on) => !on)}
+              className={cn(
+                "flex size-8 cursor-pointer items-center justify-center rounded-full shadow-sm transition-colors",
+                follow
+                  ? "bg-[#C8F500] text-[#1c1c1c]"
+                  : "bg-white/90 text-[#1c1c1c] hover:bg-white",
+              )}
+            >
+              <LocateFixed className="size-4" />
+            </button>
+          )}
         </div>
       )}
 

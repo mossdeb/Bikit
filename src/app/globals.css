@@ -270,6 +270,12 @@
   }
   html {
     @apply font-sans;
+    /* The scrollbar's room held whether or not the page scrolls
+       (2026-12-17): a card that changed height as the cursor moved took
+       the bar away and back, the page's width with it, and a row of cards
+       sized to that width broke and re-formed — the map hopping between
+       rows. No effect where the bars overlay the page (macOS default). */
+    scrollbar-gutter: stable;
   }
   h1,
   h2,

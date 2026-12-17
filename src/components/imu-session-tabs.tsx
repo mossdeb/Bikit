@@ -617,9 +617,11 @@ export function StackedTelemetry({
           n++;
         }
         if (n === 0 || width <= 0)
-          return { lane, path: "", min, max, mean: NaN };
+          return { lane, path: "", area: "", min, max, mean: NaN };
         const lo = new Float64Array(width).fill(Infinity);
         const hi = new Float64Array(width).fill(-Infinity);
+        const acc = new Float64Array(width);
+        const cnt = new Uint32Array(width);
         for (let i = i0; i <= i1; i++) {
           const v = lane.values[i];
           if (!Number.isFinite(v)) continue;
@@ -629,16 +631,45 @@ export function StackedTelemetry({
           );
           if (v < lo[px]) lo[px] = v;
           if (v > hi[px]) hi[px] = v;
+          acc[px] += v;
+          cnt[px]++;
         }
         const pad = (max - min) * 0.08 || 1;
         const y = (v: number) =>
           100 - ((v - (min - pad)) / (max - min + 2 * pad)) * 100;
-        let path = "";
-        for (let px = 0; px < width; px++) {
-          if (lo[px] === Infinity) continue;
-          path += `${path ? "L" : "M"}${px} ${y(hi[px]).toFixed(2)}L${px} ${y(lo[px]).toFixed(2)}`;
+        // Far out, where many samples share a pixel (by request,
+        // 2026-12-17, chosen over a smoothed line after both were tried
+        // side by side): the per-pixel mean as the line, over the min–max
+        // envelope as a faint fill, so the trend reads and the peaks stay.
+        // A plain smoothing was dropped — on a signal that swings about
+        // zero (Acel X) the swings cancel and leave a flat line. Close in
+        // (≤ 2 samples a pixel) the plain trace, min to max per column.
+        if (n / width <= 2) {
+          let path = "";
+          for (let px = 0; px < width; px++) {
+            if (lo[px] === Infinity) continue;
+            path += `${path ? "L" : "M"}${px} ${y(hi[px]).toFixed(2)}L${px} ${y(lo[px]).toFixed(2)}`;
+          }
+          return { lane, path, area: "", min, max, mean: sum / n };
         }
-        return { lane, path, min, max, mean: sum / n };
+        const cols: number[] = [];
+        for (let px = 0; px < width; px++) if (cnt[px] > 0) cols.push(px);
+        const path = cols
+          .map(
+            (px, k) =>
+              `${k ? "L" : "M"}${px} ${y(acc[px] / cnt[px]).toFixed(2)}`,
+          )
+          .join("");
+        const area =
+          cols
+            .map((px, k) => `${k ? "L" : "M"}${px} ${y(hi[px]).toFixed(2)}`)
+            .join("") +
+          cols
+            .map((px) => `L${px} ${y(lo[px]).toFixed(2)}`)
+            .reverse()
+            .join("") +
+          "Z";
+        return { lane, path, area, min, max, mean: sum / n };
       }),
     [lanes, i0, i1, width, tMs, windowMs, span],
   );
@@ -723,7 +754,7 @@ export function StackedTelemetry({
             );
           })}
           <SectorLines sectors={sectors} windowMs={windowMs} />
-          {drawn.map(({ lane, path, min, max }) => (
+          {drawn.map(({ lane, path, area, min, max }) => (
             <div
               key={lane.id}
               style={laneStyle(lane.id)}
@@ -772,6 +803,7 @@ export function StackedTelemetry({
                 preserveAspectRatio="none"
                 aria-label={lane.label}
               >
+                {area && <path d={area} fill={lane.color} fillOpacity={0.15} />}
                 <path
                   d={path}
                   fill="none"
@@ -1010,12 +1042,26 @@ export function EventDistribution({
                   const l = ((s.from - windowMs[0]) / span) * 100;
                   const w = ((s.to - s.from) / span) * 100;
                   if (l > 100 || l + w < 0) return null;
+                  // Under the needle (by request, 2026-12-16): the mark
+                  // grows to the lane's height, deepens its colour and takes
+                  // an outline in its own colour (the lane's text class),
+                  // over the hatch, so
+                  // the event the cursor reads stands out. An instant is
+                  // 2px wide, so it counts within a hair of the window.
+                  const reach = span * 0.004;
+                  const under =
+                    cursorMs != null &&
+                    cursorMs >= s.from - reach &&
+                    cursorMs <= s.to + reach;
                   return (
                     <span
                       key={i}
                       aria-hidden
                       className={cn(
-                        "absolute inset-y-0.5 rounded-[2px]",
+                        "absolute rounded-[2px] transition-[top,bottom,filter,box-shadow] duration-150",
+                        under
+                          ? "inset-y-0 z-10 shadow-[inset_0_0_0_2px_currentColor] brightness-90 saturate-150"
+                          : "inset-y-0.5",
                         // The overview's hatch, from the same zoom on.
                         span <= HATCH_MAX_SPAN_MS && "imu-mark-hatch",
                         lane.markClass,
