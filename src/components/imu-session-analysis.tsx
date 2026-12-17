@@ -1550,8 +1550,8 @@ export function ImuSessionAnalysis({
   /** The optional panels beside the plot — the dashboard and the map, each
    * behind its own switch on the Telemetria heading row. Per session, like
    * the filters: which panels are up is a way of looking, not a setting. */
-  // Off by default on a circuit, whose laps take the left of the row (by
-  // request, 2026-10-31); on everywhere else. Null until the rider chooses.
+  // On by default everywhere (by request, 2026-12-16: every panel stands
+  // until the rider hides it in "Editar disposição"). Null until chosen.
   const [dashChoice, setDashChoice] = useState<boolean | null>(null);
   const circuitRuns = timed?.passed.find((m) =>
     isLapTrack(m.track.definition),
@@ -1620,13 +1620,13 @@ export function ImuSessionAnalysis({
     () => parseLaneHeights(laneHeightsRaw),
     [laneHeightsRaw],
   );
-  const dashOn = dashChoice ?? !circuitRuns;
+  const dashOn = dashChoice ?? true;
   const [mapOn, setMapOn] = useState(true);
-  // The laps card on by default on a circuit; the sectors card, its twin on
-  // a start-to-finish track, off by default (by request, 2026-11-12). Null
-  // until the rider chooses.
+  // The laps card, or on a start-to-finish track its sectors card, on by
+  // default like the other panels (by request, 2026-12-16), on the row
+  // under the plot. Null until the rider chooses.
   const [lapsChoice, setLapsChoice] = useState<boolean | null>(null);
-  const lapsOn = lapsChoice ?? circuitRuns != null;
+  const lapsOn = lapsChoice ?? true;
   const splitsOn = lapsOn;
   const setLapsOn = (next: (on: boolean) => boolean) =>
     setLapsChoice(next(lapsOn));
@@ -2250,6 +2250,8 @@ export function ImuSessionAnalysis({
     label: def.label,
     color: def.color,
     values: shownValues[def.id],
+    unit: def.unit,
+    decimals: seriesDecimals(def.unit),
     // The fork and the shock on one axis when both read in the same unit,
     // so the shock's shorter sensor reads shorter (by request, 2026-11-22).
     ...(SUSPENSION_SERIES_IDS.has(def.id) && {
@@ -3609,7 +3611,11 @@ export function ImuSessionAnalysis({
           they never governed the Rider panel or the map, and a heading over
           all three cards said they did. What is left up here is the pair
           that decides which cards exist at all, which is nobody's card. */}
-            <PanelSwitchRow>{panelToggles}</PanelSwitchRow>
+            {/* Which panels stand is part of the layout: the switches show
+          only while it is edited (by request, 2026-12-16). */}
+            {(!layoutEditable || layout.editing) && (
+              <PanelSwitchRow>{panelToggles}</PanelSwitchRow>
+            )}
 
             {/* The plot and the route: one card each from `sm` up, side by side
           from `lg`. The plot runs to its card's edges — on a 375px phone
@@ -6362,9 +6368,11 @@ const CARD_IDS: CardId[] = [
 ];
 /** The page's own rows on desktop: laps, Rider, plot and map on one line,
  * then the reading's two halves — metrics and events, cards of their own. */
+// The laps or sectors card on the row under the plot (by request,
+// 2026-12-16), the rider, the plot and the map above.
 const DEFAULT_CARD_ROWS: CardId[][] = [
-  ["laps", "rider", "chart", "map"],
-  ["metrics", "events"],
+  ["rider", "chart", "map"],
+  ["laps", "metrics", "events"],
 ];
 /** The rows, each a list of cards left to right (2026-11-12: it had been
  * one order the browser wrapped as it could, so a card could not be put

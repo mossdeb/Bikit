@@ -12,7 +12,11 @@ import {
 } from "@/lib/imu/downsample";
 import { ImuClockIcon } from "@/components/imu-event-icons";
 import { useProDict, useProLocale } from "@/components/pro-locale";
-import { PRO_NUMBER_LOCALE, type ProDictionary } from "@/lib/i18n/pro";
+import {
+  PRO_NUMBER_LOCALE,
+  proNumber,
+  type ProDictionary,
+} from "@/lib/i18n/pro";
 
 /** The plot's own words — the slider's name, the resolution note and what
  * the event tabs say — in the reader's language. Handed down to the tab
@@ -119,6 +123,10 @@ export interface ImuChartSeries {
   /** Series with the same group share one y scale instead of each its
    * own — for quantities in the same unit whose sizes should compare. */
   scaleGroup?: string;
+  /** The unit and the decimals of the value pill at the cursor ("21,69
+   * km/h", as in Telemetria); without them the bare number. */
+  unit?: string;
+  decimals?: number;
 }
 
 /**
@@ -661,8 +669,7 @@ export function ImuChart({
               title={`${sector.label} · ${sector.time}${sector.best ? ` · ${bestLabel}` : sector.delta ? ` · ${sector.delta}` : ""}`}
               className={cn(
                 "absolute inset-y-0 overflow-hidden whitespace-nowrap",
-                sector.startsInView &&
-                  "border-l border-dashed border-foreground/30",
+                sector.startsInView && "border-l border-dashed border-border",
               )}
               style={{
                 left: `${sector.from * 100}%`,
@@ -675,16 +682,17 @@ export function ImuChart({
                   left: `${((sector.center - sector.from) / (sector.to - sector.from)) * 100}%`,
                 }}
               >
+                {/* Quiet, as the Eventos tab's strip (by request,
+                    2026-12-16): the number in the text colour, the rest
+                    grey. */}
                 <span>
-                  <span className="font-medium text-foreground">
+                  <span className="font-semibold text-foreground">
                     {sector.label}
                   </span>{" "}
-                  <span className="font-semibold text-foreground tabular-nums">
-                    {sector.time}
-                  </span>
+                  <span className="tabular-nums">{sector.time}</span>
                 </span>
                 {sector.best ? (
-                  <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                  <span className="font-medium text-emerald-600 dark:text-emerald-400">
                     {bestLabel}
                   </span>
                 ) : (
@@ -1073,8 +1081,11 @@ export function ImuChart({
             className="pointer-events-none absolute inset-y-0"
             style={{ left: `${mark.x * 100}%` }}
           >
-            <span className="absolute inset-y-0 -ml-px border-l-2 border-dashed border-foreground/45" />
-            <span className="absolute bottom-1.5 flex size-5 -translate-x-1/2 items-center justify-center rounded-full bg-foreground text-[10px] font-semibold text-background tabular-nums">
+            {/* Quiet, as the Eventos tab's lines (by request, 2026-12-16):
+                one hairline in the border colour, the number on a pale
+                disc. */}
+            <span className="absolute inset-y-0 border-l border-dashed border-foreground/20" />
+            <span className="absolute bottom-1.5 flex size-5 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-card text-[10px] font-semibold text-muted-foreground tabular-nums">
               {mark.label}
             </span>
           </div>
@@ -1138,7 +1149,9 @@ export function ImuChart({
                 (H - PAD_Y - ((value - p.min) / range) * (H - PAD_Y * 2)) / H;
               if (Math.abs(traceFrac - pointerYFrac) * plotHeight > 48)
                 return [];
-              return [{ id: p.id, color: p.color, value }];
+              const s = series[i];
+              const text = `${proNumber(value, locale, s.decimals ?? 2)}${s.unit ? ` ${s.unit}` : ""}`;
+              return [{ id: p.id, color: p.color, text }];
             });
             if (near.length === 0) return null;
             return (
@@ -1155,13 +1168,13 @@ export function ImuChart({
                 {near.map((p) => (
                   <span
                     key={p.id}
-                    className="flex items-center gap-1.5 rounded-full bg-foreground py-0.5 pr-2.5 pl-2 text-[11px] font-semibold text-background tabular-nums"
+                    className="flex items-center gap-1.5 rounded-full bg-foreground py-0.5 pr-2.5 pl-2 text-[11px] font-semibold whitespace-nowrap text-background tabular-nums"
                   >
                     <span
                       className="size-2 shrink-0 rounded-full"
                       style={{ backgroundColor: p.color }}
                     />
-                    {p.value.toFixed(4)}
+                    {p.text}
                   </span>
                 ))}
               </div>
