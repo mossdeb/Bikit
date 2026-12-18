@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowDown } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useProDict, useProLocale } from "@/components/pro-locale";
+import { useProDict } from "@/components/pro-locale";
 import type { Locale } from "@/lib/i18n";
 import { formatDate } from "@/lib/format";
 import {
@@ -324,43 +324,24 @@ const RUN_COLORS = [
   "#D886B4",
 ];
 
-/** Under the ranking: the Perfect Run's time and what it would gain. */
-export function PerfectRunLine({
-  state,
-  onOpen,
-}: {
-  state: PerfectRunState;
-  onOpen: () => void;
-}) {
+/** Under the session's time: the Perfect Run's, as a plain note — no
+ * longer a button to the dialog (by request, 2026-12-18: the Sectores tab
+ * now carries the Perfect Run's whole view). */
+export function PerfectRunLine({ state }: { state: PerfectRunState }) {
   const t = useProDict().tracks.perfect;
-  const locale = useProLocale();
   if (state.status !== "ready") return null;
-  const { result } = state;
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="inline-flex cursor-pointer items-center gap-2 rounded-[10px] border border-border bg-card px-3 py-1.5 text-sm transition-colors hover:bg-muted lg:justify-center"
-    >
-      {/* The gain on a line of its own, under the time (by request,
-          2026-11-09), aligned as the header aligns the ranking. */}
-      <span className="flex flex-col items-start lg:items-center">
-        <span className="font-semibold tabular-nums">
-          {t.line(formatRunTime(result.perfectMs))}
-        </span>
-        {/* The gain's text is hidden for now (by request, 2026-11-09), and
-            the button keeps the ranking's height; the tab still says it.
-            Drop `hidden` to show it again. */}
-        {result.gainMs > RUN_TIE_MS && (
-          <span
-            aria-hidden
-            className="hidden text-xs text-muted-foreground tabular-nums"
-          >
-            {t.gainShort(seconds(result.gainMs, locale))}
-          </span>
-        )}
+    // Close under the time (by request, 2026-12-18): the column's gap
+    // above it is 8 px (20 px from lg), pulled 4 px into the time's line
+    // box, whose own leading still clears the digits; 16 px down to the
+    // ranking's button.
+    <p className="-mt-3 mb-2 text-sm text-foreground tabular-nums lg:-mt-6 lg:text-center">
+      {/* In ink, the time in bold (by request, 2026-12-18). */}
+      {t.perfectRun}{" "}
+      <span className="font-semibold">
+        {formatRunTime(state.result.perfectMs)}
       </span>
-    </button>
+    </p>
   );
 }
 
@@ -369,10 +350,15 @@ export function PerfectRunView({
   state,
   sessionId,
   locale,
+  upright = false,
 }: {
   state: PerfectRunState;
   sessionId: string;
   locale: Locale;
+  /** The map turned to stand start-over-finish and stretched to the
+   * sectors' list, where the two sit side by side (the Sectores tab, by
+   * request 2026-12-18); the track dialog keeps north up. */
+  upright?: boolean;
 }) {
   const tracksT = useProDict().tracks;
   const t = tracksT.perfect;
@@ -418,7 +404,7 @@ export function PerfectRunView({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 @container">
       {/* Three cards (by request, 2026-11-12): the best actual run, the
           Perfect Run, and what lies between them; on a phone the summary
           goes under the two. */}
@@ -462,141 +448,152 @@ export function PerfectRunView({
         </div>
       </div>
 
-      {state.paths.length > 1 && (
-        <div>
-          {/* Taller with the summary moved up into the cards (by request,
+      {/* The map and the sectors side by side where the view is wide (the
+          Sectores tab, by request 2026-12-18), the map a narrow 360 px on the
+          right; one column in the track dialog. */}
+      <div className="grid gap-5 @3xl:grid-cols-[minmax(0,1fr)_minmax(0,360px)] @3xl:gap-8">
+        {state.paths.length > 1 && (
+          <div
+            className={upright ? "@3xl:order-2 @3xl:h-full" : "@3xl:order-2"}
+          >
+            {/* Taller with the summary moved up into the cards (by request,
               2026-11-12). */}
-          <ImuRoutePlate
-            section={state.paths.flat()}
-            segments={state.paths.map((points, i) => ({
-              points,
-              color: colorOf(result.sectors[i]?.bestRunId ?? ""),
-              opacity: 1,
-              label: `S${i + 1}`,
-            }))}
-            className="h-64 w-full"
-          />
-          {/* No "most to gain" line under it (removed by request,
+            <ImuRoutePlate
+              section={state.paths.flat()}
+              segments={state.paths.map((points, i) => ({
+                points,
+                color: colorOf(result.sectors[i]?.bestRunId ?? ""),
+                opacity: 1,
+                label: `S${i + 1}`,
+              }))}
+              upright={upright}
+              className={cn(
+                "h-64 w-full",
+                upright && "@3xl:h-full @3xl:min-h-96",
+              )}
+            />
+            {/* No "most to gain" line under it (removed by request,
               2026-11-12): each sector's own row says what it loses. */}
-        </div>
-      )}
+          </div>
+        )}
 
-      <div className="pt-2">
-        <p className="mb-4 text-lg font-semibold">{t.sectorsTitle}</p>
-        {/* 20 px tall (by request, 2026-11-12). */}
-        <div className="mb-3 flex h-5 gap-0.5">
-          {result.sectors.map((s, i) => {
-            // On hover, the run the sector came from (by request,
-            // 2026-11-09) — the bar's own words, so it reads without the
-            // list below.
-            const tip = `${t.sector(i + 1)} · ${shortName(s.bestRunId)} · ${seconds(s.bestMs, locale)} s`;
-            return (
-              <span
-                key={i}
-                tabIndex={0}
-                aria-label={tip}
-                onPointerEnter={() => setLit(i)}
-                onPointerLeave={() => setLit(null)}
-                onFocus={() => setLit(i)}
-                onBlur={() => setLit(null)}
-                className="group relative h-full outline-none first:rounded-l-[6px] last:rounded-r-[6px] focus-visible:ring-2 focus-visible:ring-ring"
-                style={{
-                  width: `${(s.bestMs / total) * 100}%`,
-                  backgroundColor: colorOf(s.bestRunId),
-                }}
-              >
-                {/* A wider target than the bar. */}
-                <span aria-hidden className="absolute -inset-y-2 inset-x-0" />
+        <div className="pt-2 @3xl:pt-0">
+          <p className="mb-4 text-lg font-semibold">{t.sectorsTitle}</p>
+          {/* 20 px tall (by request, 2026-11-12). */}
+          <div className="mb-3 flex h-5 gap-0.5">
+            {result.sectors.map((s, i) => {
+              // On hover, the run the sector came from (by request,
+              // 2026-11-09) — the bar's own words, so it reads without the
+              // list below.
+              const tip = `${t.sector(i + 1)} · ${shortName(s.bestRunId)} · ${seconds(s.bestMs, locale)} s`;
+              return (
                 <span
-                  role="tooltip"
-                  className={cn(
-                    "pointer-events-none invisible absolute bottom-full z-10 mb-2 rounded-md border border-border bg-popover px-2.5 py-1.5 text-xs whitespace-nowrap text-popover-foreground opacity-0 shadow-md transition-opacity group-hover:visible group-hover:opacity-100 group-focus-visible:visible group-focus-visible:opacity-100",
-                    // The end sectors' tips keep inside the dialog.
-                    i === 0
-                      ? "left-0"
-                      : i === result.sectors.length - 1
-                        ? "right-0"
-                        : "left-1/2 -translate-x-1/2",
-                  )}
+                  key={i}
+                  tabIndex={0}
+                  aria-label={tip}
+                  onPointerEnter={() => setLit(i)}
+                  onPointerLeave={() => setLit(null)}
+                  onFocus={() => setLit(i)}
+                  onBlur={() => setLit(null)}
+                  className="group relative h-full outline-none first:rounded-l-[6px] last:rounded-r-[6px] focus-visible:ring-2 focus-visible:ring-ring"
+                  style={{
+                    width: `${(s.bestMs / total) * 100}%`,
+                    backgroundColor: colorOf(s.bestRunId),
+                  }}
                 >
-                  <span className="font-semibold">{t.sector(i + 1)}</span>
-                  {" · "}
-                  {shortName(s.bestRunId)}
-                  {" · "}
-                  <span className="tabular-nums">
-                    {seconds(s.bestMs, locale)} s
-                  </span>
-                </span>
-              </span>
-            );
-          })}
-        </div>
-        <ol className="divide-y divide-border">
-          {result.sectors.map((s, i) => {
-            const label = labels[s.bestRunId];
-            const fromBest = s.bestRunId === best.id;
-            const name = runName(s.bestRunId);
-            const lose =
-              s.potentialMs != null && s.potentialMs > RUN_TIE_MS
-                ? t.potential(seconds(s.potentialMs, locale))
-                : null;
-            const body = (
-              <>
-                <span
-                  aria-hidden
-                  className="size-3 shrink-0 rounded-full"
-                  style={{ backgroundColor: colorOf(s.bestRunId) }}
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-lg font-semibold">
-                    {label?.lap != null
-                      ? `${t.sector(i + 1)} · ${tracksT.lapNumbered(label.lap)}`
-                      : t.sector(i + 1)}
-                  </span>
-                  <span className="block truncate text-xs text-muted-foreground">
-                    {fromBest ? `${name} · ${t.bestRunHere}` : name}
-                  </span>
-                </span>
-                <span className="text-right">
-                  <span className="block text-base font-semibold tabular-nums">
-                    {seconds(s.bestMs, locale)} s
-                  </span>
-                  {lose && (
-                    <span className="block text-xs text-muted-foreground tabular-nums">
-                      {lose}
+                  {/* A wider target than the bar. */}
+                  <span aria-hidden className="absolute -inset-y-2 inset-x-0" />
+                  <span
+                    role="tooltip"
+                    className={cn(
+                      "pointer-events-none invisible absolute bottom-full z-10 mb-2 rounded-md border border-border bg-popover px-2.5 py-1.5 text-xs whitespace-nowrap text-popover-foreground opacity-0 shadow-md transition-opacity group-hover:visible group-hover:opacity-100 group-focus-visible:visible group-focus-visible:opacity-100",
+                      // The end sectors' tips keep inside the dialog.
+                      i === 0
+                        ? "left-0"
+                        : i === result.sectors.length - 1
+                          ? "right-0"
+                          : "left-1/2 -translate-x-1/2",
+                    )}
+                  >
+                    <span className="font-semibold">{t.sector(i + 1)}</span>
+                    {" · "}
+                    {shortName(s.bestRunId)}
+                    {" · "}
+                    <span className="tabular-nums">
+                      {seconds(s.bestMs, locale)} s
                     </span>
-                  )}
+                  </span>
                 </span>
-              </>
-            );
-            return (
-              <li key={i}>
-                {label && label.sessionId !== sessionId ? (
-                  <Link
-                    href={`/pro/sessoes/${label.sessionId}`}
-                    className={cn(
-                      "-mx-2 flex min-h-[92px] items-center gap-3 rounded-md px-2 py-2 transition-colors hover:bg-muted",
-                      lit === i && "bg-muted",
+              );
+            })}
+          </div>
+          <ol className="divide-y divide-border">
+            {result.sectors.map((s, i) => {
+              const label = labels[s.bestRunId];
+              const fromBest = s.bestRunId === best.id;
+              const name = runName(s.bestRunId);
+              const lose =
+                s.potentialMs != null && s.potentialMs > RUN_TIE_MS
+                  ? t.potential(seconds(s.potentialMs, locale))
+                  : null;
+              const body = (
+                <>
+                  <span
+                    aria-hidden
+                    className="size-3 shrink-0 rounded-full"
+                    style={{ backgroundColor: colorOf(s.bestRunId) }}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-lg font-semibold">
+                      {label?.lap != null
+                        ? `${t.sector(i + 1)} · ${tracksT.lapNumbered(label.lap)}`
+                        : t.sector(i + 1)}
+                    </span>
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {fromBest ? `${name} · ${t.bestRunHere}` : name}
+                    </span>
+                  </span>
+                  <span className="text-right">
+                    <span className="block text-base font-semibold tabular-nums">
+                      {seconds(s.bestMs, locale)} s
+                    </span>
+                    {lose && (
+                      <span className="block text-xs text-muted-foreground tabular-nums">
+                        {lose}
+                      </span>
                     )}
-                  >
-                    {body}
-                  </Link>
-                ) : (
-                  // As tall as the laps table's rows (by request, 2026-11-12),
-                  // lit when its segment of the bar has the mouse.
-                  <div
-                    className={cn(
-                      "-mx-2 flex min-h-[92px] items-center gap-3 rounded-md px-2 py-2 transition-colors",
-                      lit === i && "bg-muted",
-                    )}
-                  >
-                    {body}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ol>
+                  </span>
+                </>
+              );
+              return (
+                <li key={i}>
+                  {label && label.sessionId !== sessionId ? (
+                    <Link
+                      href={`/pro/sessoes/${label.sessionId}`}
+                      className={cn(
+                        "-mx-2 flex min-h-[92px] items-center gap-3 rounded-md px-2 py-2 transition-colors hover:bg-muted",
+                        lit === i && "bg-muted",
+                      )}
+                    >
+                      {body}
+                    </Link>
+                  ) : (
+                    // As tall as the laps table's rows (by request, 2026-11-12),
+                    // lit when its segment of the bar has the mouse.
+                    <div
+                      className={cn(
+                        "-mx-2 flex min-h-[92px] items-center gap-3 rounded-md px-2 py-2 transition-colors",
+                        lit === i && "bg-muted",
+                      )}
+                    >
+                      {body}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </div>
       </div>
 
       <div className="space-y-1 text-xs text-muted-foreground">

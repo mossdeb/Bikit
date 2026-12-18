@@ -50,6 +50,7 @@ export function ImuRoutePlate({
   track,
   ends = true,
   segments,
+  upright = false,
   className,
 }: {
   /** The stretch cut into pieces drawn each in its own colour, in place of
@@ -66,6 +67,12 @@ export function ImuRoutePlate({
    * stretch is a section of one, and has neither (by request,
    * 2026-10-27). */
   ends?: boolean;
+  /** Turned so the start stands straight above the finish (the Sectores
+   * tab's Perfect Run, by request 2026-12-18: a tall plate beside the
+   * list, read top to bottom) — north then no longer up, the badge's
+   * arrow turned with it. Only on a plate about as tall as wide: a wide
+   * strip keeps north up, where a standing route would be tiny. */
+  upright?: boolean;
   className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -98,14 +105,26 @@ export function ImuRoutePlate({
   if (section.length < 2) return <div ref={ref} className={className} />;
 
   // Metres east and north of the stretch's first point; the stretch is
-  // fitted into the plate with one scale on both axes, north up.
+  // fitted into the plate with one scale on both axes, north up — or, when
+  // upright, turned by `turn` so the start is straight above the finish.
   const lat0 = section[0][0];
   const lon0 = section[0][1];
   const cos = Math.cos(lat0 * RAD);
-  const toXY = ([lat, lon]: LatLon) => [
+  const east = ([lat, lon]: LatLon) => [
     (lon - lon0) * RAD * R * cos,
     (lat - lat0) * RAD * R,
   ];
+  const [vx, vy] = east(section[section.length - 1]);
+  const turn =
+    upright && H >= W * 0.75 && Math.hypot(vx, vy) > 1
+      ? -Math.PI / 2 - Math.atan2(vy, vx)
+      : 0;
+  const tc = Math.cos(turn);
+  const ts = Math.sin(turn);
+  const toXY = (p: LatLon) => {
+    const [x, y] = east(p);
+    return [x * tc - y * ts, x * ts + y * tc];
+  };
   const sxy = section.map(toXY);
   const xs = sxy.map((p) => p[0]);
   const ys = sxy.map((p) => p[1]);
@@ -263,6 +282,11 @@ export function ImuRoutePlate({
           <g transform={`translate(${W - 21} 21) scale(${NORTH_SCALE})`}>
             <circle r={9.5} fill={PLATE} stroke="#3a3f3d" strokeWidth={1} />
             <path
+              transform={
+                turn
+                  ? `rotate(${Math.round((-turn / RAD) * 10) / 10})`
+                  : undefined
+              }
               d="M0 -0.5 V-7 M-2.5 -4.5 L0 -7 L2.5 -4.5"
               fill="none"
               stroke="#ffffff"
@@ -337,9 +361,9 @@ function FinishDisc({ cx, cy, r }: { cx: number; cy: number; r: number }) {
 /** The point halfway along a line, by length on the plate. */
 function midway(pts: (readonly [number, number])[]): [number, number] {
   if (pts.length < 2) return [pts[0][0], pts[0][1]];
-  const lengths = pts.slice(1).map((p, i) =>
-    Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]),
-  );
+  const lengths = pts
+    .slice(1)
+    .map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]));
   let left = lengths.reduce((sum, l) => sum + l, 0) / 2;
   for (let i = 0; i < lengths.length; i++) {
     if (left <= lengths[i] && lengths[i] > 0) {

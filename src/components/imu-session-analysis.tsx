@@ -3501,13 +3501,14 @@ export function ImuSessionAnalysis({
         perfect={perfect}
         currentId={`${sessionId}:0`}
         renderMap={renderSectorMap}
-        onOpenTelemetry={openTelemetryAt}
         arrange={
           layoutEditable
             ? (blocks) => (
                 <TabCards
                   layout={pointSectorsLayout}
-                  ownW={{ map: 429 }}
+                  // The time cards in a narrow column on the left, the
+                  // table taking what is left (by request, 2026-12-18).
+                  ownW={{ kpis: 320, map: 353 }}
                   cards={POINT_SECTORS_LAYOUT.ids.map((id) => ({
                     id,
                     node: blocks[id],
@@ -6825,10 +6826,12 @@ const EVENTS_LAYOUT = tabLayout("events", [
 // The route in a column on the right (by request, 2026-12-17), in the
 // overview's own map style.
 const TELEMETRY_LAYOUT = tabLayout("telemetry", [["telemetry", "map"]]);
+// The time cards, the table and the map side by side (by request,
+// 2026-12-18), the sector's detail under them, the Perfect Run's view last.
 const POINT_SECTORS_LAYOUT = tabLayout("sectors", [
-  ["kpis"],
-  ["table", "map"],
+  ["kpis", "table", "map"],
   ["detail"],
+  ["perfect"],
 ]);
 // A motorbike's laps and sectors are other blocks, so they keep their own.
 const LAP_SECTORS_LAYOUT = tabLayout("laps", [

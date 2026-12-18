@@ -22,6 +22,8 @@ import {
   ChartLine,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Flag,
   Info,
   Timer,
@@ -42,7 +44,11 @@ import {
 } from "@/lib/imu/snapshot";
 import { formatDurationMillis, nearestSampleIndex } from "@/lib/imu/derive";
 import type { SectorRun } from "@/lib/imu/perfect-run";
-import type { PerfectRunState, RunLabel } from "@/components/imu-perfect-run";
+import {
+  PerfectRunView,
+  type PerfectRunState,
+  type RunLabel,
+} from "@/components/imu-perfect-run";
 import { useProDict, useProLocale } from "@/components/pro-locale";
 import { proNumber } from "@/lib/i18n/pro";
 
@@ -77,7 +83,7 @@ function Kpi({
   Icon: LucideIcon;
   label: string;
   value: string;
-  note?: string;
+  note?: ReactNode;
   accent?: boolean;
 }) {
   return (
@@ -94,15 +100,15 @@ function Kpi({
       <p className="mt-3 font-display text-3xl leading-none font-semibold tabular-nums min-[100rem]:text-[32px]">
         {value}
       </p>
-      {note && (
-        <p
+      {note != null && (
+        <div
           className={cn(
             "mt-2 truncate text-sm",
             accent ? "text-[#101014]/70" : "text-muted-foreground",
           )}
         >
           {note}
-        </p>
+        </div>
       )}
     </div>
   );
@@ -212,7 +218,8 @@ function worstZone(cur: number[], ref: number[]): [number, number] | null {
 }
 
 /** This run's speed through a sector against the reference's, over the
- * ground — solid this run, dashed the reference, the worst quarter shaded. */
+ * ground — this run in black, the reference in green, the worst quarter
+ * shaded. */
 function SpeedCompare({
   current,
   reference,
@@ -264,7 +271,7 @@ function SpeedCompare({
           </span>
           {reference && (
             <span className="flex items-center gap-1.5 text-muted-foreground">
-              <span className="w-4 border-t-2 border-dashed border-muted-foreground" />
+              <span className="h-0.5 w-4 bg-[#9BBF00]" />
               {referenceLabel}
             </span>
           )}
@@ -313,9 +320,8 @@ function SpeedCompare({
               <path
                 d={path(reference.kmh)}
                 fill="none"
-                className="stroke-muted-foreground"
-                strokeWidth={1.5}
-                strokeDasharray="5 4"
+                stroke="#9BBF00"
+                strokeWidth={2}
                 vectorEffect="non-scaling-stroke"
               />
             )}
@@ -358,6 +364,32 @@ function TelemetryLink({
   );
 }
 
+/** A round arrow button, as the telemetry link's outline. */
+function StepButton({
+  Icon,
+  label,
+  disabled,
+  onClick,
+}: {
+  Icon: LucideIcon;
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+      className="flex size-9 cursor-pointer items-center justify-center rounded-full border border-border transition-colors hover:bg-muted disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent"
+    >
+      <Icon className="size-4" />
+    </button>
+  );
+}
+
 const seconds = (ms: number, locale: string, sign = false) =>
   `${sign && ms > 0 ? "+" : ""}${proNumber(ms / 1000, locale as never, 2)} s`;
 
@@ -377,7 +409,6 @@ export function PointSectors({
   perfect,
   currentId,
   renderMap,
-  onOpenTelemetry,
   arrange,
 }: {
   /** This run's crossings: the start, each split, the finish (whole
@@ -388,7 +419,6 @@ export function PointSectors({
   /** This run's id in the Perfect Run's pool. */
   currentId: string;
   renderMap: (fromMs: number, toMs: number) => ReactNode;
-  onOpenTelemetry: (fromMs: number) => void;
   /** When given, the blocks are handed to it to place (the tab's editable
    * rows, 2026-12-16) instead of standing in this component's own column. */
   arrange?: (blocks: Record<string, ReactNode>) => ReactNode;
@@ -482,49 +512,55 @@ export function PointSectors({
 
   const blocks: Record<string, ReactNode> = {
     kpis: (
-      <div className="grid grid-cols-2 gap-3 sm:gap-6 xl:grid-cols-4">
-        <Kpi
-          Icon={Timer}
-          label={w.currentRun}
-          value={formatDurationMillis(totalMs)}
-        />
-        <Kpi
-          Icon={Flag}
-          label={w.bestRun}
-          value={
-            ready
-              ? formatDurationMillis(ready.result.bestActual.durationMs)
-              : "—"
-          }
-          note={
-            ready
-              ? w.thisRunOff(
+      // Columns follow the panel's own width, not the window's: in a narrow
+      // column of the editable layout the four cards stack.
+      <div className="@container h-full">
+        <div className="grid h-full auto-rows-fr grid-cols-1 gap-3 sm:gap-6 @sm:grid-cols-2 @3xl:grid-cols-4">
+          <Kpi
+            Icon={Timer}
+            label={w.currentRun}
+            value={formatDurationMillis(totalMs)}
+          />
+          <Kpi
+            Icon={Flag}
+            label={w.bestRun}
+            value={
+              ready
+                ? formatDurationMillis(ready.result.bestActual.durationMs)
+                : "—"
+            }
+            note={
+              ready && ready.result.bestActual.id === currentId ? (
+                <BestPill>{w.thisRun}</BestPill>
+              ) : ready ? (
+                w.thisRunOff(
                   seconds(
                     totalMs - ready.result.bestActual.durationMs,
                     locale,
                     true,
                   ),
                 )
-              : undefined
-          }
-        />
-        <Kpi
-          Icon={Trophy}
-          label={w.perfectRun}
-          value={ready ? formatDurationMillis(ready.result.perfectMs) : "—"}
-          note={w.perfectNote}
-        />
-        <Kpi
-          accent
-          Icon={ArrowDown}
-          label={w.potential}
-          value={
-            ready
-              ? `↓ ${seconds(Math.max(0, totalMs - ready.result.perfectMs), locale)}`
-              : "—"
-          }
-          note={w.potentialNote}
-        />
+              ) : undefined
+            }
+          />
+          <Kpi
+            Icon={Trophy}
+            label={w.perfectRun}
+            value={ready ? formatDurationMillis(ready.result.perfectMs) : "—"}
+            note={w.perfectNote}
+          />
+          <Kpi
+            accent
+            Icon={ArrowDown}
+            label={w.potential}
+            value={
+              ready
+                ? `↓ ${seconds(Math.max(0, totalMs - ready.result.perfectMs), locale)}`
+                : "—"
+            }
+            note={w.potentialNote}
+          />
+        </div>
       </div>
     ),
     table: (
@@ -611,14 +647,14 @@ export function PointSectors({
         </div>
 
         {/* The sector picker. */}
-        {/* Each pill as wide as its sector is long (the Figma, 2026-12-16):
-            the bar reads as the run itself, cut at its lines. */}
+        {/* Every pill the same width (by request, 2026-12-18). They had been
+            as wide as the run took in each sector (the Figma, 2026-12-16),
+            and a run that stopped in one blew it up; by the sectors' length
+            in metres would be the better proportion, if it comes back. */}
         <div
           className="mt-5 grid gap-2 sm:mt-6"
           style={{
-            gridTemplateColumns: currentMs
-              .map((ms) => `minmax(44px, ${Math.round(ms)}fr)`)
-              .join(" "),
+            gridTemplateColumns: `repeat(${currentMs.length}, minmax(44px, 1fr))`,
           }}
         >
           {currentMs.map((_, i) => (
@@ -747,10 +783,20 @@ export function PointSectors({
               {formatDurationMillis(bounds[sel + 1] - bounds[0])}
             </p>
           </div>
-          <div className="ml-auto">
-            <TelemetryLink
-              label={w.openTelemetry}
-              onClick={() => onOpenTelemetry(bounds[sel])}
+          {/* Step through the sectors from here (by request, 2026-12-18:
+              in place of the link to the telemetry). */}
+          <div className="ml-auto flex items-center gap-2">
+            <StepButton
+              Icon={ChevronLeft}
+              label={w.prevSector}
+              disabled={sel === 0}
+              onClick={() => setPicked(sel - 1)}
+            />
+            <StepButton
+              Icon={ChevronRight}
+              label={w.nextSector}
+              disabled={sel === n - 1}
+              onClick={() => setPicked(sel + 1)}
             />
           </div>
         </div>
@@ -797,6 +843,28 @@ export function PointSectors({
         )}
       </section>
     ),
+    // The Perfect Run's whole view, once only in the track dialog (by
+    // request, 2026-12-18: the header's button to it became a note).
+    perfect: (
+      <section
+        className={card(
+          "p-5 sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9",
+        )}
+      >
+        <h2 className="mb-5 flex items-center gap-2 font-display text-xl font-semibold">
+          <Trophy className="size-5 shrink-0" />
+          {w.perfectRun}
+        </h2>
+        {perfect ? (
+          <PerfectRunView
+            state={perfect}
+            sessionId={currentId.split(":")[0]}
+            locale={locale}
+            upright
+          />
+        ) : null}
+      </section>
+    ),
   };
   if (arrange) return arrange(blocks);
   return (
@@ -807,6 +875,7 @@ export function PointSectors({
         {blocks.map}
       </div>
       {blocks.detail}
+      {blocks.perfect}
     </div>
   );
 }
@@ -984,32 +1053,36 @@ export function LapSectors({
 
   const blocks: Record<string, ReactNode> = {
     kpis: (
-      <div className="grid grid-cols-2 gap-3 sm:gap-6 xl:grid-cols-4">
-        <Kpi
-          Icon={Timer}
-          label={w.bestLap}
-          value={formatDurationMillis(bestLapRow.totalMs)}
-          note={w.lapN(bestLapRow.lap)}
-        />
-        <Kpi
-          Icon={Trophy}
-          label={w.perfectLap}
-          value={formatDurationMillis(perfectMs)}
-          note={w.lapsCombined(combined)}
-        />
-        <Kpi
-          accent
-          Icon={ArrowDown}
-          label={w.potential}
-          value={`↓ ${seconds(bestLapRow.totalMs - perfectMs, locale)}`}
-          note={w.vsBestLap}
-        />
-        <Kpi
-          Icon={ChartLine}
-          label={w.consistency}
-          value={seconds(spreadMs, locale)}
-          note={w.spreadNote(rows.length)}
-        />
+      // Columns follow the panel's own width, not the window's: in a narrow
+      // column of the editable layout the four cards stack.
+      <div className="@container h-full">
+        <div className="grid h-full auto-rows-fr grid-cols-1 gap-3 sm:gap-6 @sm:grid-cols-2 @3xl:grid-cols-4">
+          <Kpi
+            Icon={Timer}
+            label={w.bestLap}
+            value={formatDurationMillis(bestLapRow.totalMs)}
+            note={w.lapN(bestLapRow.lap)}
+          />
+          <Kpi
+            Icon={Trophy}
+            label={w.perfectLap}
+            value={formatDurationMillis(perfectMs)}
+            note={w.lapsCombined(combined)}
+          />
+          <Kpi
+            accent
+            Icon={ArrowDown}
+            label={w.potential}
+            value={`↓ ${seconds(bestLapRow.totalMs - perfectMs, locale)}`}
+            note={w.vsBestLap}
+          />
+          <Kpi
+            Icon={ChartLine}
+            label={w.consistency}
+            value={seconds(spreadMs, locale)}
+            note={w.spreadNote(rows.length)}
+          />
+        </div>
       </div>
     ),
     table: (

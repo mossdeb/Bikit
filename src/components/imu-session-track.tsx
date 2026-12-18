@@ -1397,6 +1397,7 @@ export function ImuTrackRanking({
     // One column for the ranking and the Perfect Run's line, as wide as the
     // wider of them (by request, 2026-11-09): the two buttons match.
     <div className="grid gap-2">
+      {perfect && <PerfectRunLine state={perfect} />}
       <button
         type="button"
         onClick={() => setOpen("times")}
@@ -1415,9 +1416,6 @@ export function ImuTrackRanking({
           )}
         </span>
       </button>
-      {perfect && (
-        <PerfectRunLine state={perfect} onOpen={() => setOpen("perfect")} />
-      )}
       {open && (
         <ImuTrackDialog
           open
