@@ -236,6 +236,8 @@ function SpeedCompare({
   caption?: string;
 }) {
   const locale = useProLocale();
+  // The needle: where along the sector the pointer is, 0–1, or none.
+  const [needle, setNeedle] = useState<number | null>(null);
   if (!current)
     return (
       <p className="py-8 text-center text-sm text-muted-foreground">
@@ -257,6 +259,15 @@ function SpeedCompare({
       .join("");
   const zone = reference ? worstZone(current.kmh, reference.kmh) : null;
   const gridSteps = [0, 0.25, 0.5, 0.75, 1];
+  // Each line's value under the needle, by its own nearest sample.
+  const at = (v: number[], f: number) => v[Math.round(f * (v.length - 1))];
+  const curAt = needle != null ? at(current.kmh, needle) : null;
+  const refAt = needle != null && reference ? at(reference.kmh, needle) : null;
+  const kmh = (v: number) => `${proNumber(v, locale, 1)} km/h`;
+  const along = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+  };
   return (
     <div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -333,6 +344,76 @@ function SpeedCompare({
               vectorEffect="non-scaling-stroke"
             />
           </svg>
+          {/* The needle (by request, 2026-12-18): a line under the pointer,
+              a dot on each run and their speeds, the distance and the gap. */}
+          {needle != null && curAt != null && (
+            <>
+              <span
+                aria-hidden
+                className="pointer-events-none absolute inset-y-0 w-px bg-foreground/60"
+                style={{ left: `${needle * 100}%` }}
+              />
+              {refAt != null && Number.isFinite(refAt) && (
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-card bg-[#9BBF00]"
+                  style={{
+                    left: `${needle * 100}%`,
+                    top: `${(1 - Math.max(0, refAt) / top) * 100}%`,
+                  }}
+                />
+              )}
+              {Number.isFinite(curAt) && (
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-card bg-foreground"
+                  style={{
+                    left: `${needle * 100}%`,
+                    top: `${(1 - Math.max(0, curAt) / top) * 100}%`,
+                  }}
+                />
+              )}
+              <div
+                className={cn(
+                  "pointer-events-none absolute top-2 z-10 rounded-md border border-border bg-popover px-2.5 py-1.5 text-xs whitespace-nowrap text-popover-foreground tabular-nums shadow-md",
+                  needle > 0.6 ? "-ml-2 -translate-x-full" : "ml-2",
+                )}
+                style={{ left: `${needle * 100}%` }}
+              >
+                <p className="font-semibold">
+                  {proNumber(needle * current.lengthM, locale, 0)} m
+                </p>
+                <p className="mt-1 flex items-center gap-1.5">
+                  <span className="h-0.5 w-3 bg-foreground" />
+                  {kmh(curAt)}
+                </p>
+                {refAt != null && (
+                  <>
+                    <p className="flex items-center gap-1.5">
+                      <span className="h-0.5 w-3 bg-[#9BBF00]" />
+                      {kmh(refAt)}
+                    </p>
+                    <p
+                      className={cn(
+                        "mt-1 font-semibold",
+                        curAt < refAt - 0.05 && "text-[#E5484D]",
+                      )}
+                    >
+                      {curAt - refAt > 0 ? "+" : ""}
+                      {kmh(curAt - refAt)}
+                    </p>
+                  </>
+                )}
+              </div>
+            </>
+          )}
+          {/* The needle's target: the whole plot, mouse or finger. */}
+          <div
+            className="absolute inset-0 cursor-crosshair touch-none"
+            onPointerMove={(e) => setNeedle(along(e))}
+            onPointerDown={(e) => setNeedle(along(e))}
+            onPointerLeave={() => setNeedle(null)}
+          />
         </div>
         <div />
         <div className="flex justify-between text-xs text-muted-foreground tabular-nums">

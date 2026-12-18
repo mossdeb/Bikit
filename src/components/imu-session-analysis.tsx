@@ -379,6 +379,8 @@ const DASH_SPEED_HEADROOM_KMH = 20;
 /** The desktop split between the chart and the map: the map column's width,
  * in px, adjustable by the handle on their shared edge. Per session, not
  * stored — a framing choice, like the zoom window. */
+// Also every tab's map until the rider sets its width (by request,
+// 2026-12-18: the maps start the same size everywhere).
 const MAP_DEFAULT_W = 300;
 const MAP_MIN_W = 220;
 /** The map card's height below `lg`, where it is stacked under the plot and
@@ -1637,6 +1639,10 @@ export function ImuSessionAnalysis({
     POINT_SECTORS_LAYOUT,
   );
   const lapSectorsLayout = useCardLayout(layoutEditable, LAP_SECTORS_LAYOUT);
+  // The Sectores' map beside all their rows, a card of an outer row as
+  // the Telemetria's map is (by request, 2026-12-18): moved and sized the
+  // same way, edited with the tab's own rows.
+  const sectorsSideLayout = useCardLayout(layoutEditable, SECTORS_SIDE_LAYOUT);
   // The telemetry's lanes, each its own height (2026-12-16), kept beside
   // the tab's rows and put back by its reset.
   const laneHeightsRaw = useSyncExternalStore(
@@ -1678,13 +1684,14 @@ export function ImuSessionAnalysis({
   // Since 2026-12-17 (by request) the page opens on curves, jumps and
   // braking instead — the three the events view is read for; crashes and
   // the high-g shocks are one tick away like the rest.
-  const [activeKinds, setActiveKinds] = useState<Set<string>>(
-    new Set(["curve", "jump", "braking"]),
+  // The Events tab keeps a choice of its own (by request, 2026-12-18):
+  // picking kinds there leaves the overview's plot as it was, and back.
+  const [overviewKinds, setOverviewKinds] = useState<Set<string>>(
+    () => new Set(["curve", "jump", "braking"]),
   );
-  const hasHighG = data?.highG != null;
-  const kindsOn = (kinds: ReadonlySet<string>) =>
-    [...kinds].some((kind) => kind !== HIGHG_KIND || hasHighG);
-  const eventsOn = kindsOn(activeKinds);
+  const [eventsTabKinds, setEventsTabKinds] = useState<Set<string>>(
+    () => new Set(["curve", "jump", "braking"]),
+  );
   const [windowMs, setWindowMs] = useState<[number, number] | null>(null);
   // Where the rider put the cursor; until then it stands at the start of
   // what the plot shows (below), so the page opens with a reading.
@@ -1695,6 +1702,15 @@ export function ImuSessionAnalysis({
   /** The section on screen (2026-12-16): the overview, or one of the views
    * built so far. */
   const [tab, setTab] = useState<SessionTabId>("overview");
+  // Every switch, card and mark reads the choice of the tab on screen —
+  // one tab shows at a time, so the two never meet on the page.
+  const activeKinds = tab === "events" ? eventsTabKinds : overviewKinds;
+  const setActiveKinds =
+    tab === "events" ? setEventsTabKinds : setOverviewKinds;
+  const hasHighG = data?.highG != null;
+  const kindsOn = (kinds: ReadonlySet<string>) =>
+    [...kinds].some((kind) => kind !== HIGHG_KIND || hasHighG);
+  const eventsOn = kindsOn(activeKinds);
   /** The value pills on the plot, by the cursor's hand. Off by default (by
    * request): the reading panel already answers the cursor, and the pills
    * are the opt-in extra for tracing one line closely. */
@@ -3184,7 +3200,7 @@ export function ImuSessionAnalysis({
   // map, its colour by the same rule — the speed gradient while the
   // Velocidade lane is on — and a switch to keep the cursor in view.
   const telemetryMap = data.gps ? (
-    <PinnedInView>
+    <FloatingMapColumn>
       <ImuSessionMap
         gps={data.gps}
         trackName={timed?.passed[0]?.track.name ?? null}
@@ -3203,17 +3219,14 @@ export function ImuSessionAnalysis({
         onEventPick={(event) => setCursorMs(eventSpanMs(event)[0])}
         followable
         title={t.map.title}
-        className={cn(
-          "h-[360px] rounded-lg lg:h-[min(440px,calc(100dvh-48px))]",
-          DARK_CARD_HAIRLINE_SM,
-        )}
+        className={cn(FLOATING_MAP_CLASS, DARK_CARD_HAIRLINE_SM)}
       />
-    </PinnedInView>
+    </FloatingMapColumn>
   ) : null;
   const telemetryView = layoutEditable ? (
     <TabCards
       layout={telemetryLayout}
-      ownW={{ map: 320 }}
+      ownW={{ map: MAP_DEFAULT_W }}
       cards={[
         { id: "telemetry", node: telemetryCard, rowResize: false },
         {
@@ -3424,7 +3437,7 @@ export function ImuSessionAnalysis({
   const eventsView = layoutEditable ? (
     <TabCards
       layout={eventsLayout}
-      ownW={{ map: 429 }}
+      ownW={{ map: MAP_DEFAULT_W }}
       cards={[
         { id: "distribution", node: eventsBlocks.distribution },
         { id: "reading", node: eventsBlocks.reading, scroll: true },
@@ -3447,20 +3460,23 @@ export function ImuSessionAnalysis({
   // On the whole recording's clock, like the crossings; the map and the
   // cursor read the trimmed one.
   const sectorShift = trim?.startMs ?? 0;
+  // Floating in its column as the Telemetria's (by request, 2026-12-18).
   const renderSectorMap = (from: number, to: number) =>
     data.gps ? (
-      <ImuSessionMap
-        gps={data.gps}
-        trackName={timed?.passed[0]?.track.name ?? null}
-        lines={splitLines}
-        events={[]}
-        windowMs={[from - sectorShift, to - sectorShift]}
-        speedOn={false}
-        cursorMs={null}
-        onSeek={() => {}}
-        title={t.map.title}
-        className={cn("h-full rounded-lg", DARK_CARD_HAIRLINE_SM)}
-      />
+      <FloatingMapColumn>
+        <ImuSessionMap
+          gps={data.gps}
+          trackName={timed?.passed[0]?.track.name ?? null}
+          lines={splitLines}
+          events={[]}
+          windowMs={[from - sectorShift, to - sectorShift]}
+          speedOn={false}
+          cursorMs={null}
+          onSeek={() => {}}
+          title={t.map.title}
+          className={cn(FLOATING_MAP_CLASS, DARK_CARD_HAIRLINE_SM)}
+        />
+      </FloatingMapColumn>
     ) : null;
   const openTelemetryAt = (from: number) => {
     setCursorMs(from - sectorShift);
@@ -3484,7 +3500,7 @@ export function ImuSessionAnalysis({
             ? (blocks) => (
                 <TabCards
                   layout={lapSectorsLayout}
-                  ownW={{ map: 429 }}
+                  ownW={{ map: MAP_DEFAULT_W }}
                   cards={LAP_SECTORS_LAYOUT.ids.map((id) => ({
                     id,
                     node: blocks[id],
@@ -3505,14 +3521,32 @@ export function ImuSessionAnalysis({
           layoutEditable
             ? (blocks) => (
                 <TabCards
-                  layout={pointSectorsLayout}
-                  // The time cards in a narrow column on the left, the
-                  // table taking what is left (by request, 2026-12-18).
-                  ownW={{ kpis: 320, map: 353 }}
-                  cards={POINT_SECTORS_LAYOUT.ids.map((id) => ({
-                    id,
-                    node: blocks[id],
-                  }))}
+                  layout={{
+                    ...sectorsSideLayout,
+                    editing: pointSectorsLayout.editing,
+                  }}
+                  ownW={{ map: MAP_DEFAULT_W }}
+                  cards={[
+                    {
+                      id: "cards",
+                      rowResize: false,
+                      bare: true,
+                      node: (
+                        <TabCards
+                          layout={pointSectorsLayout}
+                          // The time cards in a narrow column on the left,
+                          // the table taking what is left (by request,
+                          // 2026-12-18).
+                          ownW={{ kpis: 320 }}
+                          cards={POINT_SECTORS_LAYOUT.ids.map((id) => ({
+                            id,
+                            node: blocks[id],
+                          }))}
+                        />
+                      ),
+                    },
+                    { id: "map", node: blocks.map },
+                  ]}
                 />
               )
             : undefined
@@ -3569,7 +3603,11 @@ export function ImuSessionAnalysis({
               layoutEditable && (
                 <LayoutEditButtons
                   onReset={
-                    tab === "telemetry" ? () => saveLaneHeights({}) : undefined
+                    tab === "telemetry"
+                      ? () => saveLaneHeights({})
+                      : tab === "sectors" && !sectorsAreLaps
+                        ? () => sectorsSideLayout.reset()
+                        : undefined
                   }
                   layout={
                     tab === "events"
@@ -4890,6 +4928,21 @@ function SessionCards({
  * where its row of cards ends, so it never sits over what follows. From
  * `lg`; below it the child stays in the flow.
  */
+/** A tab's map that keeps in view as the page scrolls past a tall row
+ * (the Telemetria's and the Sectores', 2026-12-18): as tall as the
+ * overview's map at its default — 629 px beside the plot there — within
+ * the window, and the column it rides in dotted where it is not, so the
+ * empty height under it reads as its lane. */
+const FLOATING_MAP_CLASS =
+  "h-[360px] rounded-lg lg:h-[min(629px,calc(100dvh-48px))]";
+function FloatingMapColumn({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="h-full rounded-lg lg:bg-[radial-gradient(circle,rgb(16_16_20/0.16)_1px,transparent_1.5px)] lg:bg-size-[14px_14px] lg:dark:bg-[radial-gradient(circle,rgb(255_255_255/0.14)_1px,transparent_1.5px)]">
+      <PinnedInView>{children}</PinnedInView>
+    </div>
+  );
+}
+
 function PinnedInView({ children }: { children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState<number | null>(null);
@@ -6826,13 +6879,16 @@ const EVENTS_LAYOUT = tabLayout("events", [
 // The route in a column on the right (by request, 2026-12-17), in the
 // overview's own map style.
 const TELEMETRY_LAYOUT = tabLayout("telemetry", [["telemetry", "map"]]);
-// The time cards, the table and the map side by side (by request,
-// 2026-12-18), the sector's detail under them, the Perfect Run's view last.
+// The time cards and the table side by side (by request, 2026-12-18), the
+// sector's detail under them, the Perfect Run's view last; the map stands
+// apart, a column of its own beside all of them.
 const POINT_SECTORS_LAYOUT = tabLayout("sectors", [
-  ["kpis", "table", "map"],
+  ["kpis", "table"],
   ["detail"],
   ["perfect"],
 ]);
+// The Sectores' rows as one card, the map beside them (2026-12-18).
+const SECTORS_SIDE_LAYOUT = tabLayout("sectorsSide", [["cards", "map"]]);
 // A motorbike's laps and sectors are other blocks, so they keep their own.
 const LAP_SECTORS_LAYOUT = tabLayout("laps", [
   ["kpis"],
@@ -7317,9 +7373,12 @@ function LayoutSlot({
   hidden,
   className,
   rowResize = true,
+  bare = false,
   children,
 }: {
   id: LayoutId;
+  /** A card of cards: not dragged itself, nor covered while editing. */
+  bare?: boolean;
   className?: string;
   /** The bottom edge's handle for the row's height; off where the card
    * sizes its own parts (the telemetry's lanes, 2026-12-16). */
@@ -7372,13 +7431,15 @@ function LayoutSlot({
       ref={slotRef}
       data-layout-slot
       data-card-id={id}
-      draggable={editing}
+      draggable={editing && !bare}
       // A press on the card itself — the edges stop theirs from reaching
       // here — means no edge is held, whatever a lost release left behind.
       onPointerDown={() => {
         if (layout.isResizing()) layout.endResize();
       }}
       onDragStart={(event) => {
+        // A card dragged inside it is its own rows' business.
+        if (bare) return;
         // An edge being resized is not a card being moved.
         if (layout.isResizing()) {
           event.preventDefault();
@@ -7440,8 +7501,12 @@ function LayoutSlot({
         // would otherwise take the pointer. Above the map's panes (1000).
         <div
           className={cn(
-            "absolute inset-0 z-[1200] flex cursor-grab items-start justify-end rounded-lg border-2 border-dashed border-[#D9FF00] p-3 dark:border transition-colors active:cursor-grabbing",
-            overSide ? "bg-[#D9FF00]/20" : "bg-background/30",
+            bare
+              ? "pointer-events-none absolute inset-0 z-[1200] [&>button]:pointer-events-auto"
+              : cn(
+                  "absolute inset-0 z-[1200] flex cursor-grab items-start justify-end rounded-lg border-2 border-dashed border-[#D9FF00] p-3 dark:border transition-colors active:cursor-grabbing",
+                  overSide ? "bg-[#D9FF00]/20" : "bg-background/30",
+                ),
           )}
         >
           {/* Where the dragged card would land: a bar on that side. */}
@@ -7454,13 +7519,15 @@ function LayoutSlot({
               )}
             />
           )}
-          <span
-            aria-label={t.panels.dragCard}
-            title={t.panels.dragCard}
-            className="flex size-9 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-sm"
-          >
-            <GripVertical aria-hidden className="size-4" />
-          </span>
+          {!bare && (
+            <span
+              aria-label={t.panels.dragCard}
+              title={t.panels.dragCard}
+              className="flex size-9 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-sm"
+            >
+              <GripVertical aria-hidden className="size-4" />
+            </span>
+          )}
           {/* The gap on the right, between this card and the next: drag to
               move the border, double-click to give both their own widths. */}
           {gapRight != null && (
@@ -7660,6 +7727,9 @@ function TabCards({
     /** With a height set by hand, asks the row for none of its own and
      * scrolls inside it, as the overview's reading cards (2026-12-17). */
     scroll?: boolean;
+    /** Holds editable cards of its own: nothing laid over it while
+     * editing but the width handle, so those stay in reach (2026-12-18). */
+    bare?: boolean;
   }[];
   /** The widths a card keeps of its own, px; the rest share the row. */
   ownW?: Partial<Record<LayoutId, number>>;
@@ -7693,6 +7763,7 @@ function TabCards({
           width={widths[card.id]}
           hidden={!shown.has(card.id)}
           rowResize={card.rowResize}
+          bare={card.bare}
           className={
             card.scroll && layout.heightOf(card.id) != null
               ? "lg:[&>:first-child]:h-0 lg:[&>:first-child]:min-h-0 lg:[&>:first-child]:basis-0"

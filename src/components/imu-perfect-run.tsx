@@ -333,9 +333,9 @@ export function PerfectRunLine({ state }: { state: PerfectRunState }) {
   return (
     // Close under the time (by request, 2026-12-18): the column's gap
     // above it is 8 px (20 px from lg), pulled 4 px into the time's line
-    // box, whose own leading still clears the digits; 16 px down to the
+    // box, whose own leading still clears the digits; 24 px down to the
     // ranking's button.
-    <p className="-mt-3 mb-2 text-sm text-foreground tabular-nums lg:-mt-6 lg:text-center">
+    <p className="-mt-3 mb-4 text-sm text-foreground tabular-nums lg:-mt-6 lg:text-center">
       {/* In ink, the time in bold (by request, 2026-12-18). */}
       {t.perfectRun}{" "}
       <span className="font-semibold">

@@ -697,14 +697,16 @@ export function StackedTelemetry({
 
   return (
     <div className="grid grid-cols-[112px_minmax(0,1fr)] pr-5 sm:grid-cols-[200px_minmax(0,1fr)] sm:pr-8 min-[100rem]:pr-10">
-      {/* The names and the figures, one cell per lane. */}
+      {/* The names and the figures, one cell per lane. Each lane 285 px
+          tall from `sm` until the rider sets its own (by request,
+          2026-12-18: the height a dragged lane had read best at). */}
       <div>
         <div className="h-8" />
         {drawn.map(({ lane, min, max, mean }) => (
           <div
             key={lane.id}
             style={laneStyle(lane.id)}
-            className="flex h-[150px] flex-col justify-center gap-3 overflow-hidden border-t border-border pl-5 sm:h-[180px] sm:pl-8 min-[100rem]:pl-10"
+            className="flex h-[150px] flex-col justify-center gap-3 overflow-hidden border-t border-border pl-5 sm:h-[285px] sm:pl-8 min-[100rem]:pl-10"
           >
             <div>
               <p className="flex items-center gap-2 text-base font-semibold">
@@ -758,7 +760,7 @@ export function StackedTelemetry({
             <div
               key={lane.id}
               style={laneStyle(lane.id)}
-              className="relative h-[150px] border-t border-border py-3 sm:h-[180px]"
+              className="relative h-[150px] border-t border-border py-3 sm:h-[285px]"
             >
               {laneResize && (
                 <LaneHandle
