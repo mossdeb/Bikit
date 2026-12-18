@@ -131,6 +131,7 @@ import {
   windowRms,
   formatDurationMillis,
 } from "@/lib/imu/derive";
+import { splinePositionAt } from "@/lib/imu/track-spline";
 import {
   SHARP_MEDIAN_DEFAULT,
   SHARP_MEDIAN_WINDOWS,
@@ -486,6 +487,10 @@ interface SpeedProfile {
    * retention beside the minimum and the exit. */
   duration?: string;
   retention?: string;
+  /** The corner's line on the ground, entry to exit (by request,
+   * 2026-12-18): metres east and north of the entry, at the instants in
+   * `tMs`. Drawn as a plan beside the chart (CornerShape). */
+  shape?: { pts: [number, number][]; tMs: number[] };
 }
 
 interface MetricInfoWords {
@@ -859,6 +864,9 @@ function describeEvent(
               nowKmh: cursorIndex >= 0 ? speed[cursorIndex] : null,
               curveFromMs: event.startMs,
               curveToMs: event.endMs,
+              shape: gps
+                ? cornerShape(gps, momentum.entryMs, momentum.exitMs)
+                : undefined,
             },
           });
           // The corrected figure when the track allows it — the hill's free
@@ -5721,6 +5729,12 @@ function EventCard({
                         </p>
                       )}
                     </div>
+                    {profile.shape && (
+                      <CornerShape
+                        shape={profile.shape}
+                        nowMs={profile.nowMs}
+                      />
+                    )}
                     <SpeedProfileChart profile={profile} />
                   </div>
                   <div className="mt-5 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-white/10 pt-5 @lg:grid-cols-3">
@@ -5878,6 +5892,186 @@ function EventCard({
  * the cursor as a hairline while it is inside. The line is stretched to the
  * box; the dots and tags are laid over it, so they keep their shape.
  */
+/** The corner's line from the GPS, entry to exit: sixty points on the
+ * spline the map draws, in metres from the entry (x east, y north). None
+ * where the receiver gave too little to bend a line through. */
+function cornerShape(
+  gps: GpsChannels,
+  fromMs: number,
+  toMs: number,
+): SpeedProfile["shape"] {
+  if (!(toMs > fromMs)) return undefined;
+  const N = 60;
+  const pts: [number, number][] = [];
+  const tMs: number[] = [];
+  let lat0 = NaN;
+  let lon0 = NaN;
+  let kx = 0;
+  for (let k = 0; k <= N; k++) {
+    const ms = fromMs + ((toMs - fromMs) * k) / N;
+    const pos = splinePositionAt(gps, ms);
+    if (!pos) return undefined;
+    if (k === 0) {
+      lat0 = pos.latDeg;
+      lon0 = pos.lonDeg;
+      kx = 111_320 * Math.cos((lat0 * Math.PI) / 180);
+    }
+    pts.push([(pos.lonDeg - lon0) * kx, (pos.latDeg - lat0) * 110_540]);
+    tMs.push(ms);
+  }
+  const [ex, ey] = pts[N];
+  // Under two metres from entry to exit: a stop, or a fix that stood still.
+  return Math.hypot(ex, ey) < 2 ? undefined : { pts, tMs };
+}
+
+/**
+ * The corner seen from above (by request, 2026-12-18, after a sketch): the
+ * line the bike took, turned so the entry always heads right — a right
+ * turn bends down the box, a left one up — between dotted edges, ringed
+ * dots at the entry and the exit, the stretch already ridden in lime and an
+ * arrowhead where the cursor is while it is inside the corner.
+ */
+function CornerShape({
+  shape,
+  nowMs,
+}: {
+  shape: NonNullable<SpeedProfile["shape"]>;
+  nowMs: number | null;
+}) {
+  const BOX = 132;
+  const PAD = 22;
+  const EDGE = 11;
+  const { pts, tMs } = shape;
+  // Turned so the first few metres point along +x, then y flipped for the
+  // screen (north was up, the screen's y runs down).
+  const k = Math.min(pts.length - 1, 6);
+  const angle = Math.atan2(pts[k][1] - pts[0][1], pts[k][0] - pts[0][0]);
+  const cos = Math.cos(-angle);
+  const sin = Math.sin(-angle);
+  const turned = pts.map(
+    ([x, y]) => [x * cos - y * sin, -(x * sin + y * cos)] as [number, number],
+  );
+  const xs = turned.map((p) => p[0]);
+  const ys = turned.map((p) => p[1]);
+  const minX = Math.min(...xs);
+  const minY = Math.min(...ys);
+  const spanX = Math.max(...xs) - minX;
+  const spanY = Math.max(...ys) - minY;
+  const scale = (BOX - 2 * PAD) / Math.max(spanX, spanY, 1e-6);
+  const offX = (BOX - spanX * scale) / 2;
+  const offY = (BOX - spanY * scale) / 2;
+  const screen = turned.map(
+    ([x, y]) =>
+      [offX + (x - minX) * scale, offY + (y - minY) * scale] as [
+        number,
+        number,
+      ],
+  );
+  // The edges: the line moved sideways along its own normal.
+  const side = (d: number) =>
+    screen.map(([x, y], i) => {
+      const [ax, ay] = screen[Math.max(0, i - 1)];
+      const [bx, by] = screen[Math.min(screen.length - 1, i + 1)];
+      const len = Math.hypot(bx - ax, by - ay) || 1;
+      return [x - ((by - ay) / len) * d, y + ((bx - ax) / len) * d] as [
+        number,
+        number,
+      ];
+    });
+  const line = (list: [number, number][]) =>
+    list
+      .map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`)
+      .join("");
+  // Where the cursor stands, between two of the sixty instants.
+  let now: { x: number; y: number; deg: number; i: number } | null = null;
+  if (nowMs != null && nowMs >= tMs[0] && nowMs <= tMs[tMs.length - 1]) {
+    let i = 0;
+    while (i < tMs.length - 2 && tMs[i + 1] < nowMs) i++;
+    const f = (nowMs - tMs[i]) / (tMs[i + 1] - tMs[i] || 1);
+    const [ax, ay] = screen[i];
+    const [bx, by] = screen[i + 1];
+    now = {
+      x: ax + (bx - ax) * f,
+      y: ay + (by - ay) * f,
+      deg: (Math.atan2(by - ay, bx - ax) * 180) / Math.PI,
+      i,
+    };
+  }
+  const ridden = now
+    ? [...screen.slice(0, now.i + 1), [now.x, now.y] as [number, number]]
+    : [];
+  const ahead = now
+    ? [[now.x, now.y] as [number, number], ...screen.slice(now.i + 1)]
+    : screen;
+  const [sx, sy] = screen[0];
+  const [fx, fy] = screen[screen.length - 1];
+  return (
+    <svg
+      aria-hidden
+      viewBox={`0 0 ${BOX} ${BOX}`}
+      // In a small square card of its own (by request, 2026-12-18): the
+      // outline only, on the block's own ground.
+      className="size-[132px] shrink-0 overflow-visible rounded-[14px] ring-1 ring-white/10 ring-inset"
+    >
+      {[-EDGE, EDGE].map((d) => (
+        <path
+          key={d}
+          d={line(side(d))}
+          fill="none"
+          stroke="rgb(255 255 255 / 0.25)"
+          strokeWidth={1.5}
+          strokeDasharray="1.5 4"
+          strokeLinecap="round"
+        />
+      ))}
+      <path
+        d={line(ahead)}
+        fill="none"
+        stroke="rgb(255 255 255 / 0.85)"
+        strokeWidth={3}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {ridden.length > 1 && (
+        <path
+          d={line(ridden)}
+          fill="none"
+          stroke="#C8F500"
+          strokeWidth={3}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      )}
+      {[
+        [sx, sy],
+        [fx, fy],
+      ].map(([x, y], i) => (
+        <g key={i}>
+          <circle
+            cx={x}
+            cy={y}
+            r={7}
+            fill="#18191C"
+            stroke="white"
+            strokeWidth={1.5}
+          />
+          <circle cx={x} cy={y} r={4} fill="white" />
+        </g>
+      ))}
+      {now && (
+        <path
+          d="M5 0L-4 -4.5L-2 0L-4 4.5Z"
+          fill="white"
+          stroke="#18191C"
+          strokeWidth={1}
+          strokeLinejoin="round"
+          transform={`translate(${now.x.toFixed(1)} ${now.y.toFixed(1)}) rotate(${now.deg.toFixed(1)})`}
+        />
+      )}
+    </svg>
+  );
+}
+
 function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
   const {
     fromMs,
