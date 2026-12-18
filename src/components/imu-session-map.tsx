@@ -69,6 +69,13 @@ function trackBearingDeg(gps: GpsChannels): number {
   return (Math.atan2(dx, dy) * (180 / Math.PI) + 360) % 360;
 }
 
+/** The bearing the session map is turned by (the plugin rotates the pane
+ * clockwise by it). Shared with the corner's plan on the event card, so
+ * the two read the same way round. */
+export function mapBearingDeg(gps: GpsChannels): number {
+  return (trackBearingDeg(gps) + 180) % 360;
+}
+
 /** A stretch of track: positions plus each point's ground speed, so the
  * painter can colour by pace when asked to. */
 interface TrackPts {
@@ -538,7 +545,7 @@ export function ImuSessionMap({
         // reverse up is what puts the start at the top. Fixed framing —
         // the user gestures that would re-rotate it stay off.
         rotate: true,
-        bearing: (trackBearingDeg(gps) + 180) % 360,
+        bearing: mapBearingDeg(gps),
         touchRotate: false,
         shiftKeyRotate: false,
         rotateControl: false,

@@ -26,6 +26,7 @@ import {
   Gauge,
   GripVertical,
   Info,
+  Lock,
   Minus,
   Plus,
   RotateCcw,
@@ -203,7 +204,11 @@ function useSharpPrefs() {
 }
 import { ImuChart, type ImuChartSeries } from "@/components/imu-chart";
 import { ImuSessionDashboard } from "@/components/imu-session-dashboard";
-import { ImuSessionMap, type ImuMapLine } from "@/components/imu-session-map";
+import {
+  ImuSessionMap,
+  mapBearingDeg,
+  type ImuMapLine,
+} from "@/components/imu-session-map";
 import { ImuChartGlyph } from "@/components/imu-pro-logo";
 import {
   EventDistribution,
@@ -494,7 +499,13 @@ interface SpeedProfile {
   /** The corner's line on the ground, entry to exit (by request,
    * 2026-12-18): metres east and north of the entry, at the instants in
    * `tMs`. Drawn as a plan beside the chart (CornerShape). */
-  shape?: { pts: [number, number][]; tMs: number[] };
+  shape?: {
+    pts: [number, number][];
+    tMs: number[];
+    /** The compass direction to draw at the top: the session map's, so
+     * the corner turns the way it does on the map (2026-12-18). */
+    bearingDeg: number;
+  };
 }
 
 interface MetricInfoWords {
@@ -5681,7 +5692,8 @@ function EventCard({
       className={cn(
         "@container overflow-clip rounded-[22px] bg-card",
         DARK_CARD_HAIRLINE,
-        outside && "opacity-30 transition-opacity",
+        // No longer dimmed outside the event (by request, 2026-12-18):
+        // the head's "before / after" says it, and a ghost read as a fault.
         className,
       )}
     >
@@ -5809,7 +5821,10 @@ function EventCard({
                       )}
                     </div>
                     <div className="mt-3 flex flex-wrap items-center gap-x-10 gap-y-5 @3xl:gap-x-24">
-                      <div className="shrink-0">
+                      {/* As wide as three digits and the unit take, so the
+                          chart beside it holds still as the figure grows a
+                          digit (2026-12-18). */}
+                      <div className="min-w-[148px] shrink-0">
                         <p className="font-display text-[48px] leading-none font-semibold whitespace-nowrap text-[#C8F500] tabular-nums">
                           {profile.nowKmh != null
                             ? Math.round(profile.nowKmh)
@@ -6021,7 +6036,9 @@ function cornerShape(
   }
   const [ex, ey] = pts[N];
   // Under two metres from entry to exit: a stop, or a fix that stood still.
-  return Math.hypot(ex, ey) < 2 ? undefined : { pts, tMs };
+  return Math.hypot(ex, ey) < 2
+    ? undefined
+    : { pts, tMs, bearingDeg: mapBearingDeg(gps) };
 }
 
 /**
@@ -6043,15 +6060,19 @@ function CornerShape({
   const BOX = 200;
   const PAD = 20;
   const EDGE = 14;
-  const { pts, tMs } = shape;
-  // Turned so the first few metres point along +x, then y flipped for the
-  // screen (north was up, the screen's y runs down).
-  const k = Math.min(pts.length - 1, 6);
-  const angle = Math.atan2(pts[k][1] - pts[0][1], pts[k][0] - pts[0][0]);
-  const cos = Math.cos(-angle);
-  const sin = Math.sin(-angle);
+  const { pts, tMs, bearingDeg } = shape;
+  // Turned as the session map is (by request, 2026-12-18): its bearing
+  // points up, so the corner bends the way it does on the map beside it.
+  // It had been turned to set off rightwards, whatever the map showed.
+  // East and north to screen right and down.
+  const b = (bearingDeg * Math.PI) / 180;
+  const cos = Math.cos(b);
+  const sin = Math.sin(b);
+  // The plugin turns the map's pane clockwise BY the bearing (its CSS is
+  // rotate(+bearing)), so a heading θ lands at θ + bearing on screen —
+  // not θ − bearing, which drew the corner mirrored about (2026-12-18).
   const turned = pts.map(
-    ([x, y]) => [x * cos - y * sin, -(x * sin + y * cos)] as [number, number],
+    ([e, n]) => [e * cos + n * sin, e * sin - n * cos] as [number, number],
   );
   const xs = turned.map((p) => p[0]);
   const ys = turned.map((p) => p[1]);
@@ -6178,11 +6199,17 @@ function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
     seek,
   } = profile;
   const words = useProDict().analysis.card;
-  /** The instant under the pointer, on the chart's own span. */
-  const msAt = (e: React.PointerEvent<HTMLDivElement>) => {
+  /** The instant under the pointer, held to the corner's own span (by
+   * request, 2026-12-18): the chart's margins either side reach past the
+   * event, and a cursor taken there swapped the card for a neighbour's
+   * or for none, from under the pointer. */
+  const msAt = (e: { clientX: number; currentTarget: HTMLElement }) => {
     const r = e.currentTarget.getBoundingClientRect();
     const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-    return fromMs + f * (toMs - fromMs);
+    const ms = fromMs + f * (toMs - fromMs);
+    // A few ms in from each edge, so the nearest sample is still inside.
+    const pad = Math.min(10, (curveToMs - curveFromMs) / 4);
+    return Math.min(curveToMs - pad, Math.max(curveFromMs + pad, ms));
   };
   /** Room under the plot for each instant's name. */
   const CAPTION = 24;
@@ -6333,13 +6360,21 @@ function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
       {nowMs != null && (
         <div
           aria-hidden
-          className="absolute z-[2] w-px bg-white/60"
+          className="pointer-events-none absolute z-[5] w-px bg-white/60"
           style={{
             left: `${xPct(nowMs)}%`,
             top: TOP - 24,
             height: floor - (TOP - 24),
           }}
-        />
+        >
+          {/* The padlock rides the needle while it is pinned, as on the
+              events' timeline (by request, 2026-12-18). */}
+          {seek?.locked && (
+            <span className="pointer-events-none absolute top-0 left-0 flex h-7 w-5 -translate-x-1/2 items-center justify-center rounded-full bg-white text-[#18191C]">
+              <Lock className="size-3" />
+            </span>
+          )}
+        </div>
       )}
       {/* The needle under the pointer, as on the events' timeline: it
           follows the mouse, a press lets a pinned one go, a double click
@@ -6366,18 +6401,7 @@ function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
             if (!seek.locked) seek.onCursor(msAt(e));
           }}
           onDoubleClick={(e) => {
-            seek.onCursor(
-              fromMs +
-                Math.min(
-                  1,
-                  Math.max(
-                    0,
-                    (e.clientX - e.currentTarget.getBoundingClientRect().left) /
-                      e.currentTarget.getBoundingClientRect().width,
-                  ),
-                ) *
-                  (toMs - fromMs),
-            );
+            seek.onCursor(msAt(e));
             seek.onLock(true);
           }}
         />
