@@ -18,7 +18,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import {
   TrendingUp,
-  ArrowUpRight,
   ChartLine,
   Check,
   ChevronDown,
@@ -425,26 +424,7 @@ function SpeedCompare({
   );
 }
 
-function TelemetryLink({
-  label,
-  onClick,
-}: {
-  label: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="flex h-9 cursor-pointer items-center gap-2 rounded-full border border-border pr-3.5 pl-4 text-sm font-medium transition-colors hover:bg-muted"
-    >
-      {label}
-      <ArrowUpRight className="size-4" />
-    </button>
-  );
-}
-
-/** A round arrow button, as the telemetry link's outline. */
+/** A round arrow button, outlined. */
 function StepButton({
   Icon,
   label,
@@ -1005,15 +985,20 @@ export function LapSectors({
   laps,
   prepared,
   renderMap,
-  onOpenTelemetry,
+  perfect = null,
+  sessionId,
   arrange,
 }: {
+  /** The track's Perfect Lap — every rider's laps on it, the best of each
+   * sector combined — shown under the laps as on a bicycle's sectors (by
+   * request, 2026-12-18). */
+  perfect?: PerfectRunState | null;
+  sessionId: string;
   /** Each lap's crossings (start, splits, finish), or null for a lap that
    * misses a line; whole recording's clock. */
   laps: (number[] | null)[];
   prepared: SnapshotSession;
   renderMap: (fromMs: number, toMs: number) => ReactNode;
-  onOpenTelemetry: (fromMs: number) => void;
   /** When given, the blocks are handed to it to place (the tab's editable
    * rows, 2026-12-16) instead of standing in this component's own column. */
   arrange?: (blocks: Record<string, ReactNode>) => ReactNode;
@@ -1073,6 +1058,12 @@ export function LapSectors({
   const sel = pick ?? fallback;
   const selRow = rows.find((r) => r.lap === sel.lap) ?? rows[0];
   const refRow = n > 0 ? bestOf[sel.sector] : null;
+  // The picked cell as one count along every lap's sectors, for the arrows.
+  const stepAt = Math.max(0, rows.indexOf(selRow)) * n + sel.sector;
+  const stepTo = (k: number) => {
+    const row = rows[Math.floor(k / n)];
+    if (row) setPick({ lap: row.lap, sector: k % n });
+  };
 
   const curSpeed = useMemo(
     () =>
@@ -1313,7 +1304,7 @@ export function LapSectors({
               y1={yOf(perfectMs)}
               y2={yOf(perfectMs)}
               stroke="#9BBF00"
-              strokeDasharray="4 3"
+              // Solid, no longer dashed (by request, 2026-12-18).
               strokeWidth={1.5}
               vectorEffect="non-scaling-stroke"
             />
@@ -1335,10 +1326,9 @@ export function LapSectors({
             >
               <span
                 className={cn(
-                  "block size-3 rounded-full border-2 border-card",
-                  r === bestLapRow
-                    ? "bg-[#C8F500] ring-1 ring-foreground"
-                    : "bg-foreground",
+                  // No outlines round the dots (by request, 2026-12-18).
+                  "block size-2.5 rounded-full",
+                  r === bestLapRow ? "bg-[#C8F500]" : "bg-foreground",
                 )}
               />
               <span className="absolute bottom-4 left-1/2 -translate-x-1/2 text-sm font-semibold whitespace-nowrap tabular-nums">
@@ -1424,10 +1414,21 @@ export function LapSectors({
               </p>
             )}
           </div>
-          <div className="ml-auto">
-            <TelemetryLink
-              label={w.openTelemetry}
-              onClick={() => onOpenTelemetry(selRow.bounds[sel.sector])}
+          {/* A step back and forward through the sectors (by request,
+              2026-12-18), on into the next lap past a lap's last one; the
+              link to the telemetry came off. */}
+          <div className="ml-auto flex items-center gap-2">
+            <StepButton
+              Icon={ChevronLeft}
+              label={w.prevSector}
+              disabled={stepAt <= 0}
+              onClick={() => stepTo(stepAt - 1)}
+            />
+            <StepButton
+              Icon={ChevronRight}
+              label={w.nextSector}
+              disabled={stepAt >= rows.length * n - 1}
+              onClick={() => stepTo(stepAt + 1)}
             />
           </div>
         </div>
@@ -1457,6 +1458,24 @@ export function LapSectors({
         </div>
       </section>
     ),
+    perfect: perfect ? (
+      <section
+        className={card(
+          "p-5 sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9",
+        )}
+      >
+        <h2 className="mb-5 flex items-center gap-2 font-display text-xl font-semibold">
+          <Trophy className="size-5 shrink-0" />
+          {w.perfectLap}
+        </h2>
+        <PerfectRunView
+          state={perfect}
+          sessionId={sessionId}
+          locale={locale}
+          upright
+        />
+      </section>
+    ) : null,
   };
   if (arrange) return arrange(blocks);
   return (
@@ -1471,6 +1490,7 @@ export function LapSectors({
         {blocks.potential}
       </div>
       {blocks.detail}
+      {blocks.perfect}
     </div>
   );
 }

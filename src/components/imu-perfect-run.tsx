@@ -383,14 +383,14 @@ export function PerfectRunView({
   const total = result.sectors.reduce((s, x) => s + x.bestMs, 0);
   const gains = result.gainMs > RUN_TIE_MS;
   const runOrder = [...new Set(result.sectors.map((s) => s.bestRunId))];
-  // This session's run in the app's lime (by request, 2026-12-18), the
-  // others from the palette in order. Only when the session gives a single
-  // run: a circuit's several laps of it keep colours that tell them apart.
-  const ownRuns = runOrder.filter((id) => labels[id]?.sessionId === sessionId);
-  const ownLime = ownRuns.length === 1 ? ownRuns[0] : null;
-  const otherRuns = runOrder.filter((id) => id !== ownLime);
+  // This session's runs in the app's lime (by request, 2026-12-18), the
+  // others from the palette in order. On a circuit that is every lap of
+  // this session (by request, the same day): the pills and the names tell
+  // its laps apart.
+  const isOwn = (id: string) => labels[id]?.sessionId === sessionId;
+  const otherRuns = runOrder.filter((id) => !isOwn(id));
   const colorOf = (id: string) =>
-    id === ownLime
+    isOwn(id)
       ? "#C8F500"
       : RUN_COLORS[otherRuns.indexOf(id) % RUN_COLORS.length];
   // The recording's name, and on a circuit the lap: "R0037 · Lap #4".

@@ -1668,6 +1668,10 @@ export function ImuSessionAnalysis({
   // the Telemetria's map is (by request, 2026-12-18): moved and sized the
   // same way, edited with the tab's own rows.
   const sectorsSideLayout = useCardLayout(layoutEditable, SECTORS_SIDE_LAYOUT);
+  const lapSectorsSideLayout = useCardLayout(
+    layoutEditable,
+    LAP_SECTORS_SIDE_LAYOUT,
+  );
   // The telemetry's lanes, each its own height (2026-12-16), kept beside
   // the tab's rows and put back by its reset.
   const laneHeightsRaw = useSyncExternalStore(
@@ -1711,8 +1715,11 @@ export function ImuSessionAnalysis({
   // the high-g shocks are one tick away like the rest.
   // The Events tab keeps a choice of its own (by request, 2026-12-18):
   // picking kinds there leaves the overview's plot as it was, and back.
+  // Since 2026-12-18 (by request) the overview and the telemetry open with
+  // no events at all, a tick in the menu away; the Events tab keeps its
+  // three.
   const [overviewKinds, setOverviewKinds] = useState<Set<string>>(
-    () => new Set(["curve", "jump", "braking"]),
+    () => new Set<string>(),
   );
   const [eventsTabKinds, setEventsTabKinds] = useState<Set<string>>(
     () => new Set(["curve", "jump", "braking"]),
@@ -3523,10 +3530,6 @@ export function ImuSessionAnalysis({
         />
       </FloatingMapColumn>
     ) : null;
-  const openTelemetryAt = (from: number) => {
-    setCursorMs(from - sectorShift);
-    setTab("telemetry");
-  };
   const sectorsAreLaps = !!(
     timed &&
     circuitRuns &&
@@ -3539,17 +3542,38 @@ export function ImuSessionAnalysis({
         laps={lapSectors}
         prepared={timed.prepared}
         renderMap={renderSectorMap}
-        onOpenTelemetry={openTelemetryAt}
+        perfect={perfect}
+        sessionId={sessionId}
         arrange={
           layoutEditable
             ? (blocks) => (
+                // The map floating down the whole right side, as on a
+                // bicycle's sectors (by request, 2026-12-18).
                 <TabCards
-                  layout={lapSectorsLayout}
+                  layout={{
+                    ...lapSectorsSideLayout,
+                    editing: lapSectorsLayout.editing,
+                  }}
                   ownW={{ map: MAP_DEFAULT_W }}
-                  cards={LAP_SECTORS_LAYOUT.ids.map((id) => ({
-                    id,
-                    node: blocks[id],
-                  }))}
+                  cards={[
+                    {
+                      id: "cards",
+                      rowResize: false,
+                      bare: true,
+                      node: (
+                        <TabCards
+                          layout={lapSectorsLayout}
+                          cards={LAP_SECTORS_LAYOUT.ids.map((id) => ({
+                            id,
+                            node: blocks[id],
+                            // The Perfect Lap only once there is one.
+                            shown: blocks[id] != null,
+                          }))}
+                        />
+                      ),
+                    },
+                    { id: "map", node: blocks.map },
+                  ]}
                 />
               )
             : undefined
@@ -3653,8 +3677,10 @@ export function ImuSessionAnalysis({
                       ? () => saveLaneHeights({})
                       : tab === "events"
                         ? () => eventsSideLayout.reset()
-                        : tab === "sectors" && !sectorsAreLaps
-                          ? () => sectorsSideLayout.reset()
+                        : tab === "sectors"
+                          ? sectorsAreLaps
+                            ? () => lapSectorsSideLayout.reset()
+                            : () => sectorsSideLayout.reset()
                           : undefined
                   }
                   layout={
@@ -7006,10 +7032,13 @@ const SECTORS_SIDE_LAYOUT = tabLayout("sectorsSide", [["cards", "map"]]);
 // A motorbike's laps and sectors are other blocks, so they keep their own.
 const LAP_SECTORS_LAYOUT = tabLayout("laps", [
   ["kpis"],
-  ["table", "map"],
+  ["table"],
   ["trend", "potential"],
   ["detail"],
+  ["perfect"],
 ]);
+// Their map floats beside all of them, as on a bicycle's (2026-12-18).
+const LAP_SECTORS_SIDE_LAYOUT = tabLayout("lapsSide", [["cards", "map"]]);
 
 /**
  * The test copy's rows, remembered in this browser — read through
