@@ -14,7 +14,8 @@ import { deleteImuSessionGroup } from "@/lib/actions/imu";
  * `useSyncExternalStore` and not in an effect: the server renders every
  * group open, the first client render must agree with it, and the stored
  * answer takes over on the client without a second render's flash.
- * Absent, unreadable, or a private window → open.
+ * Absent, unreadable, or a private window → the group's default: since
+ * 2026-12-18 (by request) only the first group opens, the rest folded.
  */
 const listeners = new Set<() => void>();
 function subscribe(listener: () => void) {
@@ -25,17 +26,17 @@ function subscribe(listener: () => void) {
     window.removeEventListener("storage", listener);
   };
 }
-function readOpen(key: string): boolean {
+function readOpen(key: string, fallback: boolean): boolean {
   try {
-    return localStorage.getItem(key) !== "0";
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : v !== "0";
   } catch {
-    return true;
+    return fallback;
   }
 }
 function writeOpen(key: string, open: boolean) {
   try {
-    if (open) localStorage.removeItem(key);
-    else localStorage.setItem(key, "0");
+    localStorage.setItem(key, open ? "1" : "0");
   } catch {
     // Nothing to remember in; the section still toggles for this render.
   }
@@ -82,8 +83,11 @@ export function ImuSessionGroupSection({
   day,
   count,
   deletableGroup,
+  defaultOpen = false,
   children,
 }: {
+  /** Open until the rider folds it: the list's first group only. */
+  defaultOpen?: boolean;
   /** Stable per group; the fold state is remembered under it. */
   storageKey: string;
   title: string;
@@ -98,8 +102,8 @@ export function ImuSessionGroupSection({
   const key = `bikit_imu_group_open:${storageKey}`;
   const open = useSyncExternalStore(
     subscribe,
-    () => readOpen(key),
-    () => true,
+    () => readOpen(key, defaultOpen),
+    () => defaultOpen,
   );
   const router = useRouter();
   const t = useProDict();

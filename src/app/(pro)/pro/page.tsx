@@ -313,7 +313,7 @@ export default async function ImuLabPage() {
           )}
 
           {hasGroups
-            ? (groups ?? []).map((group) => {
+            ? (groups ?? []).map((group, gi) => {
                 const list = byGroup.get(group.id) ?? [];
                 return (
                   <ImuSessionGroupSection
@@ -323,6 +323,7 @@ export default async function ImuLabPage() {
                     day={formatGroupDay(group.day, locale)}
                     count={list.length}
                     deletableGroup={{ id: group.id, name: group.name }}
+                    defaultOpen={gi === 0}
                   >
                     {list.map((session) => (
                       <SessionCard key={session.id} session={session} />
