@@ -17,7 +17,7 @@
  */
 import { useMemo, useState, type ReactNode } from "react";
 import {
-  ArrowDown,
+  TrendingUp,
   ArrowUpRight,
   ChartLine,
   Check,
@@ -25,7 +25,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Flag,
-  Info,
   Timer,
   Trophy,
   type LucideIcon,
@@ -571,7 +570,6 @@ export function PointSectors({
     ? currentMs.map((ms, i) => ms - reference.sectorsMs[i])
     : null;
   const maxLoss = deltas ? Math.max(1, ...deltas) : 1;
-  const totalLoss = deltas ? deltas.reduce((s, d) => s + Math.max(0, d), 0) : 0;
 
   // The picked sector's speed against the reference's.
   const curSpeed = useMemo(
@@ -632,7 +630,7 @@ export function PointSectors({
           />
           <Kpi
             accent
-            Icon={ArrowDown}
+            Icon={TrendingUp}
             label={w.potential}
             value={
               ready
@@ -911,17 +909,8 @@ export function PointSectors({
             caption={refRunName ? w.referenceFrom(refRunName) : undefined}
           />
         </div>
-        {loss != null && loss > 0 && totalLoss > 0 && (
-          <div className="mt-6 flex items-center gap-4 rounded-[16px] bg-muted p-4 sm:p-5">
-            <Info className="size-5 shrink-0" />
-            <div>
-              <p className="text-base font-medium">{w.mainChance}</p>
-              <p className="text-sm text-muted-foreground sm:text-base">
-                {w.shareOfLoss(sel + 1, Math.round((loss / totalLoss) * 100))}
-              </p>
-            </div>
-          </div>
-        )}
+        {/* The "main chance" note under the chart came off (by request,
+            2026-12-18). */}
       </section>
     ),
     // The Perfect Run's whole view, once only in the track dialog (by
@@ -1152,7 +1141,7 @@ export function LapSectors({
           />
           <Kpi
             accent
-            Icon={ArrowDown}
+            Icon={TrendingUp}
             label={w.potential}
             value={`↓ ${seconds(bestLapRow.totalMs - perfectMs, locale)}`}
             note={w.vsBestLap}

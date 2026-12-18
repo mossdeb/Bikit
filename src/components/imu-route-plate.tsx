@@ -51,6 +51,7 @@ export function ImuRoutePlate({
   ends = true,
   segments,
   upright = false,
+  pad = PAD,
   className,
 }: {
   /** The stretch cut into pieces drawn each in its own colour, in place of
@@ -73,6 +74,9 @@ export function ImuRoutePlate({
    * arrow turned with it. Only on a plate about as tall as wide: a wide
    * strip keeps north up, where a standing route would be tiny. */
   upright?: boolean;
+  /** The room left round the stretch, in px: more draws it smaller, as if
+   * zoomed out (the Perfect Run's plate, 2026-12-18). */
+  pad?: number;
   className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -133,8 +137,8 @@ export function ImuRoutePlate({
   const minY = Math.min(...ys);
   const maxY = Math.max(...ys);
   const scale = Math.min(
-    (W - 2 * PAD) / Math.max(1, maxX - minX),
-    (H - 2 * PAD) / Math.max(1, maxY - minY),
+    (W - 2 * pad) / Math.max(1, maxX - minX),
+    (H - 2 * pad) / Math.max(1, maxY - minY),
   );
   const offX = (W - (maxX - minX) * scale) / 2;
   const offY = (H - (maxY - minY) * scale) / 2;
@@ -207,16 +211,27 @@ export function ImuRoutePlate({
               )}
               {segments.slice(1).map((seg, i) => {
                 if (seg.points.length === 0) return null;
-                const [x, y] = place(toXY(seg.points[0])).map(tenth);
+                // A short white bar across the line where one sector meets
+                // the next (by request, 2026-12-18), as on the session's
+                // map, in place of a dot: square to the line's heading over
+                // the next few points.
+                const pts = seg.points.map(toXY).map(place);
+                const [x, y] = pts[0];
+                const [ax, ay] = pts[Math.min(pts.length - 1, 4)];
+                const len = Math.hypot(ax - x, ay - y);
+                const [nx, ny] =
+                  len > 0 ? [-(ay - y) / len, (ax - x) / len] : [1, 0];
+                const half = 6;
                 return (
-                  <circle
+                  <line
                     key={i}
-                    cx={x}
-                    cy={y}
-                    r={2.5}
-                    fill="#ffffff"
-                    stroke={PLATE}
-                    strokeWidth={1}
+                    x1={tenth(x - nx * half)}
+                    y1={tenth(y - ny * half)}
+                    x2={tenth(x + nx * half)}
+                    y2={tenth(y + ny * half)}
+                    stroke="#ffffff"
+                    strokeWidth={2.5}
+                    strokeLinecap="round"
                   />
                 );
               })}
@@ -246,8 +261,9 @@ export function ImuRoutePlate({
           {segments?.map((seg, i) => {
             if (!seg.label || seg.points.length === 0) return null;
             const [x, y] = midway(seg.points.map(toXY).map(place));
-            const w = 8 + seg.label.length * 6;
-            const h = 14;
+            // Bigger since 2026-12-18 (by request): 20 high, 12 px text.
+            const w = 12 + seg.label.length * 8;
+            const h = 20;
             // Centred on the line, kept inside the plate.
             const px = Math.min(Math.max(x - w / 2, 4), W - w - 4);
             const py = Math.min(Math.max(y - h / 2, 4), H - h - 4);
@@ -268,7 +284,7 @@ export function ImuRoutePlate({
                   y={tenth(py + h / 2)}
                   textAnchor="middle"
                   dominantBaseline="central"
-                  fontSize={9}
+                  fontSize={12}
                   fontWeight={700}
                   fill="#101014"
                 >

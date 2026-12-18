@@ -176,7 +176,11 @@ const en = {
     sector: (n: number): string => `Sector ${n}`,
     /** What the best actual run loses in a sector. */
     potential: (s: string): string => `best run +${s} s`,
-    bestRunHere: "from the best run",
+    /** The pills after a sector's run (2026-12-18). */
+    thisRunPill: "This run",
+    bestRunPill: "Best run",
+    /** On a sector from another recording: the row opens it. */
+    goToRun: "Go to run",
     runs: (n: number): string => (n === 1 ? "1 run" : `${n} runs`),
     excluded: (n: number): string =>
       n === 1
@@ -187,7 +191,8 @@ const en = {
         ? "1 run does not cross every sector line and is not counted."
         : `${n} runs do not cross every sector line and are not counted.`,
     loading: "Reading the runs…",
-    needsTwo: "The Perfect Run needs at least two runs by this rider on this track.",
+    needsTwo:
+      "The Perfect Run needs at least two runs by this rider on this track.",
     noSectors: "This track could not be cut into sectors.",
     circuit: "Circuits are not split into sectors yet.",
   },
@@ -327,7 +332,9 @@ const pt: typeof en = {
       `Mais a ganhar no sector ${n}: a melhor run fica ${s} s atrás do melhor.`,
     sector: (n) => `Sector ${n}`,
     potential: (s) => `melhor run +${s} s`,
-    bestRunHere: "da melhor run",
+    thisRunPill: "Esta run",
+    bestRunPill: "Melhor run",
+    goToRun: "Ir para a run",
     runs: (n) => (n === 1 ? "1 run" : `${n} runs`),
     excluded: (n) =>
       n === 1
@@ -338,7 +345,8 @@ const pt: typeof en = {
         ? "1 run não cruza todas as linhas dos sectores e não conta."
         : `${n} runs não cruzam todas as linhas dos sectores e não contam.`,
     loading: "A ler as runs…",
-    needsTwo: "A Perfect Run precisa de pelo menos duas runs deste rider nesta pista.",
+    needsTwo:
+      "A Perfect Run precisa de pelo menos duas runs deste rider nesta pista.",
     noSectors: "Não foi possível dividir esta pista em sectores.",
     circuit: "Os circuitos ainda não se dividem em sectores.",
   },

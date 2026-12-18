@@ -3581,8 +3581,9 @@ export function ImuSessionAnalysis({
                           layout={pointSectorsLayout}
                           // The time cards in a narrow column on the left,
                           // the table taking what is left (by request,
-                          // 2026-12-18).
-                          ownW={{ kpis: 320 }}
+                          // 2026-12-18); 261 px since, the width the owner
+                          // set by hand and asked to keep as the default.
+                          ownW={{ kpis: 261 }}
                           cards={POINT_SECTORS_LAYOUT.ids.map((id) => ({
                             id,
                             node: blocks[id],

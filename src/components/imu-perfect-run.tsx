@@ -2,11 +2,10 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowDown } from "lucide-react";
+import { ArrowDown, ArrowRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useProDict } from "@/components/pro-locale";
 import type { Locale } from "@/lib/i18n";
-import { formatDate } from "@/lib/format";
 import {
   prepareSnapshotSession,
   type SnapshotGate,
@@ -384,8 +383,16 @@ export function PerfectRunView({
   const total = result.sectors.reduce((s, x) => s + x.bestMs, 0);
   const gains = result.gainMs > RUN_TIE_MS;
   const runOrder = [...new Set(result.sectors.map((s) => s.bestRunId))];
+  // This session's run in the app's lime (by request, 2026-12-18), the
+  // others from the palette in order. Only when the session gives a single
+  // run: a circuit's several laps of it keep colours that tell them apart.
+  const ownRuns = runOrder.filter((id) => labels[id]?.sessionId === sessionId);
+  const ownLime = ownRuns.length === 1 ? ownRuns[0] : null;
+  const otherRuns = runOrder.filter((id) => id !== ownLime);
   const colorOf = (id: string) =>
-    RUN_COLORS[runOrder.indexOf(id) % RUN_COLORS.length];
+    id === ownLime
+      ? "#C8F500"
+      : RUN_COLORS[otherRuns.indexOf(id) % RUN_COLORS.length];
   // The recording's name, and on a circuit the lap: "R0037 · Lap #4".
   const shortName = (id: string) => {
     const label = labels[id];
@@ -396,12 +403,9 @@ export function PerfectRunView({
   };
   // The list's second line: the recording and its date — the lap goes up
   // beside the sector's name (by request, 2026-11-12).
-  const runName = (id: string) => {
-    const label = labels[id];
-    if (!label) return "";
-    const date = label.createdAt ? formatDate(label.createdAt, locale) : null;
-    return [label.name, date].filter(Boolean).join(" · ");
-  };
+  // The run's whole name beside the sector's (by request, 2026-12-18);
+  // the line under it with the name and date came off.
+  const runTitle = (id: string) => labels[id]?.name || null;
 
   return (
     <div className="space-y-5 @container">
@@ -467,6 +471,8 @@ export function PerfectRunView({
                 label: `S${i + 1}`,
               }))}
               upright={upright}
+              // A little zoomed out (by request, 2026-12-18).
+              pad={44}
               className={cn(
                 "h-64 w-full",
                 upright && "@3xl:h-full @3xl:min-h-96",
@@ -531,7 +537,6 @@ export function PerfectRunView({
             {result.sectors.map((s, i) => {
               const label = labels[s.bestRunId];
               const fromBest = s.bestRunId === best.id;
-              const name = runName(s.bestRunId);
               const lose =
                 s.potentialMs != null && s.potentialMs > RUN_TIE_MS
                   ? t.potential(seconds(s.potentialMs, locale))
@@ -544,17 +549,55 @@ export function PerfectRunView({
                     style={{ backgroundColor: colorOf(s.bestRunId) }}
                   />
                   <span className="min-w-0 flex-1">
-                    <span className="block text-lg font-semibold">
-                      {label?.lap != null
-                        ? `${t.sector(i + 1)} · ${tracksT.lapNumbered(label.lap)}`
-                        : t.sector(i + 1)}
+                    <span className="block truncate text-lg font-semibold">
+                      {t.sector(i + 1)}
+                      {/* The run in regular weight (2026-12-18). */}
+                      {(() => {
+                        const rest = [
+                          runTitle(s.bestRunId),
+                          label?.lap != null
+                            ? tracksT.lapNumbered(label.lap)
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" - ");
+                        return rest ? (
+                          <span className="font-normal">{` - ${rest}`}</span>
+                        ) : null;
+                      })()}
                     </span>
-                    <span className="block truncate text-xs text-muted-foreground">
-                      {fromBest ? `${name} · ${t.bestRunHere}` : name}
-                    </span>
+                    {/* Under the name only the pills, for this session's run
+                        and the best one (by request, 2026-12-18): the
+                        run's code went up beside the sector's name and the
+                        line with its name and date came off. */}
+                    {(label?.sessionId === sessionId ||
+                      fromBest ||
+                      (label && label.sessionId !== sessionId)) && (
+                      <span className="mt-1 flex items-center gap-1.5 text-xs">
+                        {/* Another recording's sector: say the row opens it
+                            (by request, 2026-12-18). The row itself is the
+                            link, so this is drawn as one, not a second. */}
+                        {label && label.sessionId !== sessionId && (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 font-semibold text-foreground transition-colors group-hover:bg-foreground group-hover:text-background">
+                            {t.goToRun}
+                            <ArrowRight className="size-3" />
+                          </span>
+                        )}
+                        {label?.sessionId === sessionId && (
+                          <span className="inline-flex shrink-0 items-center rounded-full bg-foreground px-2 py-0.5 font-semibold text-background">
+                            {t.thisRunPill}
+                          </span>
+                        )}
+                        {fromBest && (
+                          <span className="inline-flex shrink-0 items-center rounded-full bg-[#C8F500] px-2 py-0.5 font-semibold text-[#101014]">
+                            {t.bestRunPill}
+                          </span>
+                        )}
+                      </span>
+                    )}
                   </span>
                   <span className="text-right">
-                    <span className="block text-base font-semibold tabular-nums">
+                    <span className="block text-lg font-semibold tabular-nums">
                       {seconds(s.bestMs, locale)} s
                     </span>
                     {lose && (
@@ -571,7 +614,7 @@ export function PerfectRunView({
                     <Link
                       href={`/pro/sessoes/${label.sessionId}`}
                       className={cn(
-                        "-mx-2 flex min-h-[92px] items-center gap-3 rounded-md px-2 py-2 transition-colors hover:bg-muted",
+                        "group -mx-2 flex min-h-[92px] items-center gap-3 rounded-md px-2 py-2 transition-colors hover:bg-muted",
                         lit === i && "bg-muted",
                       )}
                     >
