@@ -477,6 +477,8 @@ interface SpeedProfile {
   marks: { ms: number; kmh: number }[];
   /** The cursor's instant, while it is inside the window. */
   nowMs: number | null;
+  /** Moves the cursor from the chart, where the card can. */
+  seek?: CursorSeek;
   /** The speed at the cursor, km/h — the module's figure (by request,
    * 2026-11-25): the three instants are the chart's. */
   nowKmh: number | null;
@@ -547,7 +549,16 @@ function MetricInfo({
 /** Everything the card's figures are computed from: the raw channels, the
  * derived series, and where the cursor is. One object rather than seven
  * positional arguments — the list was growing with each new metric. */
+/** The session's cursor, for a chart that moves it as the events'
+ * timeline does (2026-12-18): the pointer drags it, a press lets a pinned
+ * one go, a double click pins it. */
+interface CursorSeek {
+  locked: boolean;
+  onCursor: (ms: number) => void;
+  onLock: (locked: boolean) => void;
+}
 interface EventContext {
+  seek?: CursorSeek;
   tMs: Float64Array;
   ax: ArrayLike<number>;
   ay: ArrayLike<number>;
@@ -863,6 +874,7 @@ function describeEvent(
                 { ms: momentum.exitMs, kmh: momentum.exitKmh },
               ],
               nowMs: inside ? cursorMs : null,
+              seek: ctx.seek,
               nowKmh: cursorIndex >= 0 ? speed[cursorIndex] : null,
               curveFromMs: event.startMs,
               curveToMs: event.endMs,
@@ -1633,6 +1645,8 @@ export function ImuSessionAnalysis({
   const layout = useCardLayout(layoutEditable, OVERVIEW_LAYOUT);
   // Each tab's own rows (2026-12-16), kept and reset apart.
   const eventsLayout = useCardLayout(layoutEditable, EVENTS_LAYOUT);
+  // The Eventos' map beside all their rows, as the Sectores' (2026-12-18).
+  const eventsSideLayout = useCardLayout(layoutEditable, EVENTS_SIDE_LAYOUT);
   const telemetryLayout = useCardLayout(layoutEditable, TELEMETRY_LAYOUT);
   const pointSectorsLayout = useCardLayout(
     layoutEditable,
@@ -2362,6 +2376,11 @@ export function ImuSessionAnalysis({
     highG: data.highG,
     forwardKnown: data.mounting?.applied ?? false,
     cursorIndex,
+    seek: {
+      locked: cursorLocked,
+      onCursor: setCursorMs,
+      onLock: setCursorLocked,
+    },
   };
   const primaryDesc = primaryEvent
     ? describeEvent(primaryEvent, eventContext, t, locale)
@@ -3357,29 +3376,32 @@ export function ImuSessionAnalysis({
         )}
       </div>
     ),
+    // Floating beside all the tab's rows, as the Telemetria's and the
+    // Sectores' maps do (by request, 2026-12-18).
     map: data.gps ? (
-      <ImuSessionMap
-        gps={data.gps}
-        trackName={timed?.passed[0]?.track.name ?? null}
-        lines={splitsOn ? splitLines : undefined}
-        events={
-          eventsOn
-            ? data.events.filter((event) => activeKinds.has(event.kind))
-            : []
-        }
-        windowMs={win}
-        speedOn={activeSeries.has("speed")}
-        cursorMs={cursorMs}
-        onSeek={(ms) => {
-          if (!cursorLocked) setCursorMs(ms);
-        }}
-        onEventPick={(event) => setCursorMs(eventSpanMs(event)[0])}
-        title={t.map.title}
-        className={cn(
-          "h-[360px] rounded-lg lg:h-auto lg:min-h-[480px]",
-          DARK_CARD_HAIRLINE_SM,
-        )}
-      />
+      <FloatingMapColumn>
+        <ImuSessionMap
+          gps={data.gps}
+          trackName={timed?.passed[0]?.track.name ?? null}
+          lines={splitsOn ? splitLines : undefined}
+          events={
+            eventsOn
+              ? data.events.filter((event) => activeKinds.has(event.kind))
+              : []
+          }
+          windowMs={win}
+          // Always the lime line here (by request, 2026-12-18): the
+          // events' colours are the marks, not the speed's gradient.
+          speedOn={false}
+          cursorMs={cursorMs}
+          onSeek={(ms) => {
+            if (!cursorLocked) setCursorMs(ms);
+          }}
+          onEventPick={(event) => setCursorMs(eventSpanMs(event)[0])}
+          title={t.map.title}
+          className={cn(FLOATING_MAP_CLASS, DARK_CARD_HAIRLINE_SM)}
+        />
+      </FloatingMapColumn>
     ) : null,
     totals: (
       <TabCard title={t.tabs.totals}>
@@ -3436,13 +3458,25 @@ export function ImuSessionAnalysis({
   };
   const eventsView = layoutEditable ? (
     <TabCards
-      layout={eventsLayout}
+      layout={{ ...eventsSideLayout, editing: eventsLayout.editing }}
       ownW={{ map: MAP_DEFAULT_W }}
       cards={[
-        { id: "distribution", node: eventsBlocks.distribution },
-        { id: "reading", node: eventsBlocks.reading, scroll: true },
+        {
+          id: "cards",
+          rowResize: false,
+          bare: true,
+          node: (
+            <TabCards
+              layout={eventsLayout}
+              cards={[
+                { id: "distribution", node: eventsBlocks.distribution },
+                { id: "reading", node: eventsBlocks.reading, scroll: true },
+                { id: "totals", node: eventsBlocks.totals },
+              ]}
+            />
+          ),
+        },
         { id: "map", node: eventsBlocks.map, shown: eventsBlocks.map != null },
-        { id: "totals", node: eventsBlocks.totals },
       ]}
     />
   ) : (
@@ -3605,9 +3639,11 @@ export function ImuSessionAnalysis({
                   onReset={
                     tab === "telemetry"
                       ? () => saveLaneHeights({})
-                      : tab === "sectors" && !sectorsAreLaps
-                        ? () => sectorsSideLayout.reset()
-                        : undefined
+                      : tab === "events"
+                        ? () => eventsSideLayout.reset()
+                        : tab === "sectors" && !sectorsAreLaps
+                          ? () => sectorsSideLayout.reset()
+                          : undefined
                   }
                   layout={
                     tab === "events"
@@ -5748,61 +5784,71 @@ function EventCard({
                   : []),
               ];
               return (
+                // The corner's outline in a column of its own on the right,
+                // the figures, the chart and the three stats on the left
+                // (the Figma, 2026-12-18); the outline under them once the
+                // card is narrow.
                 <div
                   key={metric.label}
-                  className="rounded-[16px] bg-[#18191C] p-4 text-white sm:p-5 dark:bg-white/[0.04] dark:ring-1 dark:ring-white/10 dark:ring-inset"
+                  className="flex flex-col overflow-hidden rounded-[16px] bg-[#18191C] text-white @3xl:flex-row dark:bg-white/[0.04] dark:ring-1 dark:ring-white/10 dark:ring-inset"
                 >
-                  <div className="flex items-center gap-2.5">
-                    {metric.Icon && (
-                      <metric.Icon className="size-4 shrink-0 text-[#C8F500]" />
-                    )}
-                    <p className="min-w-0 flex-1 truncate text-sm">
-                      {t.speedNow}
-                    </p>
-                    {metric.info && (
-                      <MetricInfo
-                        label={metric.label}
-                        info={metric.info}
-                        className="text-white/50 hover:text-white"
-                      />
-                    )}
-                  </div>
-                  <div className="mt-3 flex flex-wrap items-center gap-x-8 gap-y-5">
-                    <div className="shrink-0">
-                      <p className="font-display text-[48px] leading-none font-semibold whitespace-nowrap text-[#C8F500] tabular-nums">
-                        {profile.nowKmh != null
-                          ? Math.round(profile.nowKmh)
-                          : "–"}
-                        <span className="ml-1.5 text-base font-normal">
-                          km/h
-                        </span>
+                  <div className="min-w-0 flex-1 p-4 sm:p-5">
+                    <div className="flex items-center gap-2.5">
+                      {metric.Icon && (
+                        <metric.Icon className="size-4 shrink-0 text-[#C8F500]" />
+                      )}
+                      <p className="min-w-0 flex-1 truncate text-sm">
+                        {t.speedNow}
                       </p>
-                      {profile.duration && (
-                        <p className="mt-2 text-sm text-white/60 tabular-nums">
-                          {words.event.duration} · {profile.duration}
-                        </p>
+                      {metric.info && (
+                        <MetricInfo
+                          label={metric.label}
+                          info={metric.info}
+                          className="text-white/50 hover:text-white"
+                        />
                       )}
                     </div>
-                    {profile.shape && (
+                    <div className="mt-3 flex flex-wrap items-center gap-x-10 gap-y-5 @3xl:gap-x-24">
+                      <div className="shrink-0">
+                        <p className="font-display text-[48px] leading-none font-semibold whitespace-nowrap text-[#C8F500] tabular-nums">
+                          {profile.nowKmh != null
+                            ? Math.round(profile.nowKmh)
+                            : "–"}
+                          <span className="ml-1.5 text-base font-normal">
+                            km/h
+                          </span>
+                        </p>
+                        {profile.duration && (
+                          <p className="mt-2 text-sm text-white/60 tabular-nums">
+                            {words.event.duration} · {profile.duration}
+                          </p>
+                        )}
+                      </div>
+                      <SpeedProfileChart profile={profile} />
+                    </div>
+                    <div className="mt-5 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-white/10 pt-5 @lg:grid-cols-3">
+                      {stats.map((stat) => (
+                        <div key={stat.label} className="min-w-0">
+                          <p className="truncate text-xs text-white/60">
+                            {stat.label}
+                          </p>
+                          <p className="mt-1 text-xl leading-7 font-semibold whitespace-nowrap tabular-nums">
+                            {stat.value}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  {profile.shape && (
+                    // Dotted ground, as the columns the floating maps ride in
+                    // (by request, 2026-12-18), in white on the dark block.
+                    <div className="flex items-center justify-center border-t border-white/10 bg-[radial-gradient(circle,rgb(255_255_255/0.08)_1px,transparent_1.5px)] bg-size-[10px_10px] p-5 @3xl:w-[232px] @3xl:shrink-0 @3xl:border-t-0 @3xl:border-l">
                       <CornerShape
                         shape={profile.shape}
                         nowMs={profile.nowMs}
                       />
-                    )}
-                    <SpeedProfileChart profile={profile} />
-                  </div>
-                  <div className="mt-5 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-white/10 pt-5 @lg:grid-cols-3">
-                    {stats.map((stat) => (
-                      <div key={stat.label} className="min-w-0">
-                        <p className="truncate text-xs text-white/60">
-                          {stat.label}
-                        </p>
-                        <p className="mt-1 text-xl leading-7 font-semibold whitespace-nowrap tabular-nums">
-                          {stat.value}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -5992,9 +6038,11 @@ function CornerShape({
   shape: NonNullable<SpeedProfile["shape"]>;
   nowMs: number | null;
 }) {
-  const BOX = 132;
-  const PAD = 22;
-  const EDGE = 11;
+  // In a column of its own at the block's right (the Figma, 2026-12-18),
+  // as large as the column takes.
+  const BOX = 200;
+  const PAD = 20;
+  const EDGE = 14;
   const { pts, tMs } = shape;
   // Turned so the first few metres point along +x, then y flipped for the
   // screen (north was up, the screen's y runs down).
@@ -6063,9 +6111,8 @@ function CornerShape({
     <svg
       aria-hidden
       viewBox={`0 0 ${BOX} ${BOX}`}
-      // In a small square card of its own (by request, 2026-12-18): the
-      // outline only, on the block's own ground.
-      className="size-[132px] shrink-0 overflow-visible rounded-[14px] ring-1 ring-white/10 ring-inset"
+      // The outline alone on the block's ground, no box of its own.
+      className="size-[160px] shrink-0 overflow-visible @3xl:size-[190px]"
     >
       {[-EDGE, EDGE].map((d) => (
         <path
@@ -6100,26 +6147,19 @@ function CornerShape({
         [sx, sy],
         [fx, fy],
       ].map(([x, y], i) => (
-        <g key={i}>
-          <circle
-            cx={x}
-            cy={y}
-            r={7}
-            fill="#18191C"
-            stroke="white"
-            strokeWidth={1.5}
-          />
-          <circle cx={x} cy={y} r={4} fill="white" />
-        </g>
+        // Solid white ends (the Figma, 2026-12-18).
+        <circle key={i} cx={x} cy={y} r={6} fill="white" />
       ))}
       {now && (
         <path
           d="M5 0L-4 -4.5L-2 0L-4 4.5Z"
-          fill="white"
+          // In the ridden line's lime (by request, 2026-12-18).
+          fill="#C8F500"
           stroke="#18191C"
           strokeWidth={1}
           strokeLinejoin="round"
-          transform={`translate(${now.x.toFixed(1)} ${now.y.toFixed(1)}) rotate(${now.deg.toFixed(1)})`}
+          // Twice the size it was drawn (by request, 2026-12-18).
+          transform={`translate(${now.x.toFixed(1)} ${now.y.toFixed(1)}) rotate(${now.deg.toFixed(1)}) scale(2)`}
         />
       )}
     </svg>
@@ -6135,8 +6175,15 @@ function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
     nowMs,
     curveFromMs,
     curveToMs,
+    seek,
   } = profile;
   const words = useProDict().analysis.card;
+  /** The instant under the pointer, on the chart's own span. */
+  const msAt = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    return fromMs + f * (toMs - fromMs);
+  };
   /** Room under the plot for each instant's name. */
   const CAPTION = 24;
   const H = 132;
@@ -6196,7 +6243,7 @@ function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
     // and the exit, the two the block's figures name. Three fifths of the
     // block on its right; a row of its own once the block is too narrow.
     <div
-      className="relative ml-auto w-full min-w-0 @2xl:w-3/5"
+      className="relative w-full min-w-0 flex-1 basis-[320px]"
       style={{ height: H + CAPTION }}
     >
       {/* The rules: three across the plot and the floor. */}
@@ -6291,6 +6338,47 @@ function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
             left: `${xPct(nowMs)}%`,
             top: TOP - 24,
             height: floor - (TOP - 24),
+          }}
+        />
+      )}
+      {/* The needle under the pointer, as on the events' timeline: it
+          follows the mouse, a press lets a pinned one go, a double click
+          pins it; a finger moves it while down. */}
+      {seek && (
+        <div
+          aria-hidden
+          className="absolute inset-x-0 top-0 z-[4] cursor-crosshair touch-none"
+          style={{ height: H }}
+          onPointerDown={(e) => {
+            if (e.pointerType === "mouse" && e.button !== 0) return;
+            if (seek.locked) seek.onLock(false);
+            seek.onCursor(msAt(e));
+            if (e.pointerType !== "mouse") {
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Without capture the finger still moves it over the chart.
+              }
+            }
+          }}
+          onPointerMove={(e) => {
+            if (e.pointerType !== "mouse" && e.buttons === 0) return;
+            if (!seek.locked) seek.onCursor(msAt(e));
+          }}
+          onDoubleClick={(e) => {
+            seek.onCursor(
+              fromMs +
+                Math.min(
+                  1,
+                  Math.max(
+                    0,
+                    (e.clientX - e.currentTarget.getBoundingClientRect().left) /
+                      e.currentTarget.getBoundingClientRect().width,
+                  ),
+                ) *
+                  (toMs - fromMs),
+            );
+            seek.onLock(true);
           }}
         />
       )}
@@ -6869,13 +6957,14 @@ const tabLayout = (tab: string, defaultRows: LayoutId[][]): LayoutConfig => ({
   widthsKey: `bikit.tab.${tab}.cardWidths`,
   heightsKey: `bikit.tab.${tab}.cardHeights`,
 });
-// The map beside the distribution on the first row (by request,
-// 2026-12-16), the event's card under them.
+// The distribution, the event's card under it, the totals last; the map
+// beside all of them, floating (by request, 2026-12-18).
 const EVENTS_LAYOUT = tabLayout("events", [
-  ["distribution", "map"],
+  ["distribution"],
   ["reading"],
   ["totals"],
 ]);
+const EVENTS_SIDE_LAYOUT = tabLayout("eventsSide", [["cards", "map"]]);
 // The route in a column on the right (by request, 2026-12-17), in the
 // overview's own map style.
 const TELEMETRY_LAYOUT = tabLayout("telemetry", [["telemetry", "map"]]);
