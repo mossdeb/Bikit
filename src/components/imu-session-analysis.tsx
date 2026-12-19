@@ -1747,6 +1747,37 @@ export function ImuSessionAnalysis({
    * request): the reading panel already answers the cursor, and the pills
    * are the opt-in extra for tracing one line closely. */
   const [valuesOn, setValuesOn] = useState(false);
+  /** The Events tab's reading card, scrolled to when an event is picked on
+   * the distribution (by request, 2026-12-18), as an anchor would. */
+  const readingRef = useRef<HTMLDivElement | null>(null);
+  /** The event last picked on the distribution: the page scrolls to ITS
+   * card, which keeps its place in the list (by request, 2026-12-18: a
+   * braking picked inside a corner stays under the corner's card, and the
+   * scroll goes down to it). */
+  const [pickedEvent, setPickedEvent] = useState<object | null>(null);
+  /** The picked event's stretch, for the Events tab's map to frame. */
+  const [mapFocus, setMapFocus] = useState<{
+    fromMs: number;
+    toMs: number;
+  } | null>(null);
+  const pickEvent = (
+    ms: number,
+    event: object | null = null,
+    span: [number, number] = [ms, ms],
+  ) => {
+    setPickedEvent(event);
+    setMapFocus({ fromMs: span[0], toMs: span[1] });
+    setCursorMs(ms);
+    // Two frames: the cards for the new instant are drawn by then.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const root = readingRef.current;
+        const target =
+          root?.querySelector<HTMLElement>("[data-picked-event]") ?? root;
+        target?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }),
+    );
+  };
 
   /** The map column's width on desktop — dragged by the handle on the
    * chart/map edge. The value rides a custom property because the grid only
@@ -2978,6 +3009,7 @@ export function ImuSessionAnalysis({
       {(primaryDesc || !cursorShock) && (
         <EventCard
           title={primaryDesc ? primaryDesc.title : null}
+          picked={primaryEvent != null && primaryEvent === pickedEvent}
           Icon={primaryDesc ? primaryDesc.Icon : EnduroBikeIcon}
           timeMs={tMs[cursorIndex]}
           outsideMs={primaryOffsetMs}
@@ -3029,6 +3061,7 @@ export function ImuSessionAnalysis({
           return (
             <EventCard
               key={i}
+              picked={event === pickedEvent}
               // Phone rhythm only — at `lg` these are grid items and
               // the gap is the grid's.
               className="mt-2 lg:mt-0"
@@ -3306,7 +3339,7 @@ export function ImuSessionAnalysis({
           spans: shocks.map((shock) => ({
             from: shock.timeMs,
             to: shock.timeMs,
-            pick: () => setCursorMs(shock.timeMs),
+            pick: () => pickEvent(shock.timeMs),
           })),
         };
       }
@@ -3327,7 +3360,7 @@ export function ImuSessionAnalysis({
         markClass: markClass[def.kind],
         spans: events.map((event) => {
           const [from, to] = eventSpanMs(event);
-          return { from, to, pick: () => setCursorMs(from) };
+          return { from, to, pick: () => pickEvent(from, event, [from, to]) };
         }),
       };
     });
@@ -3386,7 +3419,10 @@ export function ImuSessionAnalysis({
     reading: (
       // Scrolls inside its card's corners where its height is set by hand
       // (TabCards' `scroll`); the event card's foot sticks to its bottom.
-      <div className="flex min-w-0 flex-col gap-2.5 lg:overflow-y-auto lg:rounded-[22px]">
+      <div
+        ref={readingRef}
+        className="flex min-w-0 scroll-mt-6 flex-col gap-2.5 lg:overflow-y-auto lg:rounded-[22px]"
+      >
         {eventsOn ? (
           eventCards
         ) : (
@@ -3408,6 +3444,8 @@ export function ImuSessionAnalysis({
               : []
           }
           windowMs={win}
+          // Zoomed to the event picked on the distribution.
+          focus={mapFocus}
           // Always the lime line here (by request, 2026-12-18): the
           // events' colours are the marks, not the speed's gradient.
           speedOn={false}
@@ -5629,7 +5667,11 @@ function EventCard({
   metrics,
   className,
   action,
+  picked = false,
 }: {
+  /** The event just picked on the distribution: marked so the page can
+   * scroll to this card. */
+  picked?: boolean;
   /** Null for an instant no event covers: the card drops the headline and
    * promotes the time into its place. */
   title: string | null;
@@ -5716,8 +5758,9 @@ function EventCard({
     // scrolls around the card.
     <div
       ref={cardRef}
+      data-picked-event={picked || undefined}
       className={cn(
-        "@container overflow-clip rounded-[22px] bg-card",
+        "@container scroll-mt-6 overflow-clip rounded-[22px] bg-card",
         DARK_CARD_HAIRLINE,
         // No longer dimmed outside the event (by request, 2026-12-18):
         // the head's "before / after" says it, and a ghost read as a fault.

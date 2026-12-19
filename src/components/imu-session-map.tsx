@@ -380,7 +380,12 @@ export function ImuSessionMap({
   endMarkPx,
   fadeEnds = false,
   followable = false,
+  focus = null,
 }: {
+  /** A stretch to zoom to and centre on: the event picked on the Events
+   * tab's distribution (by request, 2026-12-18). A new object each pick,
+   * so picking the same event twice frames it again. */
+  focus?: { fromMs: number; toMs: number } | null;
   /** Offers a switch that keeps the cursor's mark in the middle of the
    * map as it moves (the telemetry tab, by request, 2026-12-17). */
   followable?: boolean;
@@ -1136,6 +1141,24 @@ export function ImuSessionMap({
       cancelled = true;
     };
   }, [windowMs, speedOn, gps, ready]);
+
+  // The picked event framed: its stretch of track, with room round it,
+  // and never closer than a level that still shows the ground about it.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !focus || !ready) return;
+    void (async () => {
+      const L = (await import("leaflet")).default;
+      const { pts } = trackSlice(gps, focus.fromMs, focus.toMs);
+      if (pts.length === 0) return;
+      framedRef.current = false;
+      map.flyToBounds(L.latLngBounds(pts), {
+        padding: [48, 48],
+        maxZoom: 18,
+        duration: 0.6,
+      });
+    })();
+  }, [focus, gps, ready]);
 
   // Where the receiver had no fix (by request, 2026-11-07, after R0174's
   // first 78 s): before its first fix, after its last, or inside a silence
