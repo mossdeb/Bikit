@@ -601,7 +601,9 @@ export function PerfectRunView({
                       {seconds(s.bestMs, locale)} s
                     </span>
                     {lose && (
-                      <span className="block text-xs text-muted-foreground tabular-nums">
+                      // In a pill (by request, 2026-12-18), in the red the
+                      // app gives time to recover.
+                      <span className="mt-1 inline-flex items-center rounded-full bg-[#E5484D]/12 px-2 py-0.5 text-xs font-semibold text-[#E5484D] tabular-nums">
                         {lose}
                       </span>
                     )}
