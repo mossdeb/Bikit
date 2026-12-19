@@ -167,7 +167,7 @@ export function speedAlong(
   fromMs: number,
   toMs: number,
   steps = 160,
-): { lengthM: number; kmh: number[] } | null {
+): { lengthM: number; kmh: number[]; tMs: number[] } | null {
   const track = prepared.track;
   if (!track || track.tMs.length < 2) return null;
   const d0 = distanceAt(track, fromMs);
@@ -175,8 +175,12 @@ export function speedAlong(
   if (!(d1 > d0)) return null;
   const tImu = prepared.session.channels.tMs;
   const kmh: number[] = [];
+  // Each step's instant on the recording's clock, for the needle to put
+  // the map's mark on (2026-12-18).
+  const tMs: number[] = [];
   for (let k = 0; k <= steps; k++) {
     const t = timeAtDistance(track, d0 + ((d1 - d0) * k) / steps);
+    tMs.push(t);
     if (prepared.speedKmh) {
       kmh.push(prepared.speedKmh[nearestSampleIndex(tImu, t)]);
     } else {
@@ -194,7 +198,7 @@ export function speedAlong(
       kmh.push(b > a ? (dd / ((b - a) / 1000)) * 3.6 : 0);
     }
   }
-  return { lengthM: d1 - d0, kmh };
+  return { lengthM: d1 - d0, kmh, tMs };
 }
 
 /** Where along the sector the run lost the most to the reference: the
@@ -225,7 +229,11 @@ function SpeedCompare({
   currentLabel,
   referenceLabel,
   caption,
+  onNeedle,
 }: {
+  /** Where the needle stands, 0–1 along the sector, or null when it goes:
+   * the page puts the map's mark there (by request, 2026-12-18). */
+  onNeedle?: (along: number | null) => void;
   current: { lengthM: number; kmh: number[] } | null;
   reference: { lengthM: number; kmh: number[] } | null;
   words: Words;
@@ -408,9 +416,18 @@ function SpeedCompare({
           {/* The needle's target: the whole plot, mouse or finger. */}
           <div
             className="absolute inset-0 cursor-crosshair touch-none"
-            onPointerMove={(e) => setNeedle(along(e))}
-            onPointerDown={(e) => setNeedle(along(e))}
-            onPointerLeave={() => setNeedle(null)}
+            onPointerMove={(e) => {
+              setNeedle(along(e));
+              onNeedle?.(along(e));
+            }}
+            onPointerDown={(e) => {
+              setNeedle(along(e));
+              onNeedle?.(along(e));
+            }}
+            onPointerLeave={() => {
+              setNeedle(null);
+              onNeedle?.(null);
+            }}
           />
         </div>
         <div />
@@ -478,7 +495,11 @@ export function PointSectors({
   perfect: PerfectRunState | null;
   /** This run's id in the Perfect Run's pool. */
   currentId: string;
-  renderMap: (fromMs: number, toMs: number) => ReactNode;
+  renderMap: (
+    fromMs: number,
+    toMs: number,
+    cursorMs?: number | null,
+  ) => ReactNode;
   /** When given, the blocks are handed to it to place (the tab's editable
    * rows, 2026-12-16) instead of standing in this component's own column. */
   arrange?: (blocks: Record<string, ReactNode>) => ReactNode;
@@ -556,6 +577,15 @@ export function PointSectors({
     () => speedAlong(prepared, bounds[sel], bounds[sel + 1]),
     [prepared, bounds, sel],
   );
+
+  // The speed chart's needle as an instant of this run, for the map.
+  const [needleMs, setNeedleMs] = useState<number | null>(null);
+  const onNeedle = (f: number | null) =>
+    setNeedleMs(
+      f == null || !curSpeed
+        ? null
+        : curSpeed.tMs[Math.round(f * (curSpeed.tMs.length - 1))],
+    );
   const refRunId = reference?.runIds[sel] ?? null;
   const refSpeed = useMemo(() => {
     if (!ready || !refRunId) return null;
@@ -821,7 +851,7 @@ export function PointSectors({
     ),
     map: (
       <div className="h-[360px] lg:h-auto lg:min-h-[420px]">
-        {renderMap(bounds[sel], bounds[sel + 1])}
+        {renderMap(bounds[sel], bounds[sel + 1], needleMs)}
       </div>
     ),
     detail: (
@@ -881,6 +911,7 @@ export function PointSectors({
         </div>
         <div className="mt-6 sm:mt-8">
           <SpeedCompare
+            onNeedle={onNeedle}
             current={curSpeed}
             reference={refSpeed}
             words={w}
@@ -998,7 +1029,11 @@ export function LapSectors({
    * misses a line; whole recording's clock. */
   laps: (number[] | null)[];
   prepared: SnapshotSession;
-  renderMap: (fromMs: number, toMs: number) => ReactNode;
+  renderMap: (
+    fromMs: number,
+    toMs: number,
+    cursorMs?: number | null,
+  ) => ReactNode;
   /** When given, the blocks are handed to it to place (the tab's editable
    * rows, 2026-12-16) instead of standing in this component's own column. */
   arrange?: (blocks: Record<string, ReactNode>) => ReactNode;
@@ -1076,6 +1111,15 @@ export function LapSectors({
         : null,
     [prepared, selRow, sel.sector],
   );
+
+  // The speed chart's needle as an instant of this run, for the map.
+  const [needleMs, setNeedleMs] = useState<number | null>(null);
+  const onNeedle = (f: number | null) =>
+    setNeedleMs(
+      f == null || !curSpeed
+        ? null
+        : curSpeed.tMs[Math.round(f * (curSpeed.tMs.length - 1))],
+    );
   const refSpeed = useMemo(
     () =>
       refRow && refRow !== selRow
@@ -1281,7 +1325,11 @@ export function LapSectors({
     ),
     map: (
       <div className="h-[360px] lg:h-auto lg:min-h-[420px]">
-        {renderMap(selRow.bounds[sel.sector], selRow.bounds[sel.sector + 1])}
+        {renderMap(
+          selRow.bounds[sel.sector],
+          selRow.bounds[sel.sector + 1],
+          needleMs,
+        )}
       </div>
     ),
     trend: (
@@ -1449,6 +1497,7 @@ export function LapSectors({
         </div>
         <div className="mt-6 sm:mt-8">
           <SpeedCompare
+            onNeedle={onNeedle}
             current={curSpeed}
             reference={refSpeed}
             words={w}

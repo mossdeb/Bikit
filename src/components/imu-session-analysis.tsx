@@ -3551,7 +3551,11 @@ export function ImuSessionAnalysis({
   // cursor read the trimmed one.
   const sectorShift = trim?.startMs ?? 0;
   // Floating in its column as the Telemetria's (by request, 2026-12-18).
-  const renderSectorMap = (from: number, to: number) =>
+  const renderSectorMap = (
+    from: number,
+    to: number,
+    needleMs: number | null = null,
+  ) =>
     data.gps ? (
       <FloatingMapColumn>
         <ImuSessionMap
@@ -3561,7 +3565,9 @@ export function ImuSessionAnalysis({
           events={[]}
           windowMs={[from - sectorShift, to - sectorShift]}
           speedOn={false}
-          cursorMs={null}
+          // The speed chart's needle, on the ground (by request,
+          // 2026-12-18).
+          cursorMs={needleMs != null ? needleMs - sectorShift : null}
           onSeek={() => {}}
           title={t.map.title}
           className={cn(FLOATING_MAP_CLASS, DARK_CARD_HAIRLINE_SM)}
