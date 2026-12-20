@@ -768,7 +768,7 @@ export function PointSectors({
           <table className="w-full text-sm tabular-nums sm:text-base">
             <thead>
               <tr className="border-b border-border text-left text-sm text-muted-foreground">
-                <th className="pb-3 font-normal">{w.sector}</th>
+                <th className="pb-3 pl-4 font-normal">{w.sector}</th>
                 <th className="pb-3 text-right font-normal">{w.current}</th>
                 <th className="pb-3 text-right font-normal">
                   {reference?.label ?? "—"}
@@ -787,7 +787,16 @@ export function PointSectors({
                     onClick={() => setPicked(i)}
                     className="cursor-pointer border-b border-border transition-colors hover:bg-muted/50"
                   >
-                    <td className="py-3 sm:py-5">
+                    <td className="relative py-3 pl-4 sm:py-5">
+                      {/* The lime mark at the head of a best sector, as
+                          the overview's sector list has (by request,
+                          2026-12-20). */}
+                      {d != null && d <= 0 && (
+                        <span
+                          aria-hidden
+                          className="absolute inset-y-0 left-0 w-1 bg-[#C8F500]"
+                        />
+                      )}
                       <span className="flex items-center gap-4 font-medium">
                         <SectorBadge n={String(i + 1)} on={i === sel} />
                         <span className="hidden sm:inline">

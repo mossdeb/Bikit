@@ -58,10 +58,7 @@ import {
 import { loadImuSession, useImuSession } from "@/lib/imu/use-imu-session";
 import type { ImuSessionTrim } from "@/lib/imu/trim";
 import { lowerBoundIndex, upperBoundIndex } from "@/lib/imu/downsample";
-import {
-  ImuSessionLaps,
-  ImuSessionSplits,
-} from "@/components/imu-session-laps";
+import { ImuSessionLaps } from "@/components/imu-session-laps";
 import { ImuSessionTrimDialog } from "@/components/imu-session-trim";
 import { isLapTrack, lapMarks, type TimedRun } from "@/lib/imu/timed-track";
 import { runTrackId } from "@/lib/imu/track-candidates";
@@ -1641,13 +1638,6 @@ export function ImuSessionAnalysis({
       sectorBoundaries(timed.prepared, splitGates, run),
     );
   }, [timed, pointRuns, splitGates]);
-  const pointBests =
-    perfect?.status === "ready" &&
-    splitGates &&
-    perfect.trackId === splitTrack?.track.id &&
-    perfect.result.sectors.length === splitGates.length + 1
-      ? perfect.result.sectors.map((s) => s.bestMs)
-      : null;
   // The track popup under the ranking, held here so the laps card's "View
   // larger" opens it on the laps tab (by request, 2026-11-12).
   const [trackPopup, setTrackPopup] = useState<false | TrackDialogTab>(false);
@@ -2931,7 +2921,9 @@ export function ImuSessionAnalysis({
   // under it, so switching one off is scrolling saved.
   // The laps card, or on a start-to-finish track its sectors card: the same
   // column and the same switch, named for what it shows.
-  const lapsShown = (circuitRuns != null || pointRuns != null) && lapsOn;
+  // A circuit's laps only: a start-to-finish track's sectors left the
+  // overview (2026-12-20).
+  const lapsShown = circuitRuns != null && lapsOn;
   // Each card of the row, as is on the page; in the test copy, inside a
   // draggable place that gives it its width, its row and its order.
   // The reading's two cards stand only once the cursor is on the plot.
@@ -3000,13 +2992,16 @@ export function ImuSessionAnalysis({
 
   // The reading cards for the cursor's instant — the overview's reading
   // panel and the events tab show the same ones.
-  const eventCards = (
+  /** The cards for the cursor's instant. `generic`: the plain "time and
+   * G" card where no event covers the instant — off on the Events tab (by
+   * request, 2026-12-20), where only events have a card. */
+  const renderEventCards = (generic = true) => (
     <>
       {/* The instant's own card only when it is not a
                             high-g shock's (by request, 2026-09-28): on a
                             shock the plain "time and G" card said nothing the
                             shock's card below does not. */}
-      {(primaryDesc || !cursorShock) && (
+      {(primaryDesc || (generic && !cursorShock)) && (
         <EventCard
           title={primaryDesc ? primaryDesc.title : null}
           picked={primaryEvent != null && primaryEvent === pickedEvent}
@@ -3424,7 +3419,7 @@ export function ImuSessionAnalysis({
         className="flex min-w-0 scroll-mt-6 flex-col gap-2.5 lg:overflow-y-auto lg:rounded-[22px]"
       >
         {eventsOn ? (
-          eventCards
+          renderEventCards(false)
         ) : (
           <ReadingPlaceholder>{t.menus.eventsHidden}</ReadingPlaceholder>
         )}
@@ -4116,27 +4111,8 @@ export function ImuSessionAnalysis({
                     )}
                   />,
                 )}
-              {/* A start-to-finish track's sectors, in the laps card's place. */}
-              {pointRuns &&
-                pointSectors &&
-                lapsOn &&
-                slot(
-                  "laps",
-                  <ImuSessionSplits
-                    runs={pointRuns}
-                    sectors={pointSectors}
-                    bests={pointBests}
-                    // Always there (by request, 2026-11-12): the popup on its
-                    // "Sectors" tab, which every track with sector lines has.
-                    onExpand={() => setTrackPopup("laps")}
-                    trimStartMs={trim?.startMs ?? 0}
-                    onPick={setWindowMs}
-                    className={cn(
-                      "order-3 mt-4 flex min-w-0 sm:rounded-lg sm:bg-card lg:order-1 lg:mt-0",
-                      DARK_CARD_HAIRLINE_SM,
-                    )}
-                  />,
-                )}
+              {/* A start-to-finish track's sectors came off the overview (by
+                  request, 2026-12-20): the Sectores tab holds them. */}
 
               {/* The instant dashboard — the same cursor, read as instruments. A
             card of its own beside the chart on desktop, a stacked section
@@ -4778,7 +4754,7 @@ export function ImuSessionAnalysis({
                           {eventsOn &&
                             // A fragment because the switch guards two things — the
                             // headline card and whatever else covers the same instant.
-                            eventCards}
+                            renderEventCards()}
                         </div>
 
                         {/* The handle on the halves' shared edge — the chart/map
@@ -7956,11 +7932,15 @@ function TabCards({
           hidden={!shown.has(card.id)}
           rowResize={card.rowResize}
           bare={card.bare}
-          className={
-            card.scroll && layout.heightOf(card.id) != null
-              ? "lg:[&>:first-child]:h-0 lg:[&>:first-child]:min-h-0 lg:[&>:first-child]:basis-0"
-              : undefined
-          }
+          className={cn(
+            card.scroll &&
+              layout.heightOf(card.id) != null &&
+              "lg:[&>:first-child]:h-0 lg:[&>:first-child]:min-h-0 lg:[&>:first-child]:basis-0",
+            // Stacked, the map comes first whatever the rows say (by
+            // request, 2026-12-20): the cards below it scroll to their
+            // event, and the map above is where it is drawn.
+            card.id === "map" && "max-lg:order-first!",
+          )}
         >
           {card.node}
         </LayoutSlot>
