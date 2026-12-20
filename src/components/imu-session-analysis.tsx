@@ -1684,8 +1684,8 @@ export function ImuSessionAnalysis({
   const splitsOn = lapsOn;
   // The sectors drawn on the plot — the lines, their numbers and the times
   // above — shown or hidden from the plot's own foot (by request,
-  // 2026-12-20). On by default.
-  const [plotSectorsOn, setPlotSectorsOn] = useState(true);
+  // 2026-12-20). Off by default (by request, the same day).
+  const [plotSectorsOn, setPlotSectorsOn] = useState(false);
   const setLapsOn = (next: (on: boolean) => boolean) =>
     setLapsChoice(next(lapsOn));
   /** The event kinds drawn on the plot and read in the panel. "Mostrar
