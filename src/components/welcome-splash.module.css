@@ -1,0 +1,344 @@
+/*
+ * The welcome after a sign-in, in three beats over 2.4 s: the mark turns
+ * into place and locks; it fades; the greeting takes its place — "Welcome"
+ * the first time, "Welcome back" after — and the ground lifts off the page
+ * that has been loading under it.
+ *
+ * One timeline, in percentages of --splash-duration (ms at 2.4 s):
+ *   0–14 %    the mark fades in, 90 % → 100 %, already turning   (0–330)
+ *   0–45 %    the glyph turns half round to rest inside the still tile,
+ *             overshooting by a hair and settling                 (0–1080)
+ *   4–37 %    the glyph's two halves close in from opposite corners
+ *   37 %      they lock: the tile gives under the click and a lime ring
+ *             leaves it                                           (900)
+ *   45–52 %   it holds, still                                     (–1250)
+ *   52–64 %   the mark fades, receding a touch                    (–1540)
+ *   62–76 %   the greeting rises into its place                   (1490–1820)
+ *   86–100 %  the ground fades, greeting and all                  (2060–2400)
+ *
+ * Only transform and opacity move (visibility flips once, at the end, so a
+ * splash whose script never ran still lets the page through). Lengths inside
+ * the SVG are in its own units.
+ */
+
+.root {
+  --splash-duration: 2400ms;
+  --splash-accent: #c8f500;
+  --splash-ink: #101014;
+  --splash-size: clamp(52px, 13vmin, 80px);
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  background: var(--background);
+  animation: rootOut var(--splash-duration) linear both;
+}
+
+@keyframes rootOut {
+  0%,
+  86% {
+    opacity: 1;
+    visibility: visible;
+  }
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+/* The SVG's box is larger than the tile (room for the ring and the turn's
+ * corners), so its size is the tile's times 162 / 102. */
+.mark {
+  width: calc(var(--splash-size) * 162 / 102);
+  height: calc(var(--splash-size) * 162 / 102);
+  animation: markInOut var(--splash-duration) both;
+  will-change: transform, opacity;
+}
+
+/* The mark and the greeting share the centre, one after the other: the
+ * greeting is laid over the mark's box rather than beside it. */
+.stage {
+  display: grid;
+  place-items: center;
+}
+.stage > * {
+  grid-area: 1 / 1;
+}
+.greeting {
+  width: max-content;
+}
+.greetingText {
+  display: block;
+  font-family: var(--font-display, inherit);
+  font-size: clamp(22px, 3.4vmin, 30px);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  color: var(--foreground);
+  animation: greetIn var(--splash-duration) both;
+  will-change: transform, opacity;
+}
+
+@keyframes greetIn {
+  0%,
+  62% {
+    opacity: 0;
+    transform: translateY(8px);
+    animation-timing-function: cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  76%,
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* Every moving part inside the SVG turns and scales about the tile's
+ * centre. */
+.part {
+  transform-box: view-box;
+  transform-origin: 51px 51px;
+  will-change: transform, opacity;
+}
+
+/* The mark's own inks, as LogoMark draws it: the tile in the theme's ink,
+ * the glyph cut out of it in the opposite one. */
+.tile {
+  fill: var(--splash-ink);
+}
+.cut {
+  fill: #fff;
+}
+:global(.dark) .tile {
+  fill: var(--foreground);
+}
+:global(.dark) .cut {
+  fill: var(--splash-ink);
+}
+
+.ring {
+  fill: none;
+  stroke: var(--splash-accent);
+}
+
+.spin {
+  animation: spin var(--splash-duration) both;
+}
+/* Two faint copies of the glyph a beat behind it: the eye reads them as
+ * the blur of a fast thing, without a blur filter. Gone before it lands.
+ * Everything inside a copy runs --lag late, halves included, so the copy
+ * is the same glyph at an earlier moment. */
+.echo {
+  animation:
+    spin var(--splash-duration) both,
+    echoFade var(--splash-duration) both;
+  animation-delay: var(--lag);
+}
+.echo .lockTop,
+.echo .lockBottom {
+  animation-delay: var(--lag);
+}
+.echo1 {
+  --echo: 0.22;
+  --lag: 45ms;
+}
+.echo2 {
+  --echo: 0.1;
+  --lag: 90ms;
+}
+.thump {
+  animation: thump var(--splash-duration) both;
+}
+.lockTop {
+  animation: lockTop var(--splash-duration) both;
+}
+.lockBottom {
+  animation: lockBottom var(--splash-duration) both;
+}
+.lockRing {
+  animation: lockRing var(--splash-duration) both;
+}
+
+@keyframes markInOut {
+  0% {
+    opacity: 0;
+    transform: scale(0.9);
+    animation-timing-function: cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  14% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  52% {
+    opacity: 1;
+    transform: scale(1);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.7, 0.6);
+  }
+  64%,
+  100% {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+/* Half a turn: the glyph's halves are each other's 180° turn, so the
+ * glyph turned half round is the same drawing and the spin lands where it
+ * began. Fast at first, then a long deceleration home, a 2.5° overshoot
+ * and the settle. */
+@keyframes spin {
+  0% {
+    transform: rotate(-180deg);
+    animation-timing-function: cubic-bezier(0.12, 0.75, 0.2, 1);
+  }
+  34.5% {
+    transform: rotate(2.5deg);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  40.5% {
+    transform: rotate(-0.6deg);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  45%,
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes echoFade {
+  0% {
+    opacity: 0;
+  }
+  7.5% {
+    opacity: var(--echo);
+  }
+  19.5% {
+    opacity: var(--echo);
+  }
+  30%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* The halves travel along the tile's diagonal, accelerating into each
+ * other, and meet a touch past home — the click — before resting. */
+@keyframes lockTop {
+  0%,
+  4.5% {
+    transform: translate(-5px, -5px);
+    animation-timing-function: cubic-bezier(0.55, 0, 0.75, 0.3);
+  }
+  37.5% {
+    transform: translate(0.5px, 0.5px);
+    animation-timing-function: cubic-bezier(0.25, 0, 0.3, 1);
+  }
+  42%,
+  100% {
+    transform: translate(0, 0);
+  }
+}
+@keyframes lockBottom {
+  0%,
+  4.5% {
+    transform: translate(5px, 5px);
+    animation-timing-function: cubic-bezier(0.55, 0, 0.75, 0.3);
+  }
+  37.5% {
+    transform: translate(-0.5px, -0.5px);
+    animation-timing-function: cubic-bezier(0.25, 0, 0.3, 1);
+  }
+  42%,
+  100% {
+    transform: translate(0, 0);
+  }
+}
+
+/* The tile gives under the click — 3 % in, and back. */
+@keyframes thump {
+  0%,
+  36.75% {
+    transform: scale(1);
+    animation-timing-function: cubic-bezier(0.3, 0, 0.4, 1);
+  }
+  39.75% {
+    transform: scale(0.97);
+    animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1);
+  }
+  48%,
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes lockRing {
+  0%,
+  36.75% {
+    opacity: 0;
+    transform: scale(1);
+  }
+  38.25% {
+    opacity: 0.95;
+    transform: scale(1.01);
+    animation-timing-function: cubic-bezier(0.1, 0.7, 0.25, 1);
+  }
+  60%,
+  100% {
+    opacity: 0;
+    transform: scale(1.34);
+  }
+}
+
+/* ── Reduced motion: nothing turns or travels. The same three beats as
+ * plain fades — the mark, then the greeting — over 2 s; the ring and the
+ * echoes stay out of it. ─────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .root {
+    --splash-duration: 2000ms;
+  }
+  .mark {
+    animation-name: markFade;
+  }
+  .greetingText {
+    animation-name: greetFade;
+  }
+  .part {
+    animation: none !important;
+    transform: none !important;
+  }
+  .accent {
+    display: none;
+  }
+}
+
+@keyframes markFade {
+  0% {
+    opacity: 0;
+  }
+  15%,
+  38% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes greetFade {
+  0%,
+  52% {
+    opacity: 0;
+  }
+  66%,
+  100% {
+    opacity: 1;
+  }
+}

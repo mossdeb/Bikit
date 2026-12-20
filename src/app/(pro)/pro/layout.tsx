@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getDictionary, localeFromMetadata } from "@/lib/i18n";
@@ -17,6 +18,8 @@ import { ActivityRecorder } from "@/components/activity-recorder";
 import { PrivacyNoticeBanner } from "@/components/privacy-notice-banner";
 import { PRIVACY_NOTICE_ID, PRIVACY_NOTICE_TEXT } from "@/lib/privacy-notice";
 import { ProLocaleProvider } from "@/components/pro-locale";
+import { WelcomeOnSignIn } from "@/components/welcome-splash";
+import { WELCOME_COOKIE, welcomeKindFromCookie } from "@/lib/welcome";
 
 /**
  * Bikit Pro's shell (2026-09-23): the same account as the app, a
@@ -59,6 +62,11 @@ export default async function ProLayout({
     .maybeSingle();
 
   const admin = isAdmin(user.email as string | undefined);
+  // A sign-in just happened: the welcome plays over the page, once
+  // (src/lib/welcome.ts).
+  const welcome = welcomeKindFromCookie(
+    (await cookies()).get(WELCOME_COOKIE)?.value,
+  );
   return (
     <ProLocaleProvider locale={locale}>
       {/* The Admin view's switch and the bits it shows (2026-11-23). */}
@@ -96,6 +104,7 @@ export default async function ProLayout({
           <ProMobileNav />
         </div>
         <Toaster />
+        <WelcomeOnSignIn kind={welcome} />
       </ToastProvider>
       </AdminUiProvider>
     </ProLocaleProvider>

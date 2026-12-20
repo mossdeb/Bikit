@@ -4,6 +4,12 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { cookies, headers } from "next/headers";
 import { NOTICE_COOKIE, NOTICE_COOKIE_OPTIONS } from "@/lib/notice";
+import {
+  WELCOME_COOKIE,
+  WELCOME_COOKIE_OPTIONS,
+  welcomeKindFor,
+} from "@/lib/welcome";
+import type { User } from "@supabase/supabase-js";
 import { claimActiveSession } from "@/lib/active-session";
 import { noticeIsDue } from "@/lib/notice-due";
 import { type EmailOtpType } from "@supabase/supabase-js";
@@ -18,12 +24,26 @@ async function armNotice(supabase: Awaited<ReturnType<typeof createClient>>) {
   else jar.delete(NOTICE_COOKIE);
 }
 
+/** The welcome animation, owed to every sign-in that succeeds, with its
+ * greeting: "Welcome" the first time, "Welcome back" after
+ * (src/lib/welcome.ts). */
+async function armWelcome(user: User | null | undefined) {
+  (await cookies()).set(
+    WELCOME_COOKIE,
+    welcomeKindFor(user),
+    WELCOME_COOKIE_OPTIONS,
+  );
+}
+
 export async function login(formData: FormData) {
   const supabase = await createClient();
   const email = formData.get("email") as string;
   const password = formData.get("password") as string;
 
-  const { error } = await supabase.auth.signInWithPassword({ email, password });
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email,
+    password,
+  });
   if (error) {
     redirect(`/login?error=${encodeURIComponent(error.message)}`);
   }
@@ -31,6 +51,7 @@ export async function login(formData: FormData) {
   // One session per account: this one, the others ended.
   await claimActiveSession(supabase);
   await armNotice(supabase);
+  await armWelcome(data.user);
   revalidatePath("/", "layout");
   redirect("/");
 }
@@ -56,7 +77,9 @@ export async function signup(formData: FormData) {
 export async function logout() {
   const supabase = await createClient();
   await supabase.auth.signOut();
-  (await cookies()).delete(NOTICE_COOKIE);
+  const jar = await cookies();
+  jar.delete(NOTICE_COOKIE);
+  jar.delete(WELCOME_COOKIE);
   revalidatePath("/", "layout");
   redirect("/login");
 }
@@ -95,13 +118,14 @@ export async function confirmEmail(formData: FormData) {
   const type = formData.get("type") as EmailOtpType;
   const next = (formData.get("next") as string) || "/";
 
-  const { error } = await supabase.auth.verifyOtp({ type, token_hash });
+  const { data, error } = await supabase.auth.verifyOtp({ type, token_hash });
   if (error) {
     redirect("/login?error=confirmation-failed");
   }
 
   await claimActiveSession(supabase);
   await armNotice(supabase);
+  await armWelcome(data.user);
   revalidatePath("/", "layout");
   redirect(next);
 }
