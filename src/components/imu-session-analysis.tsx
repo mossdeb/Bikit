@@ -3926,7 +3926,9 @@ export function ImuSessionAnalysis({
                   <div className="order-0 @container h-full">
                     <div
                       className={cn(
-                        "grid h-full auto-rows-fr grid-cols-1 gap-3 sm:gap-6 @sm:grid-cols-2 @2xl:grid-cols-4",
+                        // 1, 2, 3, 4 and then the whole row (by request, 2026-12-20:
+                        // a step of three between two and four).
+                        "grid h-full auto-rows-fr grid-cols-1 gap-3 sm:gap-6 @sm:grid-cols-2 @lg:grid-cols-3 @3xl:grid-cols-4",
                         summary.maxSpeedKmh != null
                           ? "@6xl:grid-cols-7"
                           : "@5xl:grid-cols-6",
@@ -7054,12 +7056,21 @@ const CARD_IDS: CardId[] = [
  * then the reading's two halves — metrics and events, cards of their own. */
 // The laps or sectors card on the row under the plot (by request,
 // 2026-12-16), the rider, the plot and the map above.
+// The owner's arrangement made the default (by request, 2026-12-20): the
+// highlights on top, Rider, plot and map, then the times beside the
+// event's card, and the metrics across the foot.
 const DEFAULT_CARD_ROWS: CardId[][] = [
-  // The highlights on a row of their own on top (2026-12-20).
   ["kpis"],
   ["rider", "chart", "map"],
-  ["laps", "metrics", "events"],
+  ["laps", "events"],
+  ["metrics"],
 ];
+/** …with the times and the event's card at 500 : 736, as set on a
+ * 1258 px line; on another line the row scales them alike. */
+const DEFAULT_CARD_WIDTHS: Partial<Record<CardId, number>> = {
+  laps: 500,
+  events: 736,
+};
 /** The rows, each a list of cards left to right (2026-11-12: it had been
  * one order the browser wrapped as it could, so a card could not be put
  * on the line wanted). */
@@ -7090,10 +7101,13 @@ interface LayoutConfig {
   rowsKey: string;
   widthsKey: string;
   heightsKey: string;
+  /** Widths, px, until the rider sets any. */
+  defaultWidths?: Partial<Record<LayoutId, number>>;
 }
 const OVERVIEW_LAYOUT: LayoutConfig = {
   ids: CARD_IDS,
   defaultRows: DEFAULT_CARD_ROWS,
+  defaultWidths: DEFAULT_CARD_WIDTHS,
   rowsKey: CARD_ROWS_KEY,
   widthsKey: CARD_WIDTHS_KEY,
   heightsKey: CARD_HEIGHTS_KEY,
@@ -7382,8 +7396,12 @@ function useCardLayout(enabled: boolean, config: LayoutConfig) {
   );
   const order = useMemo(() => rows.flat(), [rows]);
   const widths = useMemo(
-    () => localWidths ?? parseWidths(widthsRaw, config.ids),
-    [localWidths, widthsRaw, config.ids],
+    () =>
+      localWidths ??
+      (widthsRaw === "" && config.defaultWidths
+        ? config.defaultWidths
+        : parseWidths(widthsRaw, config.ids)),
+    [localWidths, widthsRaw, config.ids, config.defaultWidths],
   );
   // The widths while a gap is being dragged — the two cards beside it,
   // drawn live, saved on release.
@@ -7513,7 +7531,7 @@ function useCardLayout(enabled: boolean, config: LayoutConfig) {
     },
     reset: () => {
       save(config.defaultRows);
-      saveWidths({});
+      saveWidths(config.defaultWidths ?? {});
       saveHeights({});
     },
   };
