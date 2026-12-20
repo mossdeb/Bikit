@@ -24,11 +24,14 @@ import {
   ChevronLeft,
   ChevronRight,
   Flag,
+  GitCompareArrows,
+  Table2,
   Timer,
   Trophy,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DARK_CARD_HAIRLINE } from "@/lib/card-styles";
 import {
   Popover,
@@ -487,6 +490,7 @@ export function PointSectors({
   currentId,
   renderMap,
   arrange,
+  runsTable,
 }: {
   /** This run's crossings: the start, each split, the finish (whole
    * recording's clock). */
@@ -503,8 +507,14 @@ export function PointSectors({
   /** When given, the blocks are handed to it to place (the tab's editable
    * rows, 2026-12-16) instead of standing in this component's own column. */
   arrange?: (blocks: Record<string, ReactNode>) => ReactNode;
+  /** Every run's time in each sector (the track dialog's Sectores table):
+   * when given, a switch at the card's head shows it in place of the
+   * comparison (by request, 2026-12-20). */
+  runsTable?: ReactNode;
 }) {
   const w = useProDict().analysis.sectorsTab;
+  const [view, setView] = useState<"compare" | "runs">("compare");
+  const compareView = view === "compare" || runsTable == null;
   const locale = useProLocale();
   const [picked, setPicked] = useState(0);
   const [choice, setChoice] = useState<RefChoice>({ kind: "perfect" });
@@ -660,201 +670,251 @@ export function PointSectors({
       >
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="font-display text-xl font-semibold">{w.byS}</h2>
-          {ready && (
-            <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
-              <span className="text-sm text-muted-foreground">
-                {w.compareWith}
-              </span>
-              <Popover open={menuOpen} onOpenChange={setMenuOpen}>
-                <PopoverTrigger className="flex h-9 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2.5 rounded-full border border-border bg-card pr-3.5 pl-4 text-base font-medium transition-colors hover:bg-muted sm:w-[240px] sm:flex-none">
-                  <span className="truncate">
-                    {reference?.label ?? w.perfectRun}
-                  </span>
-                  <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
-                </PopoverTrigger>
-                <PopoverContent
-                  align="end"
-                  className="max-h-[var(--available-height)] w-[min(20rem,var(--available-width))] overflow-y-auto p-1.5"
+          {runsTable != null && (
+            // The track dialog's pill tabs, smaller.
+            <Tabs
+              value={view}
+              onValueChange={(v) => setView(v as "compare" | "runs")}
+              className="w-full shrink-0 gap-0 sm:ml-auto sm:w-auto"
+            >
+              <TabsList variant="pill" className="w-full border border-border">
+                <TabsTrigger
+                  value="compare"
+                  className="flex-1 gap-2 px-4 py-2.5 text-sm"
                 >
-                  {(
-                    [
-                      {
-                        c: { kind: "perfect" },
-                        title: w.perfectRun,
-                        sub: w.perfectNote,
-                      },
-                      {
-                        c: { kind: "best" },
-                        title: w.bestRun,
-                        sub: formatDurationMillis(
-                          ready.result.bestActual.durationMs,
-                        ),
-                      },
-                      ...(previous
-                        ? [
-                            {
-                              c: { kind: "previous" },
-                              title: w.previousRun,
-                              sub: formatDurationMillis(previous.durationMs),
-                            },
-                          ]
-                        : []),
-                    ] as { c: RefChoice; title: string; sub: string }[]
-                  ).map((o) => (
-                    <MenuRow
-                      key={o.c.kind}
-                      on={choice.kind === o.c.kind}
-                      title={o.title}
-                      sub={o.sub}
-                      onClick={() => {
-                        setChoice(o.c);
-                        setMenuOpen(false);
-                      }}
-                    />
-                  ))}
-                  {others.length > 0 && (
-                    <p className="px-2.5 pt-2.5 pb-1 text-xs font-medium text-muted-foreground">
-                      {w.otherRun}
-                    </p>
-                  )}
-                  {others.map((r) => (
-                    <MenuRow
-                      key={r.id}
-                      on={choice.kind === "run" && choice.id === r.id}
-                      title={runName(ready.labels[r.id], locale)}
-                      sub={formatDurationMillis(r.durationMs)}
-                      onClick={() => {
-                        setChoice({ kind: "run", id: r.id });
-                        setMenuOpen(false);
-                      }}
-                    />
-                  ))}
-                </PopoverContent>
-              </Popover>
-            </div>
+                  <GitCompareArrows aria-hidden className="size-4" />
+                  {w.viewCompare}
+                </TabsTrigger>
+                <TabsTrigger
+                  value="runs"
+                  className="flex-1 gap-2 px-4 py-2.5 text-sm"
+                >
+                  <Table2 aria-hidden className="size-4" />
+                  {w.viewRuns}
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
           )}
         </div>
 
-        {/* The sector picker. */}
-        {/* Every pill the same width (by request, 2026-12-18). They had been
+        {compareView ? (
+          <>
+            {/* The sector picker. */}
+            {/* Every pill the same width (by request, 2026-12-18). They had been
             as wide as the run took in each sector (the Figma, 2026-12-16),
             and a run that stopped in one blew it up; by the sectors' length
             in metres would be the better proportion, if it comes back. */}
-        <div
-          className="mt-5 grid gap-2 sm:mt-6"
-          style={{
-            gridTemplateColumns: `repeat(${currentMs.length}, minmax(44px, 1fr))`,
-          }}
-        >
-          {currentMs.map((_, i) => (
-            <button
-              key={i}
-              type="button"
-              onClick={() => setPicked(i)}
-              aria-pressed={i === sel}
-              className={cn(
-                "h-11 min-w-0 cursor-pointer rounded-[12px] px-3 text-left text-sm font-medium transition-colors sm:px-4 sm:text-base",
-                i === sel
-                  ? "bg-foreground text-background"
-                  : "bg-muted hover:bg-muted/70",
-              )}
+            <div
+              className="mt-5 grid gap-2 sm:mt-6"
+              style={{
+                gridTemplateColumns: `repeat(${currentMs.length}, minmax(44px, 1fr))`,
+              }}
             >
-              S{i + 1}
-            </button>
-          ))}
-        </div>
+              {currentMs.map((_, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => setPicked(i)}
+                  aria-pressed={i === sel}
+                  className={cn(
+                    "h-11 min-w-0 cursor-pointer rounded-[12px] px-3 text-left text-sm font-medium transition-colors sm:px-4 sm:text-base",
+                    i === sel
+                      ? "bg-foreground text-background"
+                      : "bg-muted hover:bg-muted/70",
+                  )}
+                >
+                  S{i + 1}
+                </button>
+              ))}
+            </div>
 
-        <div className="mt-5 overflow-x-auto sm:mt-6">
-          <table className="w-full text-sm tabular-nums sm:text-base">
-            <thead>
-              <tr className="border-b border-border text-left text-sm text-muted-foreground">
-                <th className="pb-3 pl-4 font-normal">{w.sector}</th>
-                <th className="pb-3 text-right font-normal">{w.current}</th>
-                <th className="pb-3 text-right font-normal">
-                  {reference?.label ?? "—"}
-                </th>
-                <th className="pb-3 text-right font-normal sm:w-[160px]">
-                  {w.potentialCol} ↓
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {currentMs.map((ms, i) => {
-                const d = deltas?.[i] ?? null;
-                return (
-                  <tr
-                    key={i}
-                    onClick={() => setPicked(i)}
-                    className="cursor-pointer border-b border-border transition-colors hover:bg-muted/50"
-                  >
-                    <td className="relative py-3 pl-4 sm:py-5">
-                      {/* The lime mark at the head of a best sector, as
+            <div className="mt-5 overflow-x-auto sm:mt-6">
+              <table className="w-full text-sm tabular-nums sm:text-base">
+                <thead>
+                  {/* Ink, medium, as the time cards' labels (by request, 2026-12-20). */}
+                  <tr className="border-b border-border text-left text-sm font-medium text-foreground [&>th]:font-medium">
+                    <th className="pb-3 pl-4 font-normal">{w.sector}</th>
+                    <th className="pb-3 text-right font-normal">{w.current}</th>
+                    <th className="pb-3 text-right font-normal">
+                      {/* The column's title picks what it holds (by request, 2026-12-20):
+      the "Comparar com" menu, moved here. */}
+                      {ready ? (
+                        <>
+                          <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+                            <PopoverTrigger
+                              aria-label={w.compareWith}
+                              className="ml-auto inline-flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card pr-2.5 pl-3 font-medium transition-colors hover:bg-muted"
+                            >
+                              <span className="truncate">
+                                {reference?.label ?? w.perfectRun}
+                              </span>
+                              <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+                            </PopoverTrigger>
+                            <PopoverContent
+                              align="end"
+                              className="max-h-[var(--available-height)] w-[min(20rem,var(--available-width))] overflow-y-auto p-1.5"
+                            >
+                              {(
+                                [
+                                  {
+                                    c: { kind: "perfect" },
+                                    title: w.perfectRun,
+                                    sub: w.perfectNote,
+                                  },
+                                  {
+                                    c: { kind: "best" },
+                                    title: w.bestRun,
+                                    sub: formatDurationMillis(
+                                      ready.result.bestActual.durationMs,
+                                    ),
+                                  },
+                                  ...(previous
+                                    ? [
+                                        {
+                                          c: { kind: "previous" },
+                                          title: w.previousRun,
+                                          sub: formatDurationMillis(
+                                            previous.durationMs,
+                                          ),
+                                        },
+                                      ]
+                                    : []),
+                                ] as {
+                                  c: RefChoice;
+                                  title: string;
+                                  sub: string;
+                                }[]
+                              ).map((o) => (
+                                <MenuRow
+                                  key={o.c.kind}
+                                  on={choice.kind === o.c.kind}
+                                  title={o.title}
+                                  sub={o.sub}
+                                  onClick={() => {
+                                    setChoice(o.c);
+                                    setMenuOpen(false);
+                                  }}
+                                />
+                              ))}
+                              {others.length > 0 && (
+                                <p className="px-2.5 pt-2.5 pb-1 text-xs font-medium text-muted-foreground">
+                                  {w.otherRun}
+                                </p>
+                              )}
+                              {others.map((r) => (
+                                <MenuRow
+                                  key={r.id}
+                                  on={
+                                    choice.kind === "run" && choice.id === r.id
+                                  }
+                                  title={runName(ready.labels[r.id], locale)}
+                                  sub={formatDurationMillis(r.durationMs)}
+                                  onClick={() => {
+                                    setChoice({ kind: "run", id: r.id });
+                                    setMenuOpen(false);
+                                  }}
+                                />
+                              ))}
+                            </PopoverContent>
+                          </Popover>
+                        </>
+                      ) : (
+                        w.perfectRun
+                      )}
+                    </th>
+                    <th className="pb-3 text-right font-normal sm:w-[160px]">
+                      {w.potentialCol} ↓
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {currentMs.map((ms, i) => {
+                    const d = deltas?.[i] ?? null;
+                    return (
+                      <tr
+                        key={i}
+                        onClick={() => setPicked(i)}
+                        className="cursor-pointer border-b border-border transition-colors hover:bg-muted/50"
+                      >
+                        <td className="relative py-3 pl-4 sm:py-5">
+                          {/* The lime mark at the head of a best sector, as
                           the overview's sector list has (by request,
                           2026-12-20). */}
-                      {d != null && d <= 0 && (
-                        <span
-                          aria-hidden
-                          className="absolute inset-y-0 left-0 w-1 bg-[#C8F500]"
-                        />
-                      )}
-                      <span className="flex items-center gap-4 font-medium">
-                        <SectorBadge n={String(i + 1)} on={i === sel} />
-                        <span className="hidden sm:inline">
-                          {w.sectorN(i + 1)}
-                        </span>
-                      </span>
+                          {d != null && d <= 0 && (
+                            <span
+                              aria-hidden
+                              className="absolute inset-y-0 left-0 w-1 bg-[#C8F500]"
+                            />
+                          )}
+                          <span className="flex items-center gap-4 font-medium">
+                            <SectorBadge n={String(i + 1)} on={i === sel} />
+                            <span className="hidden sm:inline">
+                              {w.sectorN(i + 1)}
+                            </span>
+                          </span>
+                        </td>
+                        <td className="py-3 text-right font-medium sm:py-5">
+                          {seconds(ms, locale)}
+                        </td>
+                        <td className="py-3 text-right font-medium sm:py-5">
+                          {reference
+                            ? seconds(reference.sectorsMs[i], locale)
+                            : "—"}
+                        </td>
+                        <td className="py-3 text-right sm:py-5">
+                          {d == null ? (
+                            "—"
+                          ) : d <= 0 ? (
+                            <BestPill>{w.best}</BestPill>
+                          ) : (
+                            <div className="ml-auto flex w-[72px] flex-col items-end gap-1 sm:w-[140px]">
+                              <span className="font-semibold text-[#E5484D]">
+                                {seconds(d, locale)}
+                              </span>
+                              <span className="h-1.5 w-full rounded-full bg-muted">
+                                <span
+                                  className="block h-full rounded-full bg-[#E5484D]"
+                                  style={{
+                                    width: `${(d / maxLoss) * 100}%`,
+                                  }}
+                                />
+                              </span>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  <tr className="font-semibold">
+                    <td className="pt-4">{w.total}</td>
+                    <td className="pt-4 text-right">
+                      {formatDurationMillis(totalMs)}
                     </td>
-                    <td className="py-3 text-right font-medium sm:py-5">
-                      {seconds(ms, locale)}
-                    </td>
-                    <td className="py-3 text-right font-medium sm:py-5">
+                    <td className="pt-4 text-right">
                       {reference
-                        ? seconds(reference.sectorsMs[i], locale)
+                        ? formatDurationMillis(reference.totalMs)
                         : "—"}
                     </td>
-                    <td className="py-3 text-right sm:py-5">
-                      {d == null ? (
-                        "—"
-                      ) : d <= 0 ? (
-                        <BestPill>{w.best}</BestPill>
-                      ) : (
-                        <div className="ml-auto flex w-[72px] flex-col items-end gap-1 sm:w-[140px]">
-                          <span className="font-semibold text-[#E5484D]">
-                            {seconds(d, locale)}
-                          </span>
-                          <span className="h-1.5 w-full rounded-full bg-muted">
-                            <span
-                              className="block h-full rounded-full bg-[#E5484D]"
-                              style={{ width: `${(d / maxLoss) * 100}%` }}
-                            />
-                          </span>
-                        </div>
-                      )}
+                    <td className="pt-4 text-right">
+                      {reference
+                        ? seconds(
+                            Math.max(0, totalMs - reference.totalMs),
+                            locale,
+                          )
+                        : "—"}
                     </td>
                   </tr>
-                );
-              })}
-              <tr className="font-semibold">
-                <td className="pt-4">{w.total}</td>
-                <td className="pt-4 text-right">
-                  {formatDurationMillis(totalMs)}
-                </td>
-                <td className="pt-4 text-right">
-                  {reference ? formatDurationMillis(reference.totalMs) : "—"}
-                </td>
-                <td className="pt-4 text-right">
-                  {reference
-                    ? seconds(Math.max(0, totalMs - reference.totalMs), locale)
-                    : "—"}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        {!ready && (
-          <p className="mt-4 text-sm text-muted-foreground">
-            {perfect?.status === "loading" ? w.loading : w.needsTwo}
-          </p>
+                </tbody>
+              </table>
+            </div>
+            {!ready && (
+              <p className="mt-4 text-sm text-muted-foreground">
+                {perfect?.status === "loading" ? w.loading : w.needsTwo}
+              </p>
+            )}
+          </>
+        ) : (
+          <div className="mt-5 sm:mt-6">{runsTable}</div>
         )}
       </section>
     ),

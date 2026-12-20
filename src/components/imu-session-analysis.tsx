@@ -37,6 +37,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ImuTrackSectors } from "@/components/imu-laps-table";
 import { DARK_CARD_HAIRLINE, DARK_CARD_HAIRLINE_SM } from "@/lib/card-styles";
 import {
   Popover,
@@ -3689,6 +3690,18 @@ export function ImuSessionAnalysis({
         perfect={perfect}
         currentId={`${sessionId}:0`}
         renderMap={renderSectorMap}
+        runsTable={
+          timed.passed[0] ? (
+            <ImuTrackSectors
+              sessionId={sessionId}
+              track={timed.passed[0].track}
+              runs={timed.passed[0].runs}
+              prepared={timed.prepared}
+              candidates={trackCandidates}
+              tracks={timedTracks}
+            />
+          ) : undefined
+        }
         arrange={
           layoutEditable
             ? (blocks) => (

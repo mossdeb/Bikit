@@ -336,6 +336,9 @@ const en = {
     nextSector: "Next sector",
     current: "This run",
     potentialCol: "Potential",
+    // The card's two views (2026-12-20).
+    viewCompare: "Comparison",
+    viewRuns: "Table",
     best: "Best",
     total: "Total",
     reference: "Reference",
@@ -812,6 +815,8 @@ const pt: typeof en = {
     nextSector: "Sector seguinte",
     current: "Atual",
     potentialCol: "Potencial",
+    viewCompare: "Comparação",
+    viewRuns: "Tabela",
     best: "Melhor",
     total: "Total",
     reference: "Referência",
