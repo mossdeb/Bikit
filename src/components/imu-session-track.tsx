@@ -7,6 +7,7 @@ import {
   Check,
   Pencil,
   Plus,
+  SquareArrowOutUpRight,
   Timer,
   Trash2,
   Trophy,
@@ -561,7 +562,15 @@ function TrackView({
   onEdit,
   onNew,
   onDeleted,
+  card = false,
+  onMore,
 }: {
+  /** In the card: the top five only, and a "See more" that opens the
+   * track's popup on its times (by request, 2026-12-20). */
+  onMore?: () => void;
+  /** Drawn as a card of the session's tabs (2026-12-20): their KPI tile,
+   * their headings, rows without a frame and the Perfect Run's pills. */
+  card?: boolean;
   sessionId: string;
   readOnly: boolean;
   current: Passed[number];
@@ -676,6 +685,11 @@ function TrackView({
     .filter((r): r is Extract<RunRow, { status: "ok" }> => r.status === "ok")
     .sort((a, b) => a.run.durationMs - b.run.durationMs);
   const pending = all.filter((r) => r.status !== "ok");
+  // The card's top five, and this run under them when it is further down.
+  const TOP = 5;
+  const shown = card
+    ? timed.filter((r, i) => i < TOP || (r.sessionId === sessionId && i >= TOP))
+    : timed;
   const bestMs = timed[0]?.run.durationMs ?? null;
   const isCircuit = isLapTrack(current.track.definition);
   const mineMs = headlineRunMs(current.track.definition, current.runs);
@@ -700,12 +714,30 @@ function TrackView({
 
   return (
     <div className="space-y-5">
-      <div className="flex items-end justify-between gap-4 rounded-md bg-muted px-4 py-3">
+      <div
+        className={
+          card
+            ? "flex items-end justify-between gap-4 rounded-[16px] bg-muted p-4 sm:p-5"
+            : "flex items-end justify-between gap-4 rounded-md bg-muted px-4 py-3"
+        }
+      >
         <div>
-          <p className="text-xs font-medium text-muted-foreground">
+          <p
+            className={
+              card
+                ? "text-sm text-muted-foreground"
+                : "text-xs font-medium text-muted-foreground"
+            }
+          >
             {isCircuit ? t.bestLap : t.thisRun}
           </p>
-          <p className="font-display text-3xl font-semibold tabular-nums">
+          <p
+            className={
+              card
+                ? "mt-2 font-display text-2xl leading-[1.1] font-semibold tabular-nums"
+                : "font-display text-3xl font-semibold tabular-nums"
+            }
+          >
             {formatRunTime(mineMs)}
           </p>
           {isCircuit && (
@@ -716,20 +748,45 @@ function TrackView({
         </div>
         {bestMs != null &&
           (myGap ? (
-            <span className="rounded-full border border-foreground px-2.5 py-0.5 text-xs font-semibold tabular-nums">
+            <span
+              className={
+                card
+                  ? "rounded-full bg-[#E5484D]/12 px-2 py-0.5 text-xs font-semibold text-[#E5484D] tabular-nums"
+                  : "rounded-full border border-foreground px-2.5 py-0.5 text-xs font-semibold tabular-nums"
+              }
+            >
               {myGap}
             </span>
           ) : (
-            <span className="rounded-full bg-foreground px-2.5 py-0.5 text-xs font-semibold text-background">
+            <span
+              className={
+                card
+                  ? "rounded-full bg-[#C8F500] px-2 py-0.5 text-xs font-semibold text-[#101014]"
+                  : "rounded-full bg-foreground px-2.5 py-0.5 text-xs font-semibold text-background"
+              }
+            >
               {t.best}
             </span>
           ))}
       </div>
 
       <div>
-        <p className="mb-2 text-sm font-semibold">{t.runsTitle}</p>
-        <ol className="divide-y divide-border rounded-md border border-border">
-          {timed.map((r, i) => {
+        <p
+          className={
+            card ? "mb-2 text-base font-semibold" : "mb-2 text-sm font-semibold"
+          }
+        >
+          {t.runsTitle}
+        </p>
+        <ol
+          className={
+            card
+              ? "divide-y divide-border"
+              : "divide-y divide-border rounded-md border border-border"
+          }
+        >
+          {shown.map((r) => {
+            const i = timed.indexOf(r);
             const gap = formatRunGap(r.run.durationMs, bestMs!, locale);
             const isSelf = r.sessionId === sessionId;
             const body = (
@@ -748,7 +805,7 @@ function TrackView({
                     </span>
                     {/* The reference run — the session open on the page
                         (by request, 2026-11-12). */}
-                    {isSelf && <ThisRunPill label={t.thisRun} />}
+                    {isSelf && !card && <ThisRunPill label={t.thisRun} />}
                   </span>
                   <span className="block truncate text-xs text-muted-foreground">
                     {[
@@ -758,26 +815,67 @@ function TrackView({
                       .filter(Boolean)
                       .join(" · ")}
                   </span>
+                  {/* On a line of its own under the name, as the Perfect
+                      Run's pills (by request, 2026-12-20). */}
+                  {isSelf && card && (
+                    <span className="mt-1 inline-flex rounded-full bg-foreground px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-background">
+                      {t.thisRun}
+                    </span>
+                  )}
                 </span>
-                <span className="text-base font-semibold tabular-nums">
+                <span
+                  className={cn(
+                    "font-semibold tabular-nums",
+                    card ? "text-lg" : "text-base",
+                  )}
+                >
                   {formatRunTime(r.run.durationMs)}
                 </span>
-                <span className="w-20 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
-                  {gap ?? (i === 0 ? t.best : t.tied)}
-                </span>
+                {card ? (
+                  // The Perfect Run's pills: lime for the best, the red of
+                  // time to recover for a gap.
+                  <span className="flex w-24 shrink-0 justify-end">
+                    <span
+                      className={cn(
+                        "rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums",
+                        gap
+                          ? "bg-[#E5484D]/12 text-[#E5484D]"
+                          : i === 0
+                            ? "bg-[#C8F500] text-[#101014]"
+                            : "bg-muted text-muted-foreground",
+                      )}
+                    >
+                      {gap ?? (i === 0 ? t.best : t.tied)}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="w-20 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+                    {gap ?? (i === 0 ? t.best : t.tied)}
+                  </span>
+                )}
               </>
             );
             const key = `${r.sessionId}-${r.run.entryMs}`;
             return (
               <li key={key}>
                 {isSelf ? (
-                  <div className="flex min-h-[92px] items-center gap-3 bg-muted/60 px-3 py-2">
+                  <div
+                    className={
+                      card
+                        ? "-mx-2 flex min-h-[92px] items-center gap-3 rounded-md px-2 py-2"
+                        : "flex min-h-[92px] items-center gap-3 bg-muted/60 px-3 py-2"
+                    }
+                  >
                     {body}
                   </div>
                 ) : (
                   <Link
                     href={`/pro/sessoes/${r.sessionId}`}
-                    className="flex min-h-[92px] items-center gap-3 px-3 py-2 transition-colors hover:bg-muted"
+                    className={
+                      card
+                        ? "-mx-2 flex min-h-[92px] items-center gap-3 rounded-md px-2 py-2 transition-colors hover:bg-muted"
+                        : "flex min-h-[92px] items-center gap-3 px-3 py-2 transition-colors hover:bg-muted"
+                    }
                   >
                     {body}
                   </Link>
@@ -785,7 +883,7 @@ function TrackView({
               </li>
             );
           })}
-          {pending.map((r) => (
+          {(card && timed.length >= TOP ? [] : pending).map((r) => (
             <li
               key={`${r.sessionId}-${r.status}`}
               className="flex min-h-[92px] items-center gap-3 px-3 py-2 text-sm text-muted-foreground"
@@ -798,6 +896,16 @@ function TrackView({
             </li>
           ))}
         </ol>
+        {card && onMore && timed.length > TOP && (
+          <button
+            type="button"
+            onClick={onMore}
+            className="mt-3 inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-foreground/25 px-3.5 text-sm font-medium transition-colors hover:border-foreground hover:bg-muted"
+          >
+            {t.seeAllRuns(timed.length)}
+            <SquareArrowOutUpRight aria-hidden className="size-4" />
+          </button>
+        )}
         {timed.length <= 1 && pending.length === 0 && (
           <p className="mt-2 text-sm text-muted-foreground">{t.noOtherRuns}</p>
         )}
@@ -870,6 +978,69 @@ function TrackView({
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * The popup's "Tempos" tab as a card of the overview (by request,
+ * 2026-12-20): this run's time and every run on its track. Read-only — the
+ * track is edited from the popup. Like the popup it reads the other runs'
+ * files to time them, now when the overview opens.
+ */
+export function ImuTrackTimesCard({
+  sessionId,
+  timed,
+  tracks,
+  candidates,
+  className,
+  onMore,
+}: {
+  onMore?: () => void;
+  sessionId: string;
+  timed: TimedRuns;
+  tracks: ImuTimedTrack[];
+  candidates: ImuTrackCandidate[];
+  className?: string;
+}) {
+  const t = useProDict().tracks;
+  const current = timed.passed[0];
+  if (!current) return null;
+  return (
+    // The tabs' card (the Sectores' Perfect Run, by request, 2026-12-20):
+    // their padding and a heading with its icon, no rule under it.
+    <section
+      className={cn(
+        "flex-col p-5 sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9",
+        className,
+      )}
+    >
+      <h2 className="mb-5 flex min-w-0 items-center gap-2 font-display text-xl font-semibold">
+        <PodiumGlyph className="size-5 shrink-0" />
+        <span className="shrink-0">{t.perfect.tabTimes}</span>
+        <span className="truncate font-normal text-muted-foreground">
+          {current.track.name}
+        </span>
+      </h2>
+      {/* Two px each side for the rows' hover, which reaches past the
+          text: inside a scroller it made a horizontal scrollbar. */}
+      <div className="-mx-2 px-2 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+        <TrackView
+          card
+          onMore={onMore}
+          key={current.track.id}
+          sessionId={sessionId}
+          current={current}
+          others={[]}
+          tracks={tracks}
+          candidates={candidates}
+          onPick={() => {}}
+          readOnly
+          onEdit={() => {}}
+          onNew={() => {}}
+          onDeleted={() => {}}
+        />
+      </div>
+    </section>
   );
 }
 

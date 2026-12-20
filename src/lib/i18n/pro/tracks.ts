@@ -33,6 +33,8 @@ const en = {
   noRunHere:
     "This run does not pass the track's start and finish lines in that order.",
   runsTitle: "Runs on this track",
+  /** The overview's times card, under its top five (2026-12-20). */
+  seeAllRuns: (count: number): string => `See all (${count})`,
   loadingRuns: "Reading the runs…",
   noOtherRuns: "No other run on this track yet.",
   runFailed: "Could not read this session.",
@@ -217,6 +219,7 @@ const pt: typeof en = {
   noRunHere:
     "Esta run não passa pela partida e pela chegada desta pista, por essa ordem.",
   runsTitle: "Runs nesta pista",
+  seeAllRuns: (count) => `Ver mais (${count})`,
   loadingRuns: "A ler as runs…",
   noOtherRuns: "Ainda não há outras runs nesta pista.",
   runFailed: "Não foi possível ler esta sessão.",

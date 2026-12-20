@@ -68,6 +68,7 @@ import { usePerfectRun } from "@/components/imu-perfect-run";
 import {
   ImuSessionTrackButton,
   ImuTrackRanking,
+  ImuTrackTimesCard,
   useTimedRuns,
   type TrackDialogTab,
 } from "@/components/imu-session-track";
@@ -1681,6 +1682,10 @@ export function ImuSessionAnalysis({
   const [lapsChoice, setLapsChoice] = useState<boolean | null>(null);
   const lapsOn = lapsChoice ?? true;
   const splitsOn = lapsOn;
+  // The sectors drawn on the plot — the lines, their numbers and the times
+  // above — shown or hidden from the plot's own foot (by request,
+  // 2026-12-20). On by default.
+  const [plotSectorsOn, setPlotSectorsOn] = useState(true);
   const setLapsOn = (next: (on: boolean) => boolean) =>
     setLapsChoice(next(lapsOn));
   /** The event kinds drawn on the plot and read in the panel. "Mostrar
@@ -2244,7 +2249,7 @@ export function ImuSessionAnalysis({
   const zoomed = win[0] > full[0] || win[1] < full[1];
   // The sector lines on the plot's x, numbered as the editor numbers them.
   const splitMarks =
-    splitsOn && splitCrossings.length > 0
+    splitsOn && plotSectorsOn && splitCrossings.length > 0
       ? splitCrossings.flatMap((bounds, r) =>
           bounds
             .slice(1, -1)
@@ -2261,7 +2266,7 @@ export function ImuSessionAnalysis({
   const bestSectors =
     perfect?.status === "ready" ? perfect.result.sectors : null;
   const sectorBand =
-    splitsOn && splitCrossings.length > 0
+    splitsOn && plotSectorsOn && splitCrossings.length > 0
       ? splitCrossings.flatMap((bounds, r) => {
           const span = win[1] - win[0];
           const shift = trim?.startMs ?? 0;
@@ -2921,13 +2926,13 @@ export function ImuSessionAnalysis({
   // under it, so switching one off is scrolling saved.
   // The laps card, or on a start-to-finish track its sectors card: the same
   // column and the same switch, named for what it shows.
-  // A circuit's laps only: a start-to-finish track's sectors left the
-  // overview (2026-12-20).
-  const lapsShown = circuitRuns != null && lapsOn;
+  // A circuit's laps, or a start-to-finish track's times (2026-12-20).
+  const lapsShown =
+    (circuitRuns != null || (pointRuns != null && timed != null)) && lapsOn;
   // Each card of the row, as is on the page; in the test copy, inside a
   // draggable place that gives it its width, its row and its order.
   // The reading's two cards stand only once the cursor is on the plot.
-  const shownCards = new Set<CardId>(["chart"]);
+  const shownCards = new Set<CardId>(["chart", "kpis"]);
   if (lapsShown) shownCards.add("laps");
   if (dashOn) shownCards.add("rider");
   if (data.gps && mapOn) shownCards.add("map");
@@ -2945,6 +2950,62 @@ export function ImuSessionAnalysis({
         layout.draftIds,
       )
     : {};
+  // The overview's highlights, the numbers the recording boils down to.
+  const highlightCards = (
+    <>
+      {/* "High G" (by request, 2026-10-26): the high-g sensor's peak
+              when it caught a harder hit than the main IMU reads. Without
+              one, the main IMU's peak, "≥ 16" at its ceiling. */}
+      <HighlightCard
+        Icon={StatMetricIcon}
+        label={t.resume.maxG}
+        value={
+          highGPeak != null && highGPeak > summary.maxG
+            ? proNumber(highGPeak, locale, 0)
+            : summary.maxG >= LSM_CEILING_G
+              ? "≥ 16"
+              : proNumber(summary.maxG, locale, 2)
+        }
+        unit="G"
+      />
+      {/* Top speed only with a GPS track: the same figure the Rider
+              dial ends at, so the two never disagree. */}
+      {summary.maxSpeedKmh != null && (
+        <HighlightCard
+          Icon={StatGaugeIcon}
+          label={t.resume.maxSpeed}
+          value={proNumber(summary.maxSpeedKmh, locale, 1)}
+          unit="km/h"
+        />
+      )}
+      <HighlightCard
+        Icon={StatImpactIcon}
+        label={t.resume.impacts}
+        value={String(summary.impactCount)}
+      />
+      <HighlightCard
+        Icon={StatTurnIcon}
+        label={t.resume.curves}
+        value={String(summary.curveCount)}
+      />
+      <HighlightCard
+        Icon={StatJumpIcon}
+        label={t.resume.jumps}
+        value={String(summary.jumpCount)}
+      />
+      <HighlightCard
+        Icon={StatStopwatchIcon}
+        label={t.resume.airtime}
+        value={proNumber(summary.airtimeMs / 1000, locale, 1)}
+        unit="s"
+      />
+      <HighlightCard
+        Icon={StatImpactIcon}
+        label={t.resume.rough}
+        value={formatSessionTime(roughMs)}
+      />
+    </>
+  );
   const slot = (id: CardId, node: React.ReactNode) =>
     layoutEditable ? (
       <LayoutSlot
@@ -2973,9 +3034,12 @@ export function ImuSessionAnalysis({
   const panelToggles = (
     <>
       <PanelToggle label={t.panels.rider} on={dashOn} onToggle={toggleDash} />
-      {(circuitRuns || pointRuns) && (
+      {/* Laps only: the sectors' switch came off (by request, 2026-12-20)
+          — the plot's foot has its own for the lines, and the times card
+          stays. */}
+      {circuitRuns && (
         <PanelToggle
-          label={circuitRuns ? t.panels.laps : t.panels.sectors}
+          label={t.panels.laps}
           on={lapsOn}
           onToggle={() => setLapsOn((v) => !v)}
         />
@@ -3744,7 +3808,10 @@ export function ImuSessionAnalysis({
          and no longer a ruled box inside the identity's card. */
         overview={tab === "overview"}
         resume={
-          tab === "overview" && (
+          // In the editable layout the highlights are a card of its rows
+          // (by request, 2026-12-20); this is the page's own copy.
+          tab === "overview" &&
+          !layoutEditable && (
             // One row from `xl` (seven with a GPS track, six without); four
             // across on a tablet, two on a phone.
             <div
@@ -3755,57 +3822,7 @@ export function ImuSessionAnalysis({
                   : "xl:grid-cols-6",
               )}
             >
-              {/* "High G" (by request, 2026-10-26): the high-g sensor's peak
-              when it caught a harder hit than the main IMU reads. Without
-              one, the main IMU's peak, "≥ 16" at its ceiling. */}
-              <HighlightCard
-                Icon={StatMetricIcon}
-                label={t.resume.maxG}
-                value={
-                  highGPeak != null && highGPeak > summary.maxG
-                    ? proNumber(highGPeak, locale, 0)
-                    : summary.maxG >= LSM_CEILING_G
-                      ? "≥ 16"
-                      : proNumber(summary.maxG, locale, 2)
-                }
-                unit="G"
-              />
-              {/* Top speed only with a GPS track: the same figure the Rider
-              dial ends at, so the two never disagree. */}
-              {summary.maxSpeedKmh != null && (
-                <HighlightCard
-                  Icon={StatGaugeIcon}
-                  label={t.resume.maxSpeed}
-                  value={proNumber(summary.maxSpeedKmh, locale, 1)}
-                  unit="km/h"
-                />
-              )}
-              <HighlightCard
-                Icon={StatImpactIcon}
-                label={t.resume.impacts}
-                value={String(summary.impactCount)}
-              />
-              <HighlightCard
-                Icon={StatTurnIcon}
-                label={t.resume.curves}
-                value={String(summary.curveCount)}
-              />
-              <HighlightCard
-                Icon={StatJumpIcon}
-                label={t.resume.jumps}
-                value={String(summary.jumpCount)}
-              />
-              <HighlightCard
-                Icon={StatStopwatchIcon}
-                label={t.resume.airtime}
-                value={proNumber(summary.airtimeMs / 1000, locale, 1)}
-                unit="s"
-              />
-              <HighlightCard
-                Icon={StatImpactIcon}
-                label={t.resume.rough}
-                value={formatSessionTime(roughMs)}
-              />
+              {highlightCards}
             </div>
           )
         }
@@ -3899,6 +3916,26 @@ export function ImuSessionAnalysis({
             by its `order`, at the foot of the cards. */}
               {layoutEditable && <NewRowZone layout={layout} />}
               {layoutEditable && <RowGapZones layout={layout} />}
+              {/* The highlights as a card of the rows (by request,
+                  2026-12-20), as the Sectores' KPIs: columns by the card's
+                  own width, stacked one under the other when narrow, all
+                  as tall as the tallest. */}
+              {layoutEditable &&
+                slot(
+                  "kpis",
+                  <div className="order-0 @container h-full">
+                    <div
+                      className={cn(
+                        "grid h-full auto-rows-fr grid-cols-1 gap-3 sm:gap-6 @sm:grid-cols-2 @2xl:grid-cols-4",
+                        summary.maxSpeedKmh != null
+                          ? "@6xl:grid-cols-7"
+                          : "@5xl:grid-cols-6",
+                      )}
+                    >
+                      {highlightCards}
+                    </div>
+                  </div>,
+                )}
               {slot(
                 "chart",
                 <div
@@ -4034,6 +4071,17 @@ export function ImuSessionAnalysis({
                           />
                         </span>
                       </button>
+                      {/* The sectors on the plot, on or off (by request,
+                          2026-12-20): only where the run has them. */}
+                      {splitsOn && splitCrossings.length > 0 && (
+                        <span className="ml-3 flex">
+                          <SmallSwitch
+                            label={t.panels.sectors}
+                            checked={plotSectorsOn}
+                            onToggle={() => setPlotSectorsOn((on) => !on)}
+                          />
+                        </span>
+                      )}
                       {/* The rider-sag reference, only while the pitch is drawn and
                   the file has the step (2026-10-27): its line, and the pitch
                   read from it rather than from the empty bike. Looking
@@ -4111,8 +4159,26 @@ export function ImuSessionAnalysis({
                     )}
                   />,
                 )}
-              {/* A start-to-finish track's sectors came off the overview (by
-                  request, 2026-12-20): the Sectores tab holds them. */}
+              {/* A start-to-finish track: its times, the popup's "Tempos"
+                  tab, where its sectors were (by request, 2026-12-20; the
+                  sectors live on the Sectores tab). */}
+              {pointRuns &&
+                timed &&
+                lapsOn &&
+                slot(
+                  "laps",
+                  <ImuTrackTimesCard
+                    sessionId={sessionId}
+                    timed={timed}
+                    tracks={timedTracks}
+                    candidates={trackCandidates}
+                    onMore={() => setTrackPopup("times")}
+                    className={cn(
+                      "order-3 mt-4 flex min-w-0 sm:rounded-lg sm:bg-card lg:order-1 lg:mt-0",
+                      DARK_CARD_HAIRLINE_SM,
+                    )}
+                  />,
+                )}
 
               {/* The instant dashboard — the same cursor, read as instruments. A
             card of its own beside the chart on desktop, a stacked section
@@ -6862,8 +6928,10 @@ function HighlightCard({
         DARK_CARD_HAIRLINE,
       )}
     >
-      <p className="flex items-center gap-1.5 text-sm leading-tight text-muted-foreground">
-        <Icon className="size-4 shrink-0" />
+      {/* The Sectores' KPI label (by request, 2026-12-20): the ink, medium,
+          16 px from `sm` with a 20 px icon. */}
+      <p className="flex min-w-0 items-center gap-2 text-sm leading-5 font-medium sm:text-base sm:leading-5">
+        <Icon className="size-4 shrink-0 sm:size-5" />
         <span className="truncate">{label}</span>
       </p>
       <p className="flex items-baseline gap-1 font-display leading-none tabular-nums">
@@ -6971,8 +7039,10 @@ function ZoomButton({
 }
 
 /** The cards of the session's row that the test copy can reorder. */
-type CardId = "laps" | "rider" | "chart" | "map" | "metrics" | "events";
+type CardId =
+  "kpis" | "laps" | "rider" | "chart" | "map" | "metrics" | "events";
 const CARD_IDS: CardId[] = [
+  "kpis",
   "laps",
   "rider",
   "chart",
@@ -6985,6 +7055,8 @@ const CARD_IDS: CardId[] = [
 // The laps or sectors card on the row under the plot (by request,
 // 2026-12-16), the rider, the plot and the map above.
 const DEFAULT_CARD_ROWS: CardId[][] = [
+  // The highlights on a row of their own on top (2026-12-20).
+  ["kpis"],
   ["rider", "chart", "map"],
   ["laps", "metrics", "events"],
 ];
@@ -7124,6 +7196,16 @@ function parseRows(raw: string, config: LayoutConfig): LayoutId[][] {
         config.ids.every((id) => flat.includes(id))
       )
         return saved as LayoutId[][];
+      // Rows saved before a card was added (the overview's highlights,
+      // 2026-12-20): kept, with the new cards on a row of their own on top,
+      // rather than thrown away for the default rows.
+      const missing = config.ids.filter((id) => !flat.includes(id));
+      if (
+        missing.length > 0 &&
+        flat.length + missing.length === config.ids.length &&
+        flat.every((id) => config.ids.includes(id as LayoutId))
+      )
+        return [missing, ...(saved as LayoutId[][])];
     }
   } catch {
     // A broken value: the default rows.
