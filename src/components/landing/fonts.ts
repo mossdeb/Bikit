@@ -1,10 +1,20 @@
-import { Anek_Latin, Exo } from "next/font/google";
 import localFont from "next/font/local";
 
-export const landingHeadingFont = Exo({
-  subsets: ["latin"],
-  weight: ["600", "700", "800"],
+/**
+ * All three faces come from the project's own files: Roboto since
+ * 2026-11-08 (below), Exo and Anek Latin since 2026-12-20, after Google's
+ * fetch failed Vercel's build again. Each file is Google's latin subset of
+ * the variable font (SIL Open Font License), the bytes the build used to
+ * download.
+ */
+export const landingHeadingFont = localFont({
+  // Exo v25, variable 100–900; the landing uses 600–800.
+  src: "./fonts/exo-latin-variable.woff2",
+  weight: "100 900",
+  style: "normal",
+  display: "swap",
   variable: "--font-landing-heading",
+  fallback: ["system-ui", "Arial", "sans-serif"],
 });
 
 /**
@@ -25,8 +35,12 @@ export const landingBodyFont = localFont({
 });
 
 /** The hero's lockup and title (Landing V3). */
-export const landingDisplayFont = Anek_Latin({
-  subsets: ["latin"],
-  weight: ["300", "700"],
+export const landingDisplayFont = localFont({
+  // The app's own Anek Latin file (src/lib/fonts.ts), variable 100–800.
+  src: "../../lib/fonts-files/anek-latin-latin-variable.woff2",
+  weight: "100 800",
+  style: "normal",
+  display: "swap",
   variable: "--font-landing-display",
+  fallback: ["system-ui", "Arial", "sans-serif"],
 });
