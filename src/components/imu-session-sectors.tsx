@@ -896,12 +896,20 @@ export function PointSectors({
                         : "—"}
                     </td>
                     <td className="pt-4 text-right">
-                      {reference
-                        ? seconds(
+                      {/* The total to gain, as a lime pill — the same
+                          number, in the same lime, as the "Potencial de
+                          melhoria" card beside the table (by request,
+                          2026-12-21). */}
+                      {reference ? (
+                        <span className="inline-flex items-center rounded-full bg-[#C8F500] px-2.5 py-0.5 text-sm text-[#101014]">
+                          {seconds(
                             Math.max(0, totalMs - reference.totalMs),
                             locale,
-                          )
-                        : "—"}
+                          )}
+                        </span>
+                      ) : (
+                        "—"
+                      )}
                     </td>
                   </tr>
                 </tbody>
