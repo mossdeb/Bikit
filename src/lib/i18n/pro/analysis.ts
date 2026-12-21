@@ -393,6 +393,11 @@ const en = {
     airtime: "Airtime",
     /** Time spent in rough sections, in the header's figures. */
     rough: "Rough",
+    /** The run's track, first of the tiles (2026-12-21): "Track" over its
+     * name, "No track" where it has none, and the arrow's name. */
+    track: "Track",
+    noTrack: "No track",
+    editTrack: "Edit track",
   },
 
   /** The zoom row under the plot. */
@@ -885,6 +890,9 @@ const pt: typeof en = {
     jumps: "Saltos",
     airtime: "No ar",
     rough: "Acidentado",
+    track: "Pista",
+    noTrack: "Sem pista",
+    editTrack: "Editar pista",
   },
 
   sag: {

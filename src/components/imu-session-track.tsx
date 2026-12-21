@@ -219,13 +219,19 @@ export function ImuSessionTrackButton({
         aria-label={label}
         title={label}
         className={cn(
-          "relative ml-3 flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-border bg-card transition-colors hover:bg-muted",
-          time ? "px-3" : "w-8",
+          "relative ml-3 flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-border bg-card transition-colors hover:bg-muted",
+          // With the name it gives way in a narrow row, the name cut
+          // (2026-12-21); the bare flag keeps its circle.
+          time ? "min-w-0 px-3" : "w-8 shrink-0",
         )}
       >
-        <FinishFlag className="size-3.5" />
-        {time && (
-          <span className="text-xs font-semibold tabular-nums">{time}</span>
+        <FinishFlag className="size-3.5 shrink-0" />
+        {/* The track's name, not the time (by request, 2026-12-21): the
+            time stands in the session's card. Long names are cut. */}
+        {time && first && (
+          <span className="max-w-48 min-w-0 truncate text-xs font-semibold">
+            {first.track.name}
+          </span>
         )}
         {/* The lines are in force on this run (by request, 2026-10-24): a
           mint disc with a tick on the pill's corner, the brand's green. */}
@@ -714,76 +720,75 @@ function TrackView({
 
   return (
     <div className="space-y-5">
-      <div
-        className={
-          card
-            ? "flex items-end justify-between gap-4 rounded-[16px] bg-muted p-4 sm:p-5"
-            : "flex items-end justify-between gap-4 rounded-md bg-muted px-4 py-3"
-        }
-      >
-        <div>
-          <p
-            className={
-              card
-                ? "text-sm text-muted-foreground"
-                : "text-xs font-medium text-muted-foreground"
-            }
-          >
-            {isCircuit ? t.bestLap : t.thisRun}
-          </p>
-          <p
-            className={
-              card
-                ? "mt-2 font-display text-2xl leading-[1.1] font-semibold tabular-nums"
-                : "font-display text-3xl font-semibold tabular-nums"
-            }
-          >
-            {formatRunTime(mineMs)}
-          </p>
-          {isCircuit && (
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {t.lapsTitle(current.runs.length)}
-            </p>
-          )}
-        </div>
-        {bestMs != null &&
-          (myGap ? (
-            <span
-              className={
-                card
-                  ? "rounded-full bg-[#E5484D]/12 px-2 py-0.5 text-xs font-semibold text-[#E5484D] tabular-nums"
-                  : "rounded-full border border-foreground px-2.5 py-0.5 text-xs font-semibold tabular-nums"
-              }
-            >
-              {myGap}
-            </span>
-          ) : (
-            <span
-              className={
-                card
-                  ? "rounded-full bg-[#C8F500] px-2 py-0.5 text-xs font-semibold text-[#101014]"
-                  : "rounded-full bg-foreground px-2.5 py-0.5 text-xs font-semibold text-background"
-              }
-            >
-              {t.best}
-            </span>
-          ))}
-      </div>
-
-      <div>
-        <p
-          className={
-            card ? "mb-2 text-base font-semibold" : "mb-2 text-sm font-semibold"
-          }
-        >
-          {t.runsTitle}
-        </p>
-        <ol
+      {/* Off in the card for now (by request, 2026-12-21): the list marks
+          this run already. Its card styles are kept to bring it back. */}
+      {!card && (
+        <div
           className={
             card
-              ? "divide-y divide-border"
-              : "divide-y divide-border rounded-md border border-border"
+              ? "flex items-end justify-between gap-4 rounded-[16px] bg-muted p-4 sm:p-5"
+              : "flex items-end justify-between gap-4 rounded-md bg-muted px-4 py-3"
           }
+        >
+          <div>
+            <p
+              className={
+                card
+                  ? "text-sm text-muted-foreground"
+                  : "text-xs font-medium text-muted-foreground"
+              }
+            >
+              {isCircuit ? t.bestLap : t.thisRun}
+            </p>
+            <p
+              className={
+                card
+                  ? "mt-2 font-display text-2xl leading-[1.1] font-semibold tabular-nums"
+                  : "font-display text-3xl font-semibold tabular-nums"
+              }
+            >
+              {formatRunTime(mineMs)}
+            </p>
+            {isCircuit && (
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {t.lapsTitle(current.runs.length)}
+              </p>
+            )}
+          </div>
+          {bestMs != null &&
+            (myGap ? (
+              <span
+                className={
+                  card
+                    ? "rounded-full bg-[#E5484D]/12 px-2 py-0.5 text-xs font-semibold text-[#E5484D] tabular-nums"
+                    : "rounded-full border border-foreground px-2.5 py-0.5 text-xs font-semibold tabular-nums"
+                }
+              >
+                {myGap}
+              </span>
+            ) : (
+              <span
+                className={
+                  card
+                    ? "rounded-full bg-[#C8F500] px-2 py-0.5 text-xs font-semibold text-[#101014]"
+                    : "rounded-full bg-foreground px-2.5 py-0.5 text-xs font-semibold text-background"
+                }
+              >
+                {t.best}
+              </span>
+            ))}
+        </div>
+      )}
+
+      <div>
+        {/* In the card the heading says it (by request, 2026-12-21). */}
+        {!card && (
+          <p className="mb-2 text-sm font-semibold">{t.runsTitle}</p>
+        )}
+        <ol
+          // Outlined in the card too, as the dialog's list (by request,
+          // 2026-12-21); clipped, so the tinted row keeps the corners.
+          className="divide-y divide-border overflow-hidden rounded-md border border-border"
         >
           {shown.map((r) => {
             const i = timed.indexOf(r);
@@ -804,8 +809,10 @@ function TrackView({
                       {r.name}
                     </span>
                     {/* The reference run — the session open on the page
-                        (by request, 2026-11-12). */}
-                    {isSelf && !card && <ThisRunPill label={t.thisRun} />}
+                        (by request, 2026-11-12); beside the name in the
+                        card too, as the dialog's list (by request,
+                        2026-12-21). */}
+                    {isSelf && <ThisRunPill label={t.thisRun} />}
                   </span>
                   <span className="block truncate text-xs text-muted-foreground">
                     {[
@@ -815,13 +822,6 @@ function TrackView({
                       .filter(Boolean)
                       .join(" · ")}
                   </span>
-                  {/* On a line of its own under the name, as the Perfect
-                      Run's pills (by request, 2026-12-20). */}
-                  {isSelf && card && (
-                    <span className="mt-1 inline-flex rounded-full bg-foreground px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-background">
-                      {t.thisRun}
-                    </span>
-                  )}
                 </span>
                 <span
                   className={cn(
@@ -859,23 +859,15 @@ function TrackView({
             return (
               <li key={key}>
                 {isSelf ? (
-                  <div
-                    className={
-                      card
-                        ? "-mx-2 flex min-h-[92px] items-center gap-3 rounded-md px-2 py-2"
-                        : "flex min-h-[92px] items-center gap-3 bg-muted/60 px-3 py-2"
-                    }
-                  >
+                  // Tinted, in the card as in the dialog (by request,
+                  // 2026-12-21).
+                  <div className="flex min-h-[92px] items-center gap-3 bg-muted/60 px-3 py-2">
                     {body}
                   </div>
                 ) : (
                   <Link
                     href={`/pro/sessoes/${r.sessionId}`}
-                    className={
-                      card
-                        ? "-mx-2 flex min-h-[92px] items-center gap-3 rounded-md px-2 py-2 transition-colors hover:bg-muted"
-                        : "flex min-h-[92px] items-center gap-3 px-3 py-2 transition-colors hover:bg-muted"
-                    }
+                    className="flex min-h-[92px] items-center gap-3 px-3 py-2 transition-colors hover:bg-muted"
                   >
                     {body}
                   </Link>
@@ -1016,7 +1008,9 @@ export function ImuTrackTimesCard({
     >
       <h2 className="mb-5 flex min-w-0 items-center gap-2 font-display text-xl font-semibold">
         <PodiumGlyph className="size-5 shrink-0" />
-        <span className="shrink-0">{t.perfect.tabTimes}</span>
+        {/* "Runs on this track" in place of "Times", and no sub-heading
+            over the list (by request, 2026-12-21). */}
+        <span className="shrink-0">{t.runsTitle}</span>
         <span className="truncate font-normal text-muted-foreground">
           {current.track.name}
         </span>

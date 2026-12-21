@@ -25,6 +25,7 @@ import {
   Ellipsis,
   Flag,
   Gauge,
+  ArrowUpRight,
   GripVertical,
   Info,
   Lock,
@@ -39,7 +40,11 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ImuTrackSectors } from "@/components/imu-laps-table";
-import { DARK_CARD_HAIRLINE, DARK_CARD_HAIRLINE_SM } from "@/lib/card-styles";
+import {
+  CLICKABLE_CARD_HOVER,
+  DARK_CARD_HAIRLINE,
+  DARK_CARD_HAIRLINE_SM,
+} from "@/lib/card-styles";
 import {
   Popover,
   PopoverContent,
@@ -67,7 +72,9 @@ import { runTrackId } from "@/lib/imu/track-candidates";
 import { setImuSessionTrack } from "@/lib/actions/imu-tracks";
 import { sectorBoundaries } from "@/lib/imu/perfect-run";
 import { usePerfectRun } from "@/components/imu-perfect-run";
+import Link from "next/link";
 import {
+  FinishFlag,
   ImuSessionTrackButton,
   ImuTrackRanking,
   ImuTrackTimesCard,
@@ -2952,6 +2959,24 @@ export function ImuSessionAnalysis({
         layout.draftIds,
       )
     : {};
+  // The run's track, last of the highlights (by request, 2026-12-21: the
+  // flag under the plot was easy to miss): its name, and a small arrow to
+  // the track editor, as the flag opens. With GPS only, as a track needs
+  // one.
+  const ownTrack = timed?.passed[0] ?? null;
+  const trackCard = hasGps && (
+    <TrackHighlightCard
+      label={t.resume.track}
+      name={ownTrack ? ownTrack.track.name : t.resume.noTrack}
+      none={!ownTrack}
+      editLabel={t.resume.editTrack}
+      href={
+        perfectRun
+          ? `/pro/sessoes/${sessionId}/pista${ownTrack ? `?pista=${ownTrack.track.id}` : ""}`
+          : undefined
+      }
+    />
+  );
   // The overview's highlights, the numbers the recording boils down to.
   const highlightCards = (
     <>
@@ -3006,8 +3031,13 @@ export function ImuSessionAnalysis({
         label={t.resume.rough}
         value={formatSessionTime(roughMs)}
       />
+      {/* Last of the row (by request, 2026-12-21). */}
+      {trackCard}
     </>
   );
+  // How many highlights stand: six always, top speed and the track with GPS.
+  const highlightCount =
+    6 + (summary.maxSpeedKmh != null ? 1 : 0) + (hasGps ? 1 : 0);
   const slot = (id: CardId, node: React.ReactNode) =>
     layoutEditable ? (
       <LayoutSlot
@@ -3831,9 +3861,11 @@ export function ImuSessionAnalysis({
             <div
               className={cn(
                 "grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-6",
-                summary.maxSpeedKmh != null
-                  ? "xl:grid-cols-7"
-                  : "xl:grid-cols-6",
+                highlightCount === 8
+                  ? "xl:grid-cols-8"
+                  : highlightCount === 7
+                    ? "xl:grid-cols-7"
+                    : "xl:grid-cols-6",
               )}
             >
               {highlightCards}
@@ -3943,9 +3975,11 @@ export function ImuSessionAnalysis({
                         // 1, 2, 3, 4 and then the whole row (by request, 2026-12-20:
                         // a step of three between two and four).
                         "grid h-full auto-rows-fr grid-cols-1 gap-3 sm:gap-6 @sm:grid-cols-2 @lg:grid-cols-3 @3xl:grid-cols-4",
-                        summary.maxSpeedKmh != null
-                          ? "@6xl:grid-cols-7"
-                          : "@5xl:grid-cols-6",
+                        highlightCount === 8
+                          ? "@6xl:grid-cols-8"
+                          : highlightCount === 7
+                            ? "@6xl:grid-cols-7"
+                            : "@5xl:grid-cols-6",
                       )}
                     >
                       {highlightCards}
@@ -4006,7 +4040,9 @@ export function ImuSessionAnalysis({
                       sectorBand={sectorBand}
                       bestLabel={tracksT.best}
                     />
-                    <div className="mt-2 flex items-center gap-1.5 px-5 sm:px-6">
+                    {/* min-w-0: the row never runs past the card; the flag's
+                        track name gives way first (2026-12-21). */}
+                    <div className="mt-2 flex min-w-0 items-center gap-1.5 px-5 sm:px-6">
                       <ZoomButton
                         label={t.zoom.in}
                         onClick={() => zoomAround(0.5)}
@@ -7013,6 +7049,69 @@ function HighlightCard({
         )}
       </p>
     </div>
+  );
+}
+
+/** The run's track as a highlight (2026-12-21): "Track" over its name, in
+ * the tiles' figure style, and a small round arrow in the corner to the
+ * track editor — the whole tile is the link. Without a track, "No track",
+ * muted. */
+function TrackHighlightCard({
+  label,
+  name,
+  none,
+  editLabel,
+  href,
+}: {
+  label: string;
+  name: string;
+  none: boolean;
+  editLabel: string;
+  href?: string;
+}) {
+  const body = (
+    <>
+      <p className="flex min-w-0 items-center gap-2 text-sm leading-5 font-medium sm:text-base sm:leading-5">
+        <FinishFlag className="size-4 shrink-0 sm:size-5" />
+        <span className="truncate">{label}</span>
+      </p>
+      {/* The name two steps under the figures, at the tile's foot, and the
+          arrow beside it on the same line (by request, 2026-12-21). */}
+      <div className="mt-auto flex min-w-0 items-center gap-2">
+        <p
+          title={name}
+          className={cn(
+            "min-w-0 flex-1 truncate font-display text-xl leading-none font-semibold",
+            none && "text-muted-foreground",
+          )}
+        >
+          {name}
+        </p>
+        {href && (
+          <span
+            aria-hidden
+            className="-my-1.5 flex size-8 shrink-0 items-center justify-center rounded-full border border-border transition-colors group-hover:bg-foreground group-hover:text-background"
+          >
+            <ArrowUpRight className="size-4" strokeWidth={2.2} />
+          </span>
+        )}
+      </div>
+    </>
+  );
+  const className = cn(
+    "group flex min-w-0 flex-col gap-2.5 rounded-lg bg-card px-5 py-4 sm:px-6 sm:py-5 xl:px-4 min-[100rem]:px-6",
+    DARK_CARD_HAIRLINE,
+  );
+  return href ? (
+    <Link
+      href={href}
+      aria-label={`${editLabel}: ${name}`}
+      className={cn(className, CLICKABLE_CARD_HOVER)}
+    >
+      {body}
+    </Link>
+  ) : (
+    <div className={className}>{body}</div>
   );
 }
 
