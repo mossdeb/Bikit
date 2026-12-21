@@ -475,6 +475,17 @@ export async function SessionPage({
                   riders={riderNames(riderRows ?? [])}
                   storagePath={session.storage_path}
                   canDownload={canDownloadRecordings(email)}
+                  trackId={session.track_id}
+                  // Only the tracks this run may pass (each track's
+                  // candidates, by the run's track index; by request,
+                  // 2026-12-21), and the one it has, whatever it is.
+                  tracks={timedTracks
+                    .filter(
+                      (track) =>
+                        track.id === session.track_id ||
+                        track.candidateIds.includes(session.id),
+                    )
+                    .map(({ id, name }) => ({ id, name }))}
                 />
               </div>
             </div>

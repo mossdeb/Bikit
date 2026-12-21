@@ -81,7 +81,10 @@ const en = {
   settings: {
     title: "Session settings",
     description:
-      "The name, who rode, which bike carried the sensor and which group it belongs to. The recording itself does not change, and can be downloaded exactly as it was stored.",
+      "The name, who rode, which bike carried the sensor, the track and the group it belongs to. The recording itself does not change, and can be downloaded exactly as it was stored.",
+    /** The run's one track (2026-12-21), the same the track editor sets. */
+    track: "Track (optional)",
+    noTrack: "No track",
     /** The motorbike's filter: off by default, on from the start when the
      * logger was set to Motorcycle (2026-11-08). */
     engineFilter: "Motorbike: filter engine noise",
@@ -219,7 +222,9 @@ const pt: typeof en = {
   settings: {
     title: "Definições da sessão",
     description:
-      "O nome, quem pedalou, que bicicleta levou o sensor e a que grupo pertence. A gravação em si não muda, e pode ser descarregada tal como foi guardada.",
+      "O nome, quem pedalou, que bicicleta levou o sensor, a pista e o grupo a que pertence. A gravação em si não muda, e pode ser descarregada tal como foi guardada.",
+    track: "Pista (opcional)",
+    noTrack: "Sem pista",
     engineFilter: "Mota: filtrar o ruído do motor",
     engineFilterHint:
       "Só para motas. Reduz a vibração do motor nos gráficos e nos G desta sessão. O ficheiro e os eventos não mudam. Ligado por defeito quando o logger estava definido como Mota.",

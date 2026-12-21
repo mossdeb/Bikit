@@ -14,12 +14,15 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { ConfirmActionButton } from "@/components/delete-confirm-button";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
 import { useProDict } from "@/components/pro-locale";
 import {
   ImuSessionDetailsFields,
   type BikeOption,
 } from "@/components/imu-session-details-fields";
 import { deleteImuSession, updateImuSession } from "@/lib/actions/imu";
+import { setImuSessionTrack } from "@/lib/actions/imu-tracks";
 import {
   groupFormValid,
   groupRefFromForm,
@@ -31,7 +34,10 @@ import { bikeFormValid, bikeRefFromForm } from "@/lib/imu/bike-ref";
  * The session's settings, behind the three dots in the identity card's
  * corner: the name, the rider, the bike and the group — the same fields
  * the import dialog asks for, because they are the same facts, and a fact
- * typed wrong at import should be fixable without importing again.
+ * typed wrong at import should be fixable without importing again. And the
+ * run's track (by request, 2026-12-21), the one the track editor sets:
+ * chosen here it is chosen by hand, so the automatic pick never replaces
+ * it — "No track" included.
  * Deleting lives here too, at the foot and behind its own confirmation:
  * it is a setting of this session, and the list's trash can is a long
  * way from the page you are looking at.
@@ -51,7 +57,13 @@ export function ImuSessionSettings({
   storagePath,
   canDownload,
   engineFilter,
+  trackId,
+  tracks,
 }: {
+  /** The run's track, null for none. */
+  trackId: string | null;
+  /** The tracks this run may pass, and its own, to pick from. */
+  tracks: { id: string; name: string }[];
   /** The engine noise filter's state, off unless the rider turned it on. */
   engineFilter: boolean;
   sessionId: string;
@@ -81,6 +93,7 @@ export function ImuSessionSettings({
   const [draftGroup, setDraftGroup] = useState(groupId ?? "");
   const [newGroupName, setNewGroupName] = useState("");
   const [draftFilter, setDraftFilter] = useState(engineFilter);
+  const [draftTrack, setDraftTrack] = useState(trackId ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -91,6 +104,8 @@ export function ImuSessionSettings({
     setNewBikeName("");
     setDraftGroup(groupId ?? "");
     setNewGroupName("");
+    setDraftFilter(engineFilter);
+    setDraftTrack(trackId ?? "");
     setBusy(false);
     setError(null);
   }
@@ -137,7 +152,8 @@ export function ImuSessionSettings({
     (draftRider.trim() || null) !== (riderName ?? null) ||
     (draftBike || null) !== (bikeId ?? null) ||
     (draftGroup || null) !== (groupId ?? null) ||
-    draftFilter !== engineFilter;
+    draftFilter !== engineFilter ||
+    (draftTrack || null) !== (trackId ?? null);
   const valid =
     draftName.trim().length > 0 &&
     groupFormValid(draftGroup, newGroupName) &&
@@ -159,6 +175,20 @@ export function ImuSessionSettings({
       setBusy(false);
       setError(result.message);
       return;
+    }
+    // The track has its own action (the track editor's): only when it
+    // changed, so saving a name does not make the automatic pick a hand one.
+    if ((draftTrack || null) !== (trackId ?? null)) {
+      const tracked = await setImuSessionTrack({
+        sessionId,
+        trackId: draftTrack || null,
+        byHand: true,
+      });
+      if (tracked.status === "error") {
+        setBusy(false);
+        setError(tracked.message);
+        return;
+      }
     }
     setOpen(false);
     setBusy(false);
@@ -217,6 +247,22 @@ export function ImuSessionSettings({
             newGroupName={newGroupName}
             onNewGroupNameChange={setNewGroupName}
           />
+
+          <div className="space-y-1.5">
+            <Label htmlFor="settings-track">{t.sessions.settings.track}</Label>
+            <NativeSelect
+              id="settings-track"
+              value={draftTrack}
+              onChange={(event) => setDraftTrack(event.target.value)}
+            >
+              <option value="">{t.sessions.settings.noTrack}</option>
+              {tracks.map((track) => (
+                <option key={track.id} value={track.id}>
+                  {track.name}
+                </option>
+              ))}
+            </NativeSelect>
+          </div>
 
           {error && <p className="text-sm text-destructive">{error}</p>}
 
