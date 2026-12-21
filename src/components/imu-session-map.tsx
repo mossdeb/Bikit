@@ -1199,7 +1199,13 @@ export function ImuSessionMap({
     // `imu-map` is the hook the credits' styling hangs off (globals.css):
     // a Leaflet-owned class cannot be reached from a Tailwind variant here.
     <div
-      className={cn("imu-map relative overflow-hidden bg-sidebar", className)}
+      // `isolate`: Leaflet's panes and controls (z 400–1000) stay inside
+      // the map, so a menu opened over it — the track editor's Pista picker,
+      // portaled at z-50 — is not drawn under it (2026-12-21).
+      className={cn(
+        "imu-map relative isolate overflow-hidden bg-sidebar",
+        className,
+      )}
     >
       <div
         ref={containerRef}

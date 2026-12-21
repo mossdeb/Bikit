@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Bike, Flag, UsersRound, type LucideIcon } from "lucide-react";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { hasLabAccess } from "@/lib/lab-access";
@@ -11,6 +12,7 @@ import { BikeIcon } from "@/components/bike-icon";
 import { ProAddBikeButton } from "@/components/pro-bike-actions";
 import { ProRiderDelete } from "@/components/pro-rider-delete";
 import { ProTrackDelete } from "@/components/pro-track-delete";
+import { ProTrackPlace } from "@/components/pro-track-place";
 import { groupBikeSetups, type BikeSetupRow } from "@/lib/imu/bike-setups";
 import { isSetupValues } from "@/lib/imu/setup";
 
@@ -32,6 +34,35 @@ const TAB_PARAM: Record<FleetTab, string | null> = {
   riders: "riders",
   tracks: "pistas",
 };
+const TAB_ICON: Record<FleetTab, LucideIcon> = {
+  bikes: Bike,
+  riders: UsersRound,
+  tracks: Flag,
+};
+
+/** Tracks whose starts are within this of one another, km, are one place
+ * in the Paddock's list (2026-12-21): a trail centre's tracks together. */
+const PLACE_KM = 5;
+
+type Gate = { latDeg: number; lonDeg: number };
+function gateOf(definition: unknown): Gate | null {
+  const d = definition as { entry?: Gate; laps?: unknown } | null;
+  const g = d?.entry;
+  return g && Number.isFinite(g.latDeg) && Number.isFinite(g.lonDeg) ? g : null;
+}
+function kmBetween(a: Gate, b: Gate): number {
+  const rad = Math.PI / 180;
+  const x =
+    (b.lonDeg - a.lonDeg) * rad * Math.cos(((a.latDeg + b.latDeg) / 2) * rad);
+  const y = (b.latDeg - a.latDeg) * rad;
+  return Math.hypot(x, y) * 6371;
+}
+/** The name a track's own name gives its place: the council after the
+ * comma in "Alcaria, São Brás de Alportel - Nova pista 33". */
+function councilInName(name: string): string | null {
+  const m = name.match(/^[^,]+,\s*([^-]+?)\s+-\s/);
+  return m ? m[1].trim() : null;
+}
 
 export default async function ProBikesPage({
   searchParams,
@@ -80,7 +111,7 @@ export default async function ProBikesPage({
       .eq("user_id", userId),
     supabase
       .from("imu_tracks")
-      .select("id, name, reference_session_id")
+      .select("id, name, reference_session_id, definition")
       .eq("user_id", userId),
   ]);
 
@@ -113,8 +144,66 @@ export default async function ProBikesPage({
   for (const s of sessions ?? [])
     if (s.track_id) runsOn.set(s.track_id, (runsOn.get(s.track_id) ?? 0) + 1);
   const tracks = (trackRows ?? [])
-    .map((t) => ({ ...t, runs: runsOn.get(t.id) ?? 0 }))
+    .map((t) => ({
+      ...t,
+      runs: runsOn.get(t.id) ?? 0,
+      gate: gateOf(t.definition),
+    }))
     .sort((a, b) => b.runs - a.runs || a.name.localeCompare(b.name));
+  // …grouped by place (by request, 2026-12-21): starts within PLACE_KM of
+  // one another, chained, are one group; the group with most runs first,
+  // each in the order above. A track with no start lines is a group of its
+  // own at the end.
+  const groups: (typeof tracks)[] = [];
+  for (const track of tracks) {
+    const near = groups.filter(
+      (g) =>
+        track.gate != null &&
+        g.some(
+          (o) => o.gate != null && kmBetween(o.gate, track.gate!) <= PLACE_KM,
+        ),
+    );
+    if (near.length === 0) groups.push([track]);
+    else {
+      const [first, ...rest] = near;
+      first.push(track);
+      for (const g of rest) {
+        first.push(...g);
+        groups.splice(groups.indexOf(g), 1);
+      }
+    }
+  }
+  const runsOf = (g: typeof tracks) => g.reduce((n, x) => n + x.runs, 0);
+  const placeGroups = groups
+    .map((g) => {
+      const order = [...g].sort(
+        (a, b) => b.runs - a.runs || a.name.localeCompare(b.name),
+      );
+      const gates = order.flatMap((x) => (x.gate ? [x.gate] : []));
+      const centre =
+        gates.length > 0
+          ? {
+              lat: gates.reduce((n, x) => n + x.latDeg, 0) / gates.length,
+              lon: gates.reduce((n, x) => n + x.lonDeg, 0) / gates.length,
+            }
+          : null;
+      const named = order
+        .map((x) => councilInName(x.name))
+        .find((x) => x != null);
+      return {
+        tracks: order,
+        centre,
+        fallback:
+          named ??
+          (centre
+            ? `${centre.lat.toFixed(3)}, ${centre.lon.toFixed(3)}`
+            : t.report.bikes.trackPlaceUnknown),
+      };
+    })
+    .sort((a, b) => {
+      if (!a.centre !== !b.centre) return a.centre ? -1 : 1;
+      return runsOf(b.tracks) - runsOf(a.tracks);
+    });
   const sessionCount = new Map<string, number>();
   for (const s of sessions ?? [])
     if (s.bike_id)
@@ -147,34 +236,54 @@ export default async function ProBikesPage({
   return (
     <div className="pt-4 sm:pt-8">
       {/* The tabs, by importance (2026-11-15). */}
-      <nav className="mb-6 inline-flex rounded-full bg-muted p-1">
-        {(Object.keys(TAB_PARAM) as FleetTab[]).map((key) => (
-          <Link
-            key={key}
-            href={
-              TAB_PARAM[key]
-                ? `/pro/bicicletas?tab=${TAB_PARAM[key]}`
-                : "/pro/bicicletas"
-            }
-            aria-current={tab === key ? "page" : undefined}
-            className={cn(
-              "flex h-9 items-center rounded-full px-4 text-sm font-medium transition-colors",
-              tab === key
-                ? "bg-card text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {t.report.bikes.tabs[key]}
-          </Link>
-        ))}
-      </nav>
+      {/* The page's own title, as "Sessões" has (by request, 2026-12-21);
+          the tab's name under the tabs is a heading of the second rank. */}
+      <h1 className="mb-6 font-display text-[32px] leading-tight font-bold">
+        {t.nav.bikes}
+      </h1>
+      {/* As the session's tabs (by request, 2026-12-21): a white bar, the
+          tab open a black pill, each with its mark. */}
+      {/* Centred, as the session's (by request, 2026-12-21); scrolls
+          sideways on a phone rather than wrapping. */}
+      <div className="mb-6 flex justify-center">
+        <nav
+          className={cn(
+            "flex max-w-full items-center gap-1 overflow-x-auto rounded-full bg-card p-1 [scrollbar-width:none]",
+            DARK_CARD_HAIRLINE,
+          )}
+        >
+          {(Object.keys(TAB_PARAM) as FleetTab[]).map((key) => (
+            <Link
+              key={key}
+              href={
+                TAB_PARAM[key]
+                  ? `/pro/bicicletas?tab=${TAB_PARAM[key]}`
+                  : "/pro/bicicletas"
+              }
+              aria-current={tab === key ? "page" : undefined}
+              className={cn(
+                "flex h-[42px] items-center gap-2 rounded-full px-5 text-base font-medium whitespace-nowrap transition-colors",
+                tab === key
+                  ? "bg-foreground text-background"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {(() => {
+                const Icon = TAB_ICON[key];
+                return <Icon aria-hidden className="size-4 shrink-0" />;
+              })()}
+              {t.report.bikes.tabs[key]}
+            </Link>
+          ))}
+        </nav>
+      </div>
       {/* The title on the left, "Adicionar bicicleta" in the top-right
           corner (by request, 2026-10-27) — on the bikes' tab. */}
       <div className="mb-6 flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="font-display text-2xl font-bold">
+          <h2 className="font-display text-2xl font-bold">
             {t.report.bikes.tabs[tab]}
-          </h1>
+          </h2>
           <p className="mt-1 text-sm text-muted-foreground">
             {tab === "bikes"
               ? dict.bikes.fleetCount(bikes?.length ?? 0)
@@ -227,41 +336,62 @@ export default async function ProBikesPage({
             {t.report.bikes.noTracks}
           </p>
         ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {tracks.map((track) => (
-              // A card, not a link (2026-11-15): "Delete" in its corner,
-              // and "View more" opens the editor, on the run its lines
-              // were drawn from.
-              <div
-                key={track.id}
-                className={`flex h-full flex-col rounded-lg bg-card p-5 ${DARK_CARD_HAIRLINE}`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <h2 className="min-w-0 font-display text-[20px] font-bold">
-                    {track.name}
-                  </h2>
-                  <div className="-mt-2 -mr-2">
-                    <ProTrackDelete
-                      trackId={track.id}
-                      name={track.name}
-                      runs={track.runs}
+          <div className="space-y-8">
+            {placeGroups.map((group) => (
+              <section key={group.tracks[0].id}>
+                <h2 className="mb-3 flex items-baseline gap-2 font-display text-lg font-semibold">
+                  {group.centre ? (
+                    <ProTrackPlace
+                      lat={group.centre.lat}
+                      lon={group.centre.lon}
+                      locale={locale}
+                      fallback={group.fallback}
                     />
-                  </div>
-                </div>
-                <div className="mt-auto flex items-center justify-between gap-3 pt-4">
-                  <p className="text-sm font-semibold tabular-nums">
-                    {t.report.bikes.runCount(track.runs)}
-                  </p>
-                  {track.reference_session_id && (
-                    <Link
-                      href={`/pro/sessoes/${track.reference_session_id}/pista?pista=${track.id}`}
-                      className="flex h-11 shrink-0 items-center justify-center rounded-full bg-muted px-4 text-sm font-semibold transition-colors hover:bg-muted/70"
-                    >
-                      {dict.bikes.viewBike}
-                    </Link>
+                  ) : (
+                    group.fallback
                   )}
+                  <span className="text-sm font-normal text-muted-foreground">
+                    {t.report.bikes.trackCount(group.tracks.length)}
+                  </span>
+                </h2>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {group.tracks.map((track) => (
+                    // A card, not a link (2026-11-15): "Delete" in its corner,
+                    // and "View more" opens the editor, on the run its lines
+                    // were drawn from.
+                    <div
+                      key={track.id}
+                      className={`flex h-full flex-col rounded-lg bg-card p-5 ${DARK_CARD_HAIRLINE}`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <h2 className="min-w-0 font-display text-[20px] font-bold">
+                          {track.name}
+                        </h2>
+                        <div className="-mt-2 -mr-2">
+                          <ProTrackDelete
+                            trackId={track.id}
+                            name={track.name}
+                            runs={track.runs}
+                          />
+                        </div>
+                      </div>
+                      <div className="mt-auto flex items-center justify-between gap-3 pt-4">
+                        <p className="text-sm font-semibold tabular-nums">
+                          {t.report.bikes.runCount(track.runs)}
+                        </p>
+                        {track.reference_session_id && (
+                          <Link
+                            href={`/pro/sessoes/${track.reference_session_id}/pista?pista=${track.id}`}
+                            className="flex h-11 shrink-0 items-center justify-center rounded-full bg-muted px-4 text-sm font-semibold transition-colors hover:bg-muted/70"
+                          >
+                            {dict.bikes.viewBike}
+                          </Link>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              </div>
+              </section>
             ))}
           </div>
         )

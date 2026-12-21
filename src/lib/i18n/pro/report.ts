@@ -418,6 +418,7 @@ const en = {
       "No riders yet. The rider's name written on a session shows up here.",
     noTracks:
       "No tracks yet. Draw one from a session's start and finish lines.",
+    trackPlaceUnknown: "No location",
     title: "Bikes",
     empty: "No bikes yet. Register one in Bikit and it shows up here.",
     /** "2 setups in 5 sessions" — the two counts come formatted from
@@ -803,6 +804,7 @@ const pt: typeof en = {
       "Ainda não há riders. O nome do rider escrito numa sessão aparece aqui.",
     noTracks:
       "Ainda não há pistas. Desenha uma a partir da partida e da chegada de uma sessão.",
+    trackPlaceUnknown: "Sem localização",
     title: "Bicicletas",
     empty: "Ainda não há bicicletas. Regista uma no Bikit e ela aparece aqui.",
     setupsInSessions: (setups, sessions) => `${setups} em ${sessions}`,
