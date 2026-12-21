@@ -354,11 +354,7 @@ function furthestFrom(
  * a run's way starts on the line, a track's outline a few points either
  * side of it.
  */
-export function samePath(
-  a: LatLon[],
-  b: LatLon[],
-  lines: GatePair,
-): boolean {
+export function samePath(a: LatLon[], b: LatLon[], lines: GatePair): boolean {
   if (a.length < 2 || b.length < 2) return true;
   const xy = planar(a[0]);
   const pa = a.map(xy);
@@ -531,15 +527,69 @@ export function pickTrack<T extends { id: string; name: string }>(
   const said = nameKey(trackNameOfRun(runName) ?? "");
   if (said) {
     const exact = timed.filter((p) => nameKey(p.track.name) === said);
-    if (exact.length > 0) return byCover(exact);
+    if (exact.length > 0) return byCover(newestVersions(exact, timed));
     // "Casa DH" names "Casa DH race": one name within the other.
     const partial = timed.filter((p) => {
       const key = nameKey(p.track.name);
       return key.includes(said) || said.includes(key);
     });
-    if (partial.length > 0) return byCover(partial);
+    if (partial.length > 0) return byCover(newestVersions(partial, timed));
   }
   return byCover(timed);
+}
+
+/** What may follow a name to make it a newer version of the same track:
+ * "Javaly 2.0" of "Javaly", "Porno Dave v3" of "Porno Dave" — a number,
+ * with or without a v. "Passarinhos-RoadGap-XdreamRoadGap" is not one of
+ * "Passarinhos-RoadGap": a word after it is another line. */
+const VERSION_SUFFIX = /^v?\d+$/;
+
+/**
+ * The tracks a name matched, each replaced by its newest version the run
+ * also passes (by request, 2026-12-21): a track redrawn as "Javaly 2.0"
+ * takes the runs named "Javaly", which it passes as the old one did — the
+ * old name would otherwise keep them, being the nearer match.
+ */
+/** The version at the end of a name: [2, 0] for "Javaly 2.0", [3] for
+ * "Porno Dave v3", [] for none. */
+function versionOf(name: string): number[] {
+  const m = /v?(\d+(?:[.,]\d+)*)\s*$/i.exec(name.trim());
+  return m ? m[1].split(/[.,]/).map(Number) : [];
+}
+
+function compareVersions(a: number[], b: number[]): number {
+  for (let k = 0; k < Math.max(a.length, b.length); k++) {
+    const d = (a[k] ?? 0) - (b[k] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+function newestVersions<P extends { track: { name: string } }>(
+  matched: P[],
+  timed: P[],
+): P[] {
+  const out = new Set<P>();
+  for (const m of matched) {
+    const base = nameKey(m.track.name);
+    const versions = timed.filter((p) => {
+      const key = nameKey(p.track.name);
+      return (
+        key.startsWith(base) && VERSION_SUFFIX.test(key.slice(base.length))
+      );
+    });
+    if (versions.length === 0) {
+      out.add(m);
+      continue;
+    }
+    // The highest version is the newest: "Javaly 3" over "Javaly 2.0",
+    // read from the name as written — the key reads "2.0" as 20.
+    const newest = [...versions].sort((a, b) =>
+      compareVersions(versionOf(b.track.name), versionOf(a.track.name)),
+    )[0];
+    out.add(newest);
+  }
+  return [...out];
 }
 
 /**

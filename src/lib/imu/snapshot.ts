@@ -861,7 +861,12 @@ export function snapshotPassTrace(
     );
     trace.gForce.push(valueAt(tMs, prepared.gForce, at));
   }
-  const altM = altitudeTrace(prepared.session.gps, pass.entryMs, stepMs, steps + 1);
+  const altM = altitudeTrace(
+    prepared.session.gps,
+    pass.entryMs,
+    stepMs,
+    steps + 1,
+  );
   if (altM) trace.altM = altM;
   return trace;
 }
@@ -893,7 +898,11 @@ function altitudeTrace(
   return raw.map((_, i) => {
     let sum = 0;
     let n = 0;
-    for (let j = Math.max(0, i - half); j <= Math.min(raw.length - 1, i + half); j++) {
+    for (
+      let j = Math.max(0, i - half);
+      j <= Math.min(raw.length - 1, i + half);
+      j++
+    ) {
       sum += raw[j];
       n++;
     }
@@ -1212,6 +1221,12 @@ export interface SnapshotTrackIndex {
   bounds: { minLat: number; maxLat: number; minLon: number; maxLon: number };
   /** [lat, lon] pairs, in the order ridden. */
   outline: [number, number][];
+  /** The whole recording's, when the run is trimmed (2026-12-21): what
+   * "may it pass these lines?" asks of, so a track drawn later — starting
+   * above this run's trim or finishing below it — still finds the run.
+   * The outline above stays the trimmed run's, for its thumbnail, the
+   * setups' comparison and a track's way between its lines. */
+  full?: { bounds: SnapshotTrackIndex["bounds"]; outline: [number, number][] };
 }
 
 /** Douglas–Peucker over points already in metres: the indices kept, in
@@ -1291,6 +1306,26 @@ export function buildTrackIndex(
   };
 }
 
+/** The index a run keeps: its trimmed run's, with the whole recording's
+ * beside it when the trim cut anything off. */
+export function buildRunTrackIndex(
+  cropped: GpsChannels | null,
+  whole: GpsChannels | null,
+  trimmed: boolean,
+): SnapshotTrackIndex | null {
+  const index = buildTrackIndex(cropped);
+  if (!index || !trimmed) return index;
+  const all = buildTrackIndex(whole);
+  return all ? { ...index, full: all } : index;
+}
+
+/** Whether a run's stored index already answers for its whole recording:
+ * untrimmed, or trimmed with the whole one beside it. */
+export function trackIndexIsWhole(value: unknown, trimmed: boolean): boolean {
+  if (!isTrackIndex(value)) return false;
+  return !trimmed || value.full != null;
+}
+
 export function isGate(value: unknown): value is SnapshotGate {
   if (!value || typeof value !== "object") return false;
   const g = value as Record<string, unknown>;
@@ -1331,6 +1366,12 @@ export function isGatePair(value: unknown): value is GatePair {
  * JSON, and a row written by an older build, or by hand, is not trusted to
  * have the shape. */
 export function isTrackIndex(value: unknown): value is SnapshotTrackIndex {
+  if (!isIndexShape(value)) return false;
+  const full = (value as Record<string, unknown>).full;
+  return full == null || isIndexShape(full);
+}
+
+function isIndexShape(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   const v = value as Record<string, unknown>;
   const b = v.bounds as Record<string, unknown> | undefined;
@@ -1363,7 +1404,9 @@ export function trackIndexNearGate(
   const cosLat = Math.cos(gate.latDeg * RAD);
   const dLat = reachM / (EARTH_R * RAD);
   const dLon = reachM / (EARTH_R * RAD * cosLat);
-  const { bounds: b } = index;
+  // The whole recording's when kept: a trim is the run on its own track,
+  // not everywhere the bike went.
+  const { bounds: b, outline: o } = index.full ?? index;
   if (
     gate.latDeg < b.minLat - dLat ||
     gate.latDeg > b.maxLat + dLat ||
@@ -1371,7 +1414,6 @@ export function trackIndexNearGate(
     gate.lonDeg > b.maxLon + dLon
   )
     return false;
-  const o = index.outline;
   const x = (p: [number, number]) =>
     (p[1] - gate.lonDeg) * RAD * EARTH_R * cosLat;
   const y = (p: [number, number]) => (p[0] - gate.latDeg) * RAD * EARTH_R;

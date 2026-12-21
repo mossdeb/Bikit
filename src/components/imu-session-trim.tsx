@@ -17,7 +17,7 @@ import { Label } from "@/components/ui/label";
 import { useProDict } from "@/components/pro-locale";
 import type { ImuSessionData } from "@/lib/imu/format";
 import { formatSessionTime, sessionSummary } from "@/lib/imu/derive";
-import { buildTrackIndex } from "@/lib/imu/snapshot";
+import { buildRunTrackIndex } from "@/lib/imu/snapshot";
 import {
   parseSessionTime,
   suggestTrim,
@@ -286,7 +286,7 @@ export async function saveImuSessionTrim(
     jumpCount: summary.jumpCount,
     impactCount: summary.impactCount,
     airtimeMs: summary.airtimeMs,
-    trackIndex: buildTrackIndex(cropped.gps),
+    trackIndex: buildRunTrackIndex(cropped.gps, whole.gps, next != null),
     byTrack,
   });
 }

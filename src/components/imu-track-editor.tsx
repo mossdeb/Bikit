@@ -13,6 +13,7 @@ import type { ImuMountOrientation, ImuSessionData } from "@/lib/imu/format";
 import type { ImuSessionTrim } from "@/lib/imu/trim";
 import { formatSessionTime } from "@/lib/imu/derive";
 import {
+  buildTrackIndex,
   createLineAt,
   distanceAt,
   lineCrossings,
@@ -32,14 +33,16 @@ import {
   type TimedRun,
 } from "@/lib/imu/timed-track";
 import { PERFECT_RUN_SECTORS, sectorBoundaries } from "@/lib/imu/perfect-run";
-import type {
-  ImuTimedTrack,
-  ImuTrackCandidate,
+import {
+  candidateTrackId,
+  type ImuTimedTrack,
+  type ImuTrackCandidate,
 } from "@/lib/imu/track-candidates";
 import {
   setImuSessionTrack,
   setImuTrackSplits,
 } from "@/lib/actions/imu-tracks";
+import { setImuSessionWholeIndex } from "@/lib/actions/imu";
 import {
   Select,
   SelectContent,
@@ -102,11 +105,20 @@ function useTrackRuns({
   track,
   sessionId,
   candidates,
+  tracks,
 }: {
   track: ImuTimedTrack | null;
   sessionId: string;
   candidates: ImuTrackCandidate[];
+  /** All the account's tracks: each run read is given its one track among
+   * them (2026-12-21), so a track drawn or redrawn here takes the runs it
+   * now times without each run's page being opened first. */
+  tracks: ImuTimedTrack[];
 }): TrackRuns | null {
+  const tracksNow = useRef(tracks);
+  useEffect(() => {
+    tracksNow.current = tracks;
+  }, [tracks]);
   const locale = useProLocale();
   const [state, setState] = useState<{ id: string; runs: TrackRuns } | null>(
     null,
@@ -128,6 +140,23 @@ function useTrackRuns({
           );
           if (!r.data) return null;
           const prepared = prepareSnapshotSession(r.data);
+          // The run's one track among the account's, written when the row
+          // says otherwise — a run the rider placed by hand stays put.
+          if (!c.trackByHand) {
+            const own = candidateTrackId(prepared, c, tracksNow.current);
+            if (own !== c.trackId)
+              void setImuSessionTrack({
+                sessionId: c.id,
+                trackId: own,
+                byHand: false,
+              });
+          }
+          // …and its index completed, for the runs trimmed before the whole
+          // recording's was kept.
+          if (!c.indexIsWhole) {
+            const full = buildTrackIndex(r.data.gps);
+            if (full) void setImuSessionWholeIndex({ sessionId: c.id, full });
+          }
           // Kept with no run too: the lines being drawn may bring it back.
           return {
             name: c.name,
@@ -438,6 +467,7 @@ function Editor({
     track: editing?.track ?? null,
     sessionId,
     candidates,
+    tracks,
   });
   const selfRun = drawn?.reference ?? null;
   // The others timed between the lines as they stand now — deferred, so a

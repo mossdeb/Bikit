@@ -1,5 +1,8 @@
 import Link from "next/link";
-import { Bike, Flag, UsersRound, type LucideIcon } from "lucide-react";
+import type { ComponentType } from "react";
+import { Flag } from "lucide-react";
+import { BIKE_ICON_FALLBACK } from "@/components/bike-type-icon";
+import { ImuRiderGlyph } from "@/components/imu-pro-logo";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { hasLabAccess } from "@/lib/lab-access";
@@ -34,9 +37,11 @@ const TAB_PARAM: Record<FleetTab, string | null> = {
   riders: "riders",
   tracks: "pistas",
 };
-const TAB_ICON: Record<FleetTab, LucideIcon> = {
-  bikes: Bike,
-  riders: UsersRound,
+/** The Pro area's own drawings where it has them (by request, 2026-12-21):
+ * the standard bike the bike cards fall back to, and the rider's helmet. */
+const TAB_ICON: Record<FleetTab, ComponentType<{ className?: string }>> = {
+  bikes: BIKE_ICON_FALLBACK,
+  riders: ImuRiderGlyph,
   tracks: Flag,
 };
 
@@ -270,7 +275,7 @@ export default async function ProBikesPage({
             >
               {(() => {
                 const Icon = TAB_ICON[key];
-                return <Icon aria-hidden className="size-4 shrink-0" />;
+                return <Icon className="size-4 shrink-0" />;
               })()}
               {t.report.bikes.tabs[key]}
             </Link>

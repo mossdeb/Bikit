@@ -3,6 +3,7 @@ import type { ImuMountOrientation } from "@/lib/imu/format";
 import { trimOf, type ImuSessionTrim } from "@/lib/imu/trim";
 import {
   isTrackIndex,
+  trackIndexIsWhole,
   trackIndexMayPass,
   trackIndexNearGate,
 } from "@/lib/imu/snapshot";
@@ -46,6 +47,9 @@ export interface ImuTrackCandidate {
    * rider chose it. */
   trackId: string | null;
   trackByHand: boolean;
+  /** Its track index answers for the whole recording (2026-12-21): when
+   * not, the first read of its file completes it. */
+  indexIsWhole: boolean;
 }
 
 /**
@@ -86,7 +90,9 @@ export async function loadTimedTracks(
   const used = new Set<string>();
   const outlineOf = new Map(
     (sessions ?? []).flatMap((s) =>
-      isTrackIndex(s.track_index) ? [[s.id, s.track_index.outline] as const] : [],
+      isTrackIndex(s.track_index)
+        ? [[s.id, s.track_index.outline] as const]
+        : [],
     ),
   );
   const tracks = rows.map((row) => {
@@ -126,6 +132,10 @@ export async function loadTimedTracks(
       motorbike: s.engine_filter,
       trackId: s.track_id,
       trackByHand: s.track_by_hand,
+      indexIsWhole: trackIndexIsWhole(
+        s.track_index,
+        s.trim_start_ms != null || s.trim_end_ms != null,
+      ),
     }));
   return { tracks, candidates };
 }

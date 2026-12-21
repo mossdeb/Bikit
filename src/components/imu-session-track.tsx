@@ -29,7 +29,8 @@ import { useProDict, useProLocale } from "@/components/pro-locale";
 import type { ImuSessionData } from "@/lib/imu/format";
 import { formatSessionTime } from "@/lib/imu/derive";
 import { formatDate } from "@/lib/format";
-import { prepareSnapshotSession } from "@/lib/imu/snapshot";
+import { buildTrackIndex, prepareSnapshotSession } from "@/lib/imu/snapshot";
+import { setImuSessionWholeIndex } from "@/lib/actions/imu";
 import { parseSessionTime, type ImuSessionTrim } from "@/lib/imu/trim";
 import { loadWholeImuSession } from "@/lib/imu/use-imu-session";
 import { lookupPlaceName, readCachedPlace } from "@/lib/imu/place-name";
@@ -626,6 +627,7 @@ function TrackView({
   const cache = useRef(new Map<string, Promise<Prepared | null>>());
   const synced = useRef(new Set<string>());
   const trackSynced = useRef(new Set<string>());
+  const wholeIndexed = useRef(new Set<string>());
 
   useEffect(() => {
     let live = true;
@@ -652,6 +654,13 @@ function TrackView({
         ) {
           synced.current.add(c.id);
           void saveImuSessionTrim(c.id, p.session, target, true);
+        }
+        // A run trimmed before the whole recording's index was kept
+        // (2026-12-21) gets it now its file is read, once.
+        if (p && !c.indexIsWhole && !wholeIndexed.current.has(c.id)) {
+          wholeIndexed.current.add(c.id);
+          const full = buildTrackIndex(p.session.gps);
+          if (full) void setImuSessionWholeIndex({ sessionId: c.id, full });
         }
         // Its one track (2026-11-15): it is listed on that track only,
         // and the dialog fills it in for the runs no page has opened yet.
@@ -782,9 +791,7 @@ function TrackView({
 
       <div>
         {/* In the card the heading says it (by request, 2026-12-21). */}
-        {!card && (
-          <p className="mb-2 text-sm font-semibold">{t.runsTitle}</p>
-        )}
+        {!card && <p className="mb-2 text-sm font-semibold">{t.runsTitle}</p>}
         <ol
           // Outlined in the card too, as the dialog's list (by request,
           // 2026-12-21); clipped, so the tinted row keeps the corners.

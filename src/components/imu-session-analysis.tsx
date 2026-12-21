@@ -2,7 +2,10 @@
 
 import { AnimatedNumber } from "@/components/animated-number";
 import { SessionDataContext } from "@/components/imu-session-data";
-import { recordImuSessionRiderSag } from "@/lib/actions/imu";
+import {
+  recordImuSessionRiderSag,
+  setImuSessionWholeIndex,
+} from "@/lib/actions/imu";
 import { riderAttitude, storedRiderSag } from "@/lib/imu/rider-sag";
 import {
   useCallback,
@@ -87,6 +90,7 @@ import type {
   ImuTrackCandidate,
 } from "@/lib/imu/track-candidates";
 import {
+  buildTrackIndex,
   firstWheelAt,
   prepareSnapshotSession,
   snapshotKindOf,
@@ -1454,12 +1458,16 @@ export function ImuSessionAnalysis({
   layoutEditable = false,
   sessionName = "",
   storedTrack = { id: null, byHand: false },
+  indexIsWhole = true,
 }: {
   /** The run's name, which names its track when it can (pickTrack). */
   sessionName?: string;
   /** The one track the row keeps for this run (migration 00059), and
    * whether the rider chose it. */
   storedTrack?: { id: string | null; byHand: boolean };
+  /** The row's track index already answers for the whole recording
+   * (trackIndexIsWhole); when not, it is completed once the file is read. */
+  indexIsWhole?: boolean;
   /** The Perfect Run is shown (hasPerfectRun: every Pro account since
    * 2026-11-12). */
   perfectRun?: boolean;
@@ -1558,6 +1566,17 @@ export function ImuSessionAnalysis({
     trackSynced.current = runTrack;
     void setImuSessionTrack({ sessionId, trackId: runTrack, byHand: false });
   }, [allTimed, runTrack, storedTrack.id, storedTrack.byHand, sessionId]);
+  // A trimmed run written before the whole recording's index was kept
+  // (2026-12-21) gets it here, once: what lets a track drawn later above
+  // or below this trim find the run.
+  const indexCompleted = useRef(false);
+  useEffect(() => {
+    if (indexIsWhole || !whole || indexCompleted.current) return;
+    const full = buildTrackIndex(whole.gps);
+    if (!full) return;
+    indexCompleted.current = true;
+    void setImuSessionWholeIndex({ sessionId, full });
+  }, [indexIsWhole, whole, sessionId]);
   // The Perfect Run of the first track it passes, for the ranking's line
   // and the track dialog's tab — read once, here.
   const perfect = usePerfectRun({

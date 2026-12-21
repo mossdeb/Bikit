@@ -22,7 +22,7 @@ import type { ImuSessionSummary } from "@/lib/imu/derive";
 import type { ImuSessionGroupRef } from "@/lib/imu/groups";
 import type { ImuSessionBikeRef } from "@/lib/imu/bike-ref";
 import {
-  buildTrackIndex,
+  buildRunTrackIndex,
   isTrackIndex,
   prepareSnapshotSession,
 } from "@/lib/imu/snapshot";
@@ -82,7 +82,9 @@ export async function loadImportTracks(): Promise<ImportTrack[]> {
     : { data: [] };
   const outlineOf = new Map(
     (refs ?? []).flatMap((s) =>
-      isTrackIndex(s.track_index) ? [[s.id, s.track_index.outline] as const] : [],
+      isTrackIndex(s.track_index)
+        ? [[s.id, s.track_index.outline] as const]
+        : [],
     ),
   );
   return (data ?? []).flatMap((row) => {
@@ -267,7 +269,7 @@ export async function uploadAndRegisterImuSession(input: {
     // Where it went, for Snapshots to know which sessions to fetch — built
     // here because the browser is the one side that has the parsed track.
     // Of the trimmed run when there is one, as the trim dialog builds it.
-    trackIndex: buildTrackIndex(gps),
+    trackIndex: buildRunTrackIndex(gps, session.gps, trim != null),
     trim,
     trimByTrack,
     // The rider-sag step's reading (firmware V18), for the setup's
@@ -324,7 +326,7 @@ export async function uploadAndRegisterImuSession(input: {
       jumpCount: figures.jumpCount,
       impactCount: figures.impactCount,
       airtimeMs: figures.airtimeMs,
-      trackIndex: buildTrackIndex(gps),
+      trackIndex: buildRunTrackIndex(gps, session.gps, trim != null),
       byTrack: false,
     });
     return { ok: true, track: null };

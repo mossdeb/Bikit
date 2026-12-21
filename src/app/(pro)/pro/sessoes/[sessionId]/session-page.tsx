@@ -42,7 +42,7 @@ import {
   SETUP_COMPONENT_CATEGORIES,
   setupLabelsOf,
 } from "@/lib/imu/setup-labels";
-import { isSnapshotDefinition } from "@/lib/imu/snapshot";
+import { isSnapshotDefinition, trackIndexIsWhole } from "@/lib/imu/snapshot";
 import { loadTimedTracks } from "@/lib/imu/track-candidates";
 import { AdminOnly } from "@/components/admin-ui";
 
@@ -82,7 +82,7 @@ export async function SessionPage({
   const { data: session } = await supabase
     .from("imu_sessions")
     .select(
-      "id, name, rider_name, bike_id, group_id, mount_orientation, setup_id, created_at, duration_ms, sample_rate_hz, sample_count, storage_path, trim_start_ms, trim_end_ms, trim_by_track, rider_sag, engine_filter, track_id, track_by_hand",
+      "id, name, rider_name, bike_id, group_id, mount_orientation, setup_id, created_at, duration_ms, sample_rate_hz, sample_count, storage_path, trim_start_ms, trim_end_ms, trim_by_track, rider_sag, engine_filter, track_id, track_by_hand, track_index",
     )
     .eq("id", sessionId)
     .eq("user_id", userId)
@@ -321,6 +321,10 @@ export async function SessionPage({
         trackCandidates={trackCandidates}
         sessionName={session.name}
         storedTrack={{ id: session.track_id, byHand: session.track_by_hand }}
+        indexIsWhole={trackIndexIsWhole(
+          session.track_index,
+          session.trim_start_ms != null || session.trim_end_ms != null,
+        )}
         perfectRun={hasPerfectRun(email)}
         layoutEditable={layoutEditable}
         header={

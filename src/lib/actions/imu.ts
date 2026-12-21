@@ -112,7 +112,9 @@ export interface CreateImuSessionInput {
  */
 export async function createImuSession(
   input: CreateImuSessionInput,
-): Promise<{ status: "ok"; id: string } | { status: "error"; message: string }> {
+): Promise<
+  { status: "ok"; id: string } | { status: "error"; message: string }
+> {
   const caller = await labCaller();
   if (caller.status === "error") return caller;
   const { supabase, userId, t } = caller;
@@ -187,36 +189,38 @@ export async function createImuSession(
     setupId = latest?.id ?? null;
   }
 
-  const { data: created, error } = await supabase.from("imu_sessions").insert({
-    user_id: userId,
-    bike_id: bikeId,
-    group_id: group.id,
-    setup_id: setupId,
-    name,
-    rider_name: riderName,
-    storage_path: input.storagePath,
-    format: input.format,
-    duration_ms: Math.round(input.durationMs),
-    sample_rate_hz: input.sampleRateHz,
-    sample_count: input.sampleCount,
-    max_g: input.maxG,
-    event_count: input.eventCount,
-    curve_count: input.curveCount,
-    jump_count: input.jumpCount,
-    impact_count: input.impactCount,
-    airtime_ms: Math.round(input.airtimeMs),
-    // Checked for shape above; the generated Json type has no index
-    // signature for an interface to satisfy.
-    track_index: input.trackIndex as unknown as Json,
-    trim_start_ms: trim ? Math.round(trim.startMs) : null,
-    trim_end_ms: trim ? Math.round(trim.endMs) : null,
-    trim_by_track: trim != null && input.trimByTrack === true,
-    rider_sag: riderSag as unknown as Json,
-    ...(input.engineFilter === true && { engine_filter: true }),
-    ...(startedAtMs != null && {
-      created_at: new Date(startedAtMs).toISOString(),
-    }),
-  })
+  const { data: created, error } = await supabase
+    .from("imu_sessions")
+    .insert({
+      user_id: userId,
+      bike_id: bikeId,
+      group_id: group.id,
+      setup_id: setupId,
+      name,
+      rider_name: riderName,
+      storage_path: input.storagePath,
+      format: input.format,
+      duration_ms: Math.round(input.durationMs),
+      sample_rate_hz: input.sampleRateHz,
+      sample_count: input.sampleCount,
+      max_g: input.maxG,
+      event_count: input.eventCount,
+      curve_count: input.curveCount,
+      jump_count: input.jumpCount,
+      impact_count: input.impactCount,
+      airtime_ms: Math.round(input.airtimeMs),
+      // Checked for shape above; the generated Json type has no index
+      // signature for an interface to satisfy.
+      track_index: input.trackIndex as unknown as Json,
+      trim_start_ms: trim ? Math.round(trim.startMs) : null,
+      trim_end_ms: trim ? Math.round(trim.endMs) : null,
+      trim_by_track: trim != null && input.trimByTrack === true,
+      rider_sag: riderSag as unknown as Json,
+      ...(input.engineFilter === true && { engine_filter: true }),
+      ...(startedAtMs != null && {
+        created_at: new Date(startedAtMs).toISOString(),
+      }),
+    })
     .select("id")
     .single();
   if (error || !created)
@@ -921,6 +925,43 @@ export async function forgetImuDevicePin(
     .delete()
     .eq("user_id", caller.userId)
     .eq("device_name", deviceName.trim());
+  if (error) return { status: "error", message: error.message };
+  return { status: "ok" };
+}
+
+/**
+ * The whole recording's index, added beside a trimmed run's (2026-12-21):
+ * rows written before it was kept get it the first time their file is
+ * read, so a track drawn above or below the trim can find the run. Only
+ * the `full` half changes; the trimmed run's own index stays as it is.
+ */
+export async function setImuSessionWholeIndex(input: {
+  sessionId: string;
+  full: SnapshotTrackIndex;
+}): Promise<ImuActionResult> {
+  const caller = await labCaller();
+  if (caller.status === "error") return caller;
+  const { supabase, userId, t } = caller;
+  const full = { bounds: input.full.bounds, outline: input.full.outline };
+  if (!isTrackIndex(full))
+    return { status: "error", message: t.sessions.actions.invalidTrackIndex };
+  const { data: session } = await supabase
+    .from("imu_sessions")
+    .select("id, track_index")
+    .eq("id", input.sessionId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (!session)
+    return { status: "error", message: t.sessions.actions.sessionNotFound };
+  const stored: unknown = session.track_index;
+  if (!isTrackIndex(stored)) return { status: "ok" };
+  const { error } = await supabase
+    .from("imu_sessions")
+    .update({
+      track_index: { ...stored, full } as unknown as Json,
+    })
+    .eq("id", session.id)
+    .eq("user_id", userId);
   if (error) return { status: "error", message: error.message };
   return { status: "ok" };
 }
