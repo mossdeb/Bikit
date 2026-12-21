@@ -73,6 +73,7 @@ import { setImuSessionTrack } from "@/lib/actions/imu-tracks";
 import { sectorBoundaries } from "@/lib/imu/perfect-run";
 import { usePerfectRun } from "@/components/imu-perfect-run";
 import Link from "next/link";
+import { flushSync } from "react-dom";
 import {
   FinishFlag,
   ImuSessionTrackButton,
@@ -7707,15 +7708,32 @@ function useCardLayout(enabled: boolean, config: LayoutConfig) {
  * measured as they change. Zero until measured, and off the test copy. */
 function useLineWidth(el: HTMLElement | null, enabled: boolean) {
   const [line, setLine] = useState({ width: 0, gap: 0 });
-  useEffect(() => {
+  // Measured once before the first paint, then on every change: the
+  // observer alone answers after a paint, and a tab switch remounts the
+  // row — one frame of cards at full width, then the reflow, the jolt
+  // between Overview and Sectors (by request, 2026-12-21).
+  useLayoutEffect(() => {
     if (!enabled || !el) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const width = Math.floor(entry.contentRect.width);
+    const measure = (contentWidth: number) => {
+      const width = Math.floor(contentWidth);
       const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
       setLine((prev) =>
         prev.width === width && prev.gap === gap ? prev : { width, gap },
       );
-    });
+    };
+    const style = getComputedStyle(el);
+    measure(
+      el.clientWidth -
+        (parseFloat(style.paddingLeft) || 0) -
+        (parseFloat(style.paddingRight) || 0),
+    );
+    // The observer answers after layout and before paint; flushSync
+    // renders its answer in that same frame. A row inside another (the
+    // Sectors' cards) is measured before its parent takes its width, and
+    // without it showed one frame at the old width.
+    const observer = new ResizeObserver(([entry]) =>
+      flushSync(() => measure(entry.contentRect.width)),
+    );
     observer.observe(el);
     return () => observer.disconnect();
   }, [el, enabled]);
