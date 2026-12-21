@@ -8,6 +8,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -6320,6 +6321,28 @@ function CornerShape({
   );
 }
 
+/**
+ * Where the chart being scrubbed stood on the screen just before the cursor
+ * moved (2026-12-21). Moving the cursor changes which cards stand: a jump
+ * inside a corner comes in ABOVE the corner's card (the jump goes first),
+ * pushing the chart away from under the pointer — which then read another
+ * instant, and the page jumped back and forth. The card is drawn anew when
+ * that happens, so this is kept outside it and read by the chart that
+ * follows, which puts itself back where the pointer left it.
+ */
+let scrubAnchor: { key: string; top: number; at: number } | null = null;
+
+/** The element that scrolls `el` — an inner card with a set height, or
+ * the page. */
+function scrollerOf(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const y = getComputedStyle(p).overflowY;
+    if ((y === "auto" || y === "scroll") && p.scrollHeight > p.clientHeight)
+      return p;
+  }
+  return null;
+}
+
 function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
   const {
     fromMs,
@@ -6332,6 +6355,35 @@ function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
     seek,
   } = profile;
   const words = useProDict().analysis.card;
+  /** The chart's box, to hold it in place while it is scrubbed. */
+  const boxRef = useRef<HTMLDivElement>(null);
+  const anchorKey = `${curveFromMs}-${curveToMs}`;
+  /** Moves the cursor, noting first where the chart stands. */
+  const scrubTo = (ms: number) => {
+    const box = boxRef.current;
+    if (box)
+      scrubAnchor = {
+        key: anchorKey,
+        top: box.getBoundingClientRect().top,
+        at: performance.now(),
+      };
+    seek?.onCursor(ms);
+  };
+  // After every draw: if this corner's chart was being scrubbed a moment
+  // ago and the cards around it have moved it, scroll it back under the
+  // pointer before the frame is painted.
+  useLayoutEffect(() => {
+    const a = scrubAnchor;
+    const box = boxRef.current;
+    if (!a || !box || a.key !== anchorKey) return;
+    scrubAnchor = null;
+    if (performance.now() - a.at > 500) return;
+    const d = box.getBoundingClientRect().top - a.top;
+    if (Math.abs(d) < 1) return;
+    const scroller = scrollerOf(box);
+    if (scroller) scroller.scrollTop += d;
+    else window.scrollBy({ top: d, behavior: "instant" });
+  });
   /** The instant under the pointer, held to the corner's own span (by
    * request, 2026-12-18): the chart's margins either side reach past the
    * event, and a cursor taken there swapped the card for a neighbour's
@@ -6403,6 +6455,7 @@ function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
     // and the exit, the two the block's figures name. Three fifths of the
     // block on its right; a row of its own once the block is too narrow.
     <div
+      ref={boxRef}
       className="relative w-full min-w-0 flex-1 basis-[320px]"
       style={{ height: H + CAPTION }}
     >
@@ -6520,7 +6573,7 @@ function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
           onPointerDown={(e) => {
             if (e.pointerType === "mouse" && e.button !== 0) return;
             if (seek.locked) seek.onLock(false);
-            seek.onCursor(msAt(e));
+            scrubTo(msAt(e));
             if (e.pointerType !== "mouse") {
               try {
                 e.currentTarget.setPointerCapture(e.pointerId);
@@ -6531,10 +6584,10 @@ function SpeedProfileChart({ profile }: { profile: SpeedProfile }) {
           }}
           onPointerMove={(e) => {
             if (e.pointerType !== "mouse" && e.buttons === 0) return;
-            if (!seek.locked) seek.onCursor(msAt(e));
+            if (!seek.locked) scrubTo(msAt(e));
           }}
           onDoubleClick={(e) => {
-            seek.onCursor(msAt(e));
+            scrubTo(msAt(e));
             seek.onLock(true);
           }}
         />
