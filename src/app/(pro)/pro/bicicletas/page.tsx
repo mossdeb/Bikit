@@ -146,13 +146,23 @@ export default async function ProBikesPage({
   );
   // The tracks, with the runs kept on each (migration 00059).
   const runsOn = new Map<string, number>();
-  for (const s of sessions ?? [])
-    if (s.track_id) runsOn.set(s.track_id, (runsOn.get(s.track_id) ?? 0) + 1);
+  // …and the newest of them, for "View more" when the run the lines were
+  // drawn from is gone (by request, 2026-12-21): the editor opens on any
+  // run the track times.
+  const lastRunOn = new Map<string, { id: string; at: string }>();
+  for (const s of sessions ?? []) {
+    if (!s.track_id) continue;
+    runsOn.set(s.track_id, (runsOn.get(s.track_id) ?? 0) + 1);
+    const last = lastRunOn.get(s.track_id);
+    if (!last || s.created_at > last.at)
+      lastRunOn.set(s.track_id, { id: s.id, at: s.created_at });
+  }
   const tracks = (trackRows ?? [])
     .map((t) => ({
       ...t,
       runs: runsOn.get(t.id) ?? 0,
       gate: gateOf(t.definition),
+      editorRun: t.reference_session_id ?? lastRunOn.get(t.id)?.id ?? null,
     }))
     .sort((a, b) => b.runs - a.runs || a.name.localeCompare(b.name));
   // …grouped by place (by request, 2026-12-21): starts within PLACE_KM of
@@ -384,9 +394,9 @@ export default async function ProBikesPage({
                         <p className="text-sm font-semibold tabular-nums">
                           {t.report.bikes.runCount(track.runs)}
                         </p>
-                        {track.reference_session_id && (
+                        {track.editorRun && (
                           <Link
-                            href={`/pro/sessoes/${track.reference_session_id}/pista?pista=${track.id}`}
+                            href={`/pro/sessoes/${track.editorRun}/pista?pista=${track.id}`}
                             className="flex h-11 shrink-0 items-center justify-center rounded-full bg-muted px-4 text-sm font-semibold transition-colors hover:bg-muted/70"
                           >
                             {dict.bikes.viewBike}
