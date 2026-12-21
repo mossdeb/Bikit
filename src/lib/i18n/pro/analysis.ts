@@ -396,6 +396,8 @@ const en = {
     /** The run's track, first of the tiles (2026-12-21): "Track" over its
      * name, "No track" where it has none, and the arrow's name. */
     track: "Track",
+    trackLength: "Length",
+    trackDrop: "Drop",
     noTrack: "No track",
     editTrack: "Edit track",
   },
@@ -891,6 +893,8 @@ const pt: typeof en = {
     airtime: "No ar",
     rough: "Acidentado",
     track: "Pista",
+    trackLength: "Distância",
+    trackDrop: "Desnível",
     noTrack: "Sem pista",
     editTrack: "Editar pista",
   },

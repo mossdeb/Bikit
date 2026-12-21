@@ -93,6 +93,8 @@ import {
   buildTrackIndex,
   firstWheelAt,
   prepareSnapshotSession,
+  trackOf,
+  type SnapshotTrack,
   snapshotKindOf,
 } from "@/lib/imu/snapshot";
 import {
@@ -1926,6 +1928,12 @@ export function ImuSessionAnalysis({
     () => (data?.gps ? prepareSnapshotSession(data) : null),
     [data],
   );
+  // The whole recording's path with its ground covered, for the track's
+  // length (2026-12-21).
+  const wholeTrack = useMemo(
+    () => (whole?.gps ? trackOf(whole.gps) : null),
+    [whole],
+  );
   // The other sessions a comparison has read, kept while this page stands
   // (2026-09-20): from one corner of a trail to the next the candidates
   // barely change, and their download — a megabyte each, measured; reading
@@ -2962,6 +2970,7 @@ export function ImuSessionAnalysis({
   // draggable place that gives it its width, its row and its order.
   // The reading's two cards stand only once the cursor is on the plot.
   const shownCards = new Set<CardId>(["chart", "kpis"]);
+  if (hasGps) shownCards.add("track");
   if (lapsShown) shownCards.add("laps");
   if (dashOn) shownCards.add("rider");
   if (data.gps && mapOn) shownCards.add("map");
@@ -2974,19 +2983,59 @@ export function ImuSessionAnalysis({
         shownCards,
         cardLineW.width,
         cardLineW.gap,
-        { laps: dashOn ? 240 : 300, rider: 300, map: mapWidth },
+        { laps: dashOn ? 240 : 300, rider: 300, map: mapWidth, track: 300 },
         layout.widthOf,
         layout.draftIds,
       )
     : {};
-  // The run's track, last of the highlights (by request, 2026-12-21: the
-  // flag under the plot was easy to miss): its name, and a small arrow to
-  // the track editor, as the flag opens. With GPS only, as a track needs
-  // one.
+  // The run's track, a card of its own beside the highlights (by request,
+  // 2026-12-21: first the last of them, then out of the group): its name,
+  // and a small arrow to the track editor, as the flag opens. With GPS
+  // only, as a track needs one.
   const ownTrack = timed?.passed[0] ?? null;
+  // Its length (by request, 2026-12-21): the ground this run covered from
+  // the start line to the finish, its first pass — on a circuit, one lap.
+  // The passes are times on the whole recording, so it is read there.
+  const ownPass = ownTrack?.runs[0];
+  const trackLengthM =
+    ownPass && wholeTrack
+      ? groundAt(wholeTrack, ownPass.exitMs) -
+        groundAt(wholeTrack, ownPass.entryMs)
+      : null;
+  // …and its drop (by request, 2026-12-21): the height lost from the
+  // start line to the finish, the receiver's altitude averaged over a
+  // second either side of each, as it wanders a metre from fix to fix.
+  // Negative on a climb.
+  const trackDropM =
+    ownPass && whole?.gps
+      ? altitudeAround(whole.gps, ownPass.entryMs) -
+        altitudeAround(whole.gps, ownPass.exitMs)
+      : null;
+  const trackFigures: { value: string; unit: string; label: string }[] = [];
+  if (trackLengthM != null && trackLengthM > 0)
+    trackFigures.push(
+      trackLengthM >= 1000
+        ? {
+            value: proNumber(trackLengthM / 1000, locale, 2),
+            unit: "km",
+            label: t.resume.trackLength,
+          }
+        : {
+            value: proNumber(trackLengthM, locale, 0),
+            unit: "m",
+            label: t.resume.trackLength,
+          },
+    );
+  if (trackDropM != null && Number.isFinite(trackDropM))
+    trackFigures.push({
+      value: proNumber(Math.round(trackDropM), locale, 0),
+      unit: "m",
+      label: t.resume.trackDrop,
+    });
   const trackCard = hasGps && (
     <TrackHighlightCard
       label={t.resume.track}
+      figures={trackFigures}
       name={ownTrack ? ownTrack.track.name : t.resume.noTrack}
       none={!ownTrack}
       editLabel={t.resume.editTrack}
@@ -3051,13 +3100,10 @@ export function ImuSessionAnalysis({
         label={t.resume.rough}
         value={formatSessionTime(roughMs)}
       />
-      {/* Last of the row (by request, 2026-12-21). */}
-      {trackCard}
     </>
   );
-  // How many highlights stand: six always, top speed and the track with GPS.
-  const highlightCount =
-    6 + (summary.maxSpeedKmh != null ? 1 : 0) + (hasGps ? 1 : 0);
+  // How many highlights stand: six always, top speed with GPS.
+  const highlightCount = 6 + (summary.maxSpeedKmh != null ? 1 : 0);
   const slot = (id: CardId, node: React.ReactNode) =>
     layoutEditable ? (
       <LayoutSlot
@@ -3881,14 +3927,15 @@ export function ImuSessionAnalysis({
             <div
               className={cn(
                 "grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-6",
-                highlightCount === 8
+                highlightCount + (hasGps ? 1 : 0) === 8
                   ? "xl:grid-cols-8"
-                  : highlightCount === 7
+                  : highlightCount + (hasGps ? 1 : 0) === 7
                     ? "xl:grid-cols-7"
                     : "xl:grid-cols-6",
               )}
             >
               {highlightCards}
+              {trackCard}
             </div>
           )
         }
@@ -4004,6 +4051,16 @@ export function ImuSessionAnalysis({
                     >
                       {highlightCards}
                     </div>
+                  </div>,
+                )}
+              {/* The run's track, a card of the rows on its own (by
+                  request, 2026-12-21), beside the highlights. */}
+              {layoutEditable &&
+                hasGps &&
+                slot(
+                  "track",
+                  <div className="order-0 flex h-full flex-col [&>*]:flex-1">
+                    {trackCard}
                   </div>,
                 )}
               {slot(
@@ -7076,14 +7133,60 @@ function HighlightCard({
  * the tiles' figure style, and a small round arrow in the corner to the
  * track editor — the whole tile is the link. Without a track, "No track",
  * muted. */
+/** Ground covered by `ms`, m, between the two fixes around it. */
+function groundAt(track: SnapshotTrack, ms: number): number {
+  const { tMs, distM } = track;
+  if (tMs.length === 0) return 0;
+  if (ms <= tMs[0]) return distM[0];
+  const last = tMs.length - 1;
+  if (ms >= tMs[last]) return distM[last];
+  let lo = 0;
+  let hi = last;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (tMs[mid] <= ms) lo = mid;
+    else hi = mid;
+  }
+  const span = tMs[hi] - tMs[lo];
+  const f = span > 0 ? (ms - tMs[lo]) / span : 0;
+  return distM[lo] + f * (distM[hi] - distM[lo]);
+}
+
+/** The receiver's altitude around `ms`, m: the mean of the fixes within a
+ * second either side, else the nearest fix. NaN without one. */
+function altitudeAround(gps: GpsChannels, ms: number): number {
+  const { tMs, altitudeM } = gps;
+  let sum = 0;
+  let n = 0;
+  let nearest = NaN;
+  let nearestGap = Infinity;
+  for (let i = 0; i < tMs.length; i++) {
+    const gap = Math.abs(tMs[i] - ms);
+    const a = altitudeM[i];
+    if (!Number.isFinite(a)) continue;
+    if (gap <= 1000) {
+      sum += a;
+      n++;
+    }
+    if (gap < nearestGap) {
+      nearestGap = gap;
+      nearest = a;
+    }
+  }
+  return n > 0 ? sum / n : nearest;
+}
+
 function TrackHighlightCard({
   label,
+  figures,
   name,
   none,
   editLabel,
   href,
 }: {
   label: string;
+  /** The track's figures — its length, its drop — each with a caption. */
+  figures: { value: string; unit: string; label: string }[];
   name: string;
   none: boolean;
   editLabel: string;
@@ -7095,22 +7198,40 @@ function TrackHighlightCard({
         <FinishFlag className="size-4 shrink-0 sm:size-5" />
         <span className="truncate">{label}</span>
       </p>
-      {/* The name two steps under the figures, at the tile's foot, and the
-          arrow beside it on the same line (by request, 2026-12-21). */}
-      <div className="mt-auto flex min-w-0 items-center gap-2">
-        <p
-          title={name}
-          className={cn(
-            "min-w-0 flex-1 truncate font-display text-xl leading-none font-semibold",
-            none && "text-muted-foreground",
-          )}
-        >
-          {name}
-        </p>
+      {/* The name right under the label, the figures at the foot with
+          the arrow beside them (by request, 2026-12-21: the order turned
+          over). The name may take two lines up here. */}
+      <p
+        title={name}
+        className={cn(
+          "line-clamp-2 min-w-0 font-display text-xl leading-tight font-semibold",
+          none && "text-muted-foreground",
+        )}
+      >
+        {name}
+      </p>
+      <div className="mt-auto flex min-w-0 items-end gap-2">
+        {/* Its length and drop in the highlights' figure style, a caption
+            under each (2026-12-21). */}
+        <div className="flex min-w-0 flex-1 flex-wrap gap-x-6 gap-y-3">
+          {figures.map((f) => (
+            <div key={f.label} className="flex flex-col gap-1.5">
+              <p className="flex items-baseline gap-1 font-display leading-none tabular-nums">
+                <span className="text-3xl font-semibold min-[100rem]:text-[32px]">
+                  {f.value}
+                </span>
+                <span className="text-sm font-medium text-muted-foreground">
+                  {f.unit}
+                </span>
+              </p>
+              <p className="text-xs text-muted-foreground">{f.label}</p>
+            </div>
+          ))}
+        </div>
         {href && (
           <span
             aria-hidden
-            className="-my-1.5 flex size-8 shrink-0 items-center justify-center rounded-full border border-border transition-colors group-hover:bg-foreground group-hover:text-background"
+            className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border transition-colors group-hover:bg-foreground group-hover:text-background"
           >
             <ArrowUpRight className="size-4" strokeWidth={2.2} />
           </span>
@@ -7227,9 +7348,10 @@ function ZoomButton({
 
 /** The cards of the session's row that the test copy can reorder. */
 type CardId =
-  "kpis" | "laps" | "rider" | "chart" | "map" | "metrics" | "events";
+  "kpis" | "track" | "laps" | "rider" | "chart" | "map" | "metrics" | "events";
 const CARD_IDS: CardId[] = [
   "kpis",
+  "track",
   "laps",
   "rider",
   "chart",
@@ -7244,8 +7366,9 @@ const CARD_IDS: CardId[] = [
 // The owner's arrangement made the default (by request, 2026-12-20): the
 // highlights on top, Rider, plot and map, then the times beside the
 // event's card, and the metrics across the foot.
+// The track beside the highlights, a card of its own (2026-12-21).
 const DEFAULT_CARD_ROWS: CardId[][] = [
-  ["kpis"],
+  ["kpis", "track"],
   ["rider", "chart", "map"],
   ["laps", "events"],
   ["metrics"],
@@ -7255,6 +7378,10 @@ const DEFAULT_CARD_ROWS: CardId[][] = [
 const DEFAULT_CARD_WIDTHS: Partial<Record<CardId, number>> = {
   laps: 500,
   events: 736,
+  // The highlights and the track at 770 : 212, as set on a 1004 px line
+  // (by request, 2026-12-21); the row scales them alike.
+  kpis: 770,
+  track: 212,
 };
 /** The rows, each a list of cards left to right (2026-11-12: it had been
  * one order the browser wrapped as it could, so a card could not be put
@@ -7403,8 +7530,22 @@ function parseRows(raw: string, config: LayoutConfig): LayoutId[][] {
         missing.length > 0 &&
         flat.length + missing.length === config.ids.length &&
         flat.every((id) => config.ids.includes(id as LayoutId))
-      )
-        return [missing, ...(saved as LayoutId[][])];
+      ) {
+        // A new card whose default row holds a card already placed joins
+        // that card's row, right after it (the track beside the
+        // highlights, 2026-12-21); the rest go on a row of their own.
+        const rows = (saved as LayoutId[][]).map((row) => [...row]);
+        const alone: LayoutId[] = [];
+        for (const id of missing) {
+          const home = config.defaultRows.find((row) => row.includes(id));
+          const before = home?.[home.indexOf(id) - 1];
+          const row =
+            before != null ? rows.find((r) => r.includes(before)) : undefined;
+          if (row && before != null) row.splice(row.indexOf(before) + 1, 0, id);
+          else alone.push(id);
+        }
+        return alone.length ? [alone, ...rows] : rows;
+      }
     }
   } catch {
     // A broken value: the default rows.

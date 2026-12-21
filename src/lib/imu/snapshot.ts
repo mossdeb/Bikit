@@ -276,7 +276,7 @@ function metresBetween(
   ];
 }
 
-function trackOf(gps: GpsChannels): SnapshotTrack | null {
+export function trackOf(gps: GpsChannels): SnapshotTrack | null {
   const tMs: number[] = [];
   const latDeg: number[] = [];
   const lonDeg: number[] = [];
