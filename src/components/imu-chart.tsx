@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Lock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { ImuEvent } from "@/lib/imu/format";
@@ -167,7 +174,11 @@ export function ImuChart({
   splitMarks,
   sectorBand,
   bestLabel = "Best",
+  callout,
 }: {
+  /** What stands beside the cursor's rule, over the plot — the event it is
+   * in, on the overview (by request, 2026-12-22). */
+  callout?: ReactNode;
   /** Each sector's time above the plot, with how far it is off the
    * rider's best there (2026-11-10), on the plot's own x. */
   sectorBand?: {
@@ -705,173 +716,182 @@ export function ImuChart({
           ))}
         </div>
       )}
-      <div
-        ref={plotRef}
-        role="slider"
-        aria-label={t.cursor}
-        aria-valuemin={w0}
-        aria-valuemax={w1}
-        aria-valuenow={cursorMs ?? w0}
-        aria-valuetext={
-          cursorMs != null ? formatSessionTime(cursorMs, true) : undefined
-        }
-        tabIndex={0}
-        // The card around this plot carries a hairline in the dark theme, but
-        // an inset ring paints UNDER its children — and this plot is a
-        // full-width child with a `bg-card` of its own, so along its 350px it
-        // covered the card's sides up. It closes its own box instead.
-        //
-        // A shadow and not `border-x`: a border is two more pixels of width,
-        // and the plot and the event strip below share an x scale that has to
-        // stay aligned to the pixel. A shadow and not a `ring`, because `ring`
-        // here already belongs to the focus state.
-        //
-        // Only the bottom rule survives — it is the seam against the event
-        // strip. The top one was the edge the event tabs hung from, and since
-        // they float clear of it nothing needs it any more.
-        className={cn(
-          "relative h-[350px] w-full cursor-crosshair touch-pan-y overflow-hidden border-b border-border bg-card outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50 dark:shadow-[inset_1px_0_0_var(--border),inset_-1px_0_0_var(--border)]",
-          fill && "lg:h-auto lg:min-h-[350px] lg:flex-1",
-        )}
-        onPointerDown={(event) => {
-          pointersRef.current.set(event.pointerId, {
-            x: event.clientX,
-            y: event.clientY,
-          });
-          try {
-            event.currentTarget.setPointerCapture(event.pointerId);
-          } catch {
-            // No capture: moves still arrive while over the plot.
+      {/* The plot and, beside its cursor, the callout: a sibling and not a
+          child, as a slider's children are hidden from a screen reader and a
+          press on it would release the lock. */}
+      <div className={cn("relative", fill && "lg:flex lg:flex-1 lg:flex-col")}>
+        <div
+          ref={plotRef}
+          role="slider"
+          aria-label={t.cursor}
+          aria-valuemin={w0}
+          aria-valuemax={w1}
+          aria-valuenow={cursorMs ?? w0}
+          aria-valuetext={
+            cursorMs != null ? formatSessionTime(cursorMs, true) : undefined
           }
-          // A second finger turns the gesture into a pinch: the scrub (and
-          // any selection) is abandoned, and the time under the fingers'
-          // midpoint becomes the anchor the window stretches around.
-          if (event.pointerType !== "mouse" && pointersRef.current.size === 2) {
-            const [a, b] = [...pointersRef.current.values()];
-            const anchorMs = msFromClientX((a.x + b.x) / 2);
-            if (anchorMs == null) return;
-            pinchRef.current = {
-              startDist: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)),
-              startSpan: span,
-              anchorMs,
-            };
-            dragRef.current = null;
-            setSelection(null);
-            return;
-          }
-          const ms = msFromClientX(event.clientX);
-          if (ms == null) return;
-          dragRef.current = {
-            pointerId: event.pointerId,
-            startMs: ms,
-            isMouse: event.pointerType === "mouse",
-            moved: false,
-          };
-          lastPointerTypeRef.current = event.pointerType;
-          // Pressing the plot releases a locked cursor. The two presses of
-          // a double click release it and then the dblclick that follows
-          // them pins it again, at the new spot.
-          setLocked(false);
-          captureYFrac(event.clientY);
-          onCursorChange(event.pointerType === "mouse" ? snapToImpact(ms) : ms);
-        }}
-        onPointerMove={(event) => {
-          const tracked = pointersRef.current.get(event.pointerId);
-          if (tracked) {
-            tracked.x = event.clientX;
-            tracked.y = event.clientY;
-          }
-          const pinch = pinchRef.current;
-          if (pinch && pointersRef.current.size >= 2) {
-            const el = plotRef.current;
-            if (!el) return;
-            const rect = el.getBoundingClientRect();
-            if (rect.width === 0) return;
-            const [a, b] = [...pointersRef.current.values()];
-            const dist = Math.max(10, Math.hypot(a.x - b.x, a.y - b.y));
-            // Fingers apart → smaller window. Clamped between ~20 samples
-            // and the whole recording.
-            const newSpan = Math.min(
-              fullSpan,
-              Math.max(minSpan, pinch.startSpan * (pinch.startDist / dist)),
-            );
-            const midFrac = Math.min(
-              1,
-              Math.max(0, ((a.x + b.x) / 2 - rect.left) / rect.width),
-            );
-            let from = pinch.anchorMs - midFrac * newSpan;
-            from = Math.min(Math.max(from, fullMs[0]), fullMs[1] - newSpan);
-            onWindowChange([from, from + newSpan]);
-            return;
-          }
-          const drag = dragRef.current;
-          if (drag && drag.pointerId === event.pointerId) {
+          tabIndex={0}
+          // The card around this plot carries a hairline in the dark theme, but
+          // an inset ring paints UNDER its children — and this plot is a
+          // full-width child with a `bg-card` of its own, so along its 350px it
+          // covered the card's sides up. It closes its own box instead.
+          //
+          // A shadow and not `border-x`: a border is two more pixels of width,
+          // and the plot and the event strip below share an x scale that has to
+          // stay aligned to the pixel. A shadow and not a `ring`, because `ring`
+          // here already belongs to the focus state.
+          //
+          // Only the bottom rule survives — it is the seam against the event
+          // strip. The top one was the edge the event tabs hung from, and since
+          // they float clear of it nothing needs it any more.
+          className={cn(
+            "relative h-[350px] w-full cursor-crosshair touch-pan-y overflow-hidden border-b border-border bg-card outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50 dark:shadow-[inset_1px_0_0_var(--border),inset_-1px_0_0_var(--border)]",
+            fill && "lg:h-auto lg:min-h-[350px] lg:flex-1",
+          )}
+          onPointerDown={(event) => {
+            pointersRef.current.set(event.pointerId, {
+              x: event.clientX,
+              y: event.clientY,
+            });
+            try {
+              event.currentTarget.setPointerCapture(event.pointerId);
+            } catch {
+              // No capture: moves still arrive while over the plot.
+            }
+            // A second finger turns the gesture into a pinch: the scrub (and
+            // any selection) is abandoned, and the time under the fingers'
+            // midpoint becomes the anchor the window stretches around.
+            if (
+              event.pointerType !== "mouse" &&
+              pointersRef.current.size === 2
+            ) {
+              const [a, b] = [...pointersRef.current.values()];
+              const anchorMs = msFromClientX((a.x + b.x) / 2);
+              if (anchorMs == null) return;
+              pinchRef.current = {
+                startDist: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)),
+                startSpan: span,
+                anchorMs,
+              };
+              dragRef.current = null;
+              setSelection(null);
+              return;
+            }
             const ms = msFromClientX(event.clientX);
             if (ms == null) return;
-            drag.moved = true;
-            if (drag.isMouse) {
-              setSelection([
-                Math.min(drag.startMs, ms),
-                Math.max(drag.startMs, ms),
-              ]);
+            dragRef.current = {
+              pointerId: event.pointerId,
+              startMs: ms,
+              isMouse: event.pointerType === "mouse",
+              moved: false,
+            };
+            lastPointerTypeRef.current = event.pointerType;
+            // Pressing the plot releases a locked cursor. The two presses of
+            // a double click release it and then the dblclick that follows
+            // them pins it again, at the new spot.
+            setLocked(false);
+            captureYFrac(event.clientY);
+            onCursorChange(
+              event.pointerType === "mouse" ? snapToImpact(ms) : ms,
+            );
+          }}
+          onPointerMove={(event) => {
+            const tracked = pointersRef.current.get(event.pointerId);
+            if (tracked) {
+              tracked.x = event.clientX;
+              tracked.y = event.clientY;
+            }
+            const pinch = pinchRef.current;
+            if (pinch && pointersRef.current.size >= 2) {
+              const el = plotRef.current;
+              if (!el) return;
+              const rect = el.getBoundingClientRect();
+              if (rect.width === 0) return;
+              const [a, b] = [...pointersRef.current.values()];
+              const dist = Math.max(10, Math.hypot(a.x - b.x, a.y - b.y));
+              // Fingers apart → smaller window. Clamped between ~20 samples
+              // and the whole recording.
+              const newSpan = Math.min(
+                fullSpan,
+                Math.max(minSpan, pinch.startSpan * (pinch.startDist / dist)),
+              );
+              const midFrac = Math.min(
+                1,
+                Math.max(0, ((a.x + b.x) / 2 - rect.left) / rect.width),
+              );
+              let from = pinch.anchorMs - midFrac * newSpan;
+              from = Math.min(Math.max(from, fullMs[0]), fullMs[1] - newSpan);
+              onWindowChange([from, from + newSpan]);
+              return;
+            }
+            const drag = dragRef.current;
+            if (drag && drag.pointerId === event.pointerId) {
+              const ms = msFromClientX(event.clientX);
+              if (ms == null) return;
+              drag.moved = true;
+              if (drag.isMouse) {
+                setSelection([
+                  Math.min(drag.startMs, ms),
+                  Math.max(drag.startMs, ms),
+                ]);
+              } else {
+                captureYFrac(event.clientY);
+                onCursorChange(ms);
+              }
+              return;
+            }
+            // A mouse just passing over reads the chart without pressing —
+            // unless the cursor is locked, which is the whole point of locking.
+            if (event.pointerType === "mouse" && !locked) {
+              const ms = msFromClientX(event.clientX);
+              if (ms != null) {
+                captureYFrac(event.clientY);
+                onCursorChange(snapToImpact(ms));
+              }
+            }
+          }}
+          onPointerUp={(event) => {
+            pointersRef.current.delete(event.pointerId);
+            if (pinchRef.current) {
+              // Under two fingers the pinch is over, and the survivor does NOT
+              // fall back into a scrub — the cursor jumping to wherever that
+              // finger happens to rest would undo the framing just chosen.
+              if (pointersRef.current.size < 2) pinchRef.current = null;
             } else {
-              captureYFrac(event.clientY);
-              onCursorChange(ms);
+              endDrag(event.clientX);
             }
-            return;
-          }
-          // A mouse just passing over reads the chart without pressing —
-          // unless the cursor is locked, which is the whole point of locking.
-          if (event.pointerType === "mouse" && !locked) {
-            const ms = msFromClientX(event.clientX);
-            if (ms != null) {
-              captureYFrac(event.clientY);
-              onCursorChange(snapToImpact(ms));
+            try {
+              event.currentTarget.releasePointerCapture(event.pointerId);
+            } catch {
+              // Nothing was captured.
             }
-          }
-        }}
-        onPointerUp={(event) => {
-          pointersRef.current.delete(event.pointerId);
-          if (pinchRef.current) {
-            // Under two fingers the pinch is over, and the survivor does NOT
-            // fall back into a scrub — the cursor jumping to wherever that
-            // finger happens to rest would undo the framing just chosen.
+          }}
+          onDoubleClick={() => {
+            if (lastPointerTypeRef.current !== "mouse") return;
+            setLocked(true);
+          }}
+          onPointerCancel={(event) => {
+            // The browser took the gesture (vertical scroll) — drop everything.
+            pointersRef.current.delete(event.pointerId);
             if (pointersRef.current.size < 2) pinchRef.current = null;
-          } else {
-            endDrag(event.clientX);
-          }
-          try {
-            event.currentTarget.releasePointerCapture(event.pointerId);
-          } catch {
-            // Nothing was captured.
-          }
-        }}
-        onDoubleClick={() => {
-          if (lastPointerTypeRef.current !== "mouse") return;
-          setLocked(true);
-        }}
-        onPointerCancel={(event) => {
-          // The browser took the gesture (vertical scroll) — drop everything.
-          pointersRef.current.delete(event.pointerId);
-          if (pointersRef.current.size < 2) pinchRef.current = null;
-          dragRef.current = null;
-          setSelection(null);
-        }}
-        onKeyDown={(event) => {
-          if (cursorMs == null) return;
-          const idx = Math.min(
-            tMs.length - 1,
-            Math.max(0, lowerBoundIndex(tMs, cursorMs)),
-          );
-          if (event.key === "ArrowLeft" && idx > 0)
-            onCursorChange(tMs[idx - 1]);
-          else if (event.key === "ArrowRight" && idx < tMs.length - 1)
-            onCursorChange(tMs[idx + 1]);
-          else return;
-          event.preventDefault();
-        }}
-      >
-        {/* No horizontal gridlines. They were three rules at a quarter, a
+            dragRef.current = null;
+            setSelection(null);
+          }}
+          onKeyDown={(event) => {
+            if (cursorMs == null) return;
+            const idx = Math.min(
+              tMs.length - 1,
+              Math.max(0, lowerBoundIndex(tMs, cursorMs)),
+            );
+            if (event.key === "ArrowLeft" && idx > 0)
+              onCursorChange(tMs[idx - 1]);
+            else if (event.key === "ArrowRight" && idx < tMs.length - 1)
+              onCursorChange(tMs[idx + 1]);
+            else return;
+            event.preventDefault();
+          }}
+        >
+          {/* No horizontal gridlines. They were three rules at a quarter, a
             half and three quarters of the plot — and they measured nothing:
             every series here is normalised to its own min/max over the
             visible window, so a line at "half height" is half of a different
@@ -879,243 +899,243 @@ export function ImuChart({
             panel, which is where the y axis actually lives. Removed on
             request; the vertical marks (events, the cursor's rule) stay,
             because those do line up with something real. */}
-        {/* The event stretches, shaded behind the signal. They say where the
+          {/* The event stretches, shaded behind the signal. They say where the
             signal is happening; the lane below says what and how long. What
             they no longer carry is their old label — at this width the text
             was truncated to "Acident" and "S", and naming the event is now
             the badge's job and the card's. */}
-        {[...visibleEvents]
-          .sort((a, b) => PAINT_ORDER[a.kind] - PAINT_ORDER[b.kind])
-          .map((event, i) => {
-            // Impacts are instants, so they mark the plot as a red rule
-            // rather than a stretch — several close together read as one
-            // red zone, which is exactly what a run of hits is.
-            if (event.kind === "impact") {
+          {[...visibleEvents]
+            .sort((a, b) => PAINT_ORDER[a.kind] - PAINT_ORDER[b.kind])
+            .map((event, i) => {
+              // Impacts are instants, so they mark the plot as a red rule
+              // rather than a stretch — several close together read as one
+              // red zone, which is exactly what a run of hits is.
+              if (event.kind === "impact") {
+                return (
+                  <div
+                    key={i}
+                    aria-hidden
+                    className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-[#F5533D]/30"
+                    style={{ left: `${((event.timeMs - w0) / span) * 100}%` }}
+                  />
+                );
+              }
+              const [from, to] = eventSpan(event);
+              const left = (Math.max(0, from - w0) / span) * 100;
+              const width =
+                ((Math.min(w1, to) - Math.max(w0, from)) / span) * 100;
               return (
                 <div
                   key={i}
                   aria-hidden
-                  className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-[#F5533D]/30"
-                  style={{ left: `${((event.timeMs - w0) / span) * 100}%` }}
+                  className={cn(
+                    // `imu-event-band` is the hatch, in globals.css: the tint
+                    // says where by being another colour, the surface says it
+                    // by being another material. The class carries no colour,
+                    // so the kinds keep their own and share the texture; the
+                    // colour is opaque, so the hatch of a band underneath does
+                    // not show through this one's.
+                    "absolute inset-y-0",
+                    span <= HATCH_MAX_SPAN_MS && "imu-event-band",
+                    BAND_BG[event.kind],
+                  )}
+                  style={{ left: `${left}%`, width: `${width}%` }}
                 />
               );
-            }
-            const [from, to] = eventSpan(event);
-            const left = (Math.max(0, from - w0) / span) * 100;
-            const width =
-              ((Math.min(w1, to) - Math.max(w0, from)) / span) * 100;
-            return (
-              <div
-                key={i}
-                aria-hidden
-                className={cn(
-                  // `imu-event-band` is the hatch, in globals.css: the tint
-                  // says where by being another colour, the surface says it
-                  // by being another material. The class carries no colour,
-                  // so the kinds keep their own and share the texture; the
-                  // colour is opaque, so the hatch of a band underneath does
-                  // not show through this one's.
-                  "absolute inset-y-0",
-                  span <= HATCH_MAX_SPAN_MS && "imu-event-band",
-                  BAND_BG[event.kind],
-                )}
-                style={{ left: `${left}%`, width: `${width}%` }}
-              />
-            );
-          })}
+            })}
 
-        <svg
-          viewBox={`0 0 ${W} ${H}`}
-          className="relative h-full w-full"
-          preserveAspectRatio="none"
-          aria-hidden
-        >
-          {paths.map((p) => (
-            <path
-              key={p.id}
-              d={p.d}
-              fill="none"
-              stroke={p.color}
-              strokeWidth={1.5}
-              strokeLinejoin="round"
-              vectorEffect="non-scaling-stroke"
-            />
-          ))}
-          {references.map((r) => (
-            <line
-              key={r.id}
-              x1={0}
-              x2={W}
-              y1={r.y}
-              y2={r.y}
-              stroke={r.color}
-              strokeWidth={1}
-              strokeDasharray="6 4"
-              vectorEffect="non-scaling-stroke"
-            />
-          ))}
-        </svg>
-        {references.map((r) => (
-          <span
-            key={r.id}
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            className="relative h-full w-full"
+            preserveAspectRatio="none"
             aria-hidden
-            className="pointer-events-none absolute left-1.5 -translate-y-full rounded-[4px] bg-card/90 px-1 text-[10px] leading-tight font-medium tabular-nums"
-            style={{ top: `${(r.y / H) * 100}%`, color: r.color }}
           >
-            {r.label}
-          </span>
-        ))}
+            {paths.map((p) => (
+              <path
+                key={p.id}
+                d={p.d}
+                fill="none"
+                stroke={p.color}
+                strokeWidth={1.5}
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
+            {references.map((r) => (
+              <line
+                key={r.id}
+                x1={0}
+                x2={W}
+                y1={r.y}
+                y2={r.y}
+                stroke={r.color}
+                strokeWidth={1}
+                strokeDasharray="6 4"
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
+          </svg>
+          {references.map((r) => (
+            <span
+              key={r.id}
+              aria-hidden
+              className="pointer-events-none absolute left-1.5 -translate-y-full rounded-[4px] bg-card/90 px-1 text-[10px] leading-tight font-medium tabular-nums"
+              style={{ top: `${(r.y / H) * 100}%`, color: r.color }}
+            >
+              {r.label}
+            </span>
+          ))}
 
-        {/* The y extremes of the first active series, over the whole
+          {/* The y extremes of the first active series, over the whole
             recording — the scale the plot is drawn against, so they hold
             still while the window moves. One pair of numbers is honest where
             eight would be noise. */}
-        {primary && primary.d && (
-          <>
-            <span className="absolute top-0.5 right-1.5 text-[10px] text-muted-foreground tabular-nums">
-              {primary.max.toFixed(2)}
-            </span>
-            <span className="absolute bottom-0.5 right-1.5 text-[10px] text-muted-foreground tabular-nums">
-              {primary.min.toFixed(2)}
-            </span>
-          </>
-        )}
+          {primary && primary.d && (
+            <>
+              <span className="absolute top-0.5 right-1.5 text-[10px] text-muted-foreground tabular-nums">
+                {primary.max.toFixed(2)}
+              </span>
+              <span className="absolute bottom-0.5 right-1.5 text-[10px] text-muted-foreground tabular-nums">
+                {primary.min.toFixed(2)}
+              </span>
+            </>
+          )}
 
-        {selection && (
-          <div
-            aria-hidden
-            className="absolute inset-y-0 bg-foreground/10"
-            style={{
-              left: `${((selection[0] - w0) / span) * 100}%`,
-              width: `${((selection[1] - selection[0]) / span) * 100}%`,
-            }}
-          />
-        )}
+          {selection && (
+            <div
+              aria-hidden
+              className="absolute inset-y-0 bg-foreground/10"
+              style={{
+                left: `${((selection[0] - w0) / span) * 100}%`,
+                width: `${((selection[1] - selection[0]) / span) * 100}%`,
+              }}
+            />
+          )}
 
-        {/* Event names, drawn after the signal so they sit on top of it.
+          {/* Event names, drawn after the signal so they sit on top of it.
             Pills rather than bare text: at this size a word laid straight on
             a busy trace is unreadable, and the plate gives it a floor. They
             are allowed to spill past their own band — a jump is 600 ms wide
             and its name is not — and the plot's overflow-hidden trims
             whatever reaches the edge. */}
-        {visibleEvents.map((event, i) => {
-          if (event.kind !== "impact") return null;
-          return (
+          {visibleEvents.map((event, i) => {
+            if (event.kind !== "impact") return null;
+            return (
+              <span
+                key={i}
+                aria-hidden
+                // Below the tab strip, not inside it: an impact falling within
+                // a rough patch put its arrow straight through the word
+                // "Acidentado" — three of them, in the demo. The arrows start
+                // where the tabs end, gap included.
+                className="pointer-events-none absolute -translate-x-1/2 text-[9px] leading-none font-semibold text-[#F5533D]"
+                style={{
+                  left: `${((event.timeMs - w0) / span) * 100}%`,
+                  top: EVENT_TAB_TOP + EVENT_TAB_H + 2,
+                }}
+              >
+                ▼
+              </span>
+            );
+          })}
+          {eventTabs.map((tab, i) => (
             <span
               key={i}
               aria-hidden
-              // Below the tab strip, not inside it: an impact falling within
-              // a rough patch put its arrow straight through the word
-              // "Acidentado" — three of them, in the demo. The arrows start
-              // where the tabs end, gap included.
-              className="pointer-events-none absolute -translate-x-1/2 text-[9px] leading-none font-semibold text-[#F5533D]"
+              // A chip clear of the plot's top edge: 5px on the four corners
+              // and a gap above it, so it reads as laid over the trace rather
+              // than hung from the frame. Kept inside the plot at its ends.
+              className={cn(
+                "pointer-events-none absolute flex items-center rounded-[5px] bg-foreground px-1.5 text-[10px] leading-tight font-medium whitespace-nowrap text-background",
+                edgeShift(((tab.midMs - w0) / span) * 100),
+              )}
               style={{
-                left: `${((event.timeMs - w0) / span) * 100}%`,
-                top: EVENT_TAB_TOP + EVENT_TAB_H + 2,
+                left: `${((tab.midMs - w0) / span) * 100}%`,
+                top: EVENT_TAB_TOP,
+                height: EVENT_TAB_H,
               }}
             >
-              ▼
+              {tab.label}
             </span>
-          );
-        })}
-        {eventTabs.map((tab, i) => (
-          <span
-            key={i}
-            aria-hidden
-            // A chip clear of the plot's top edge: 5px on the four corners
-            // and a gap above it, so it reads as laid over the trace rather
-            // than hung from the frame. Kept inside the plot at its ends.
-            className={cn(
-              "pointer-events-none absolute flex items-center rounded-[5px] bg-foreground px-1.5 text-[10px] leading-tight font-medium whitespace-nowrap text-background",
-              edgeShift(((tab.midMs - w0) / span) * 100),
-            )}
-            style={{
-              left: `${((tab.midMs - w0) / span) * 100}%`,
-              top: EVENT_TAB_TOP,
-              height: EVENT_TAB_H,
-            }}
-          >
-            {tab.label}
-          </span>
-        ))}
+          ))}
 
-        {/* The high-g shocks: a hairline at the instant and the sensor's
+          {/* The high-g shocks: a hairline at the instant and the sensor's
             own figure in a pill under the tabs. Outlined where the tabs are
             solid, so the two read as different things on one strip. */}
-        {shockMarks.map((mark, i) => {
-          const pct = (((mark.fromMs + mark.toMs) / 2 - w0) / span) * 100;
-          const left = `${pct}%`;
-          return (
-            <span key={`shock-${i}`} aria-hidden>
-              <span
-                className="pointer-events-none absolute bottom-0 w-px -translate-x-1/2 bg-foreground/25"
-                style={{ left, top: SHOCK_PILL_TOP }}
-              />
-              <span
-                // Inside the plot at its ends (2026-11-12): centred on the
-                // instant, a pill near an edge hung half out of it.
-                className={cn(
-                  "pointer-events-none absolute flex items-center gap-1 rounded-full border border-foreground bg-card px-1.5 text-[10px] leading-[15px] font-semibold whitespace-nowrap text-foreground tabular-nums",
-                  edgeShift(pct),
-                )}
-                style={{ left, top: SHOCK_PILL_TOP }}
-              >
-                {mark.count > 1 && (
-                  <span className="font-normal">{mark.count}×</span>
-                )}
-                {mark.peakG.toLocaleString(PRO_NUMBER_LOCALE[locale], {
-                  maximumFractionDigits: mark.peakG >= 20 ? 0 : 1,
-                })}{" "}
-                {/* "G" as everywhere else on the page (2026-11-12). */}G
+          {shockMarks.map((mark, i) => {
+            const pct = (((mark.fromMs + mark.toMs) / 2 - w0) / span) * 100;
+            const left = `${pct}%`;
+            return (
+              <span key={`shock-${i}`} aria-hidden>
+                <span
+                  className="pointer-events-none absolute bottom-0 w-px -translate-x-1/2 bg-foreground/25"
+                  style={{ left, top: SHOCK_PILL_TOP }}
+                />
+                <span
+                  // Inside the plot at its ends (2026-11-12): centred on the
+                  // instant, a pill near an edge hung half out of it.
+                  className={cn(
+                    "pointer-events-none absolute flex items-center gap-1 rounded-full border border-foreground bg-card px-1.5 text-[10px] leading-[15px] font-semibold whitespace-nowrap text-foreground tabular-nums",
+                    edgeShift(pct),
+                  )}
+                  style={{ left, top: SHOCK_PILL_TOP }}
+                >
+                  {mark.count > 1 && (
+                    <span className="font-normal">{mark.count}×</span>
+                  )}
+                  {mark.peakG.toLocaleString(PRO_NUMBER_LOCALE[locale], {
+                    maximumFractionDigits: mark.peakG >= 20 ? 0 : 1,
+                  })}{" "}
+                  {/* "G" as everywhere else on the page (2026-11-12). */}G
+                </span>
               </span>
-            </span>
-          );
-        })}
+            );
+          })}
 
-        {/* The track's sector lines (2026-11-10): dashed, each with its
+          {/* The track's sector lines (2026-11-10): dashed, each with its
             number in a disc at the foot, the editor's. */}
-        {splitMarks?.map((mark) => (
-          <div
-            key={mark.key}
-            aria-hidden
-            className="pointer-events-none absolute inset-y-0"
-            style={{ left: `${mark.x * 100}%` }}
-          >
-            {/* Quiet, as the Eventos tab's lines (by request, 2026-12-16):
+          {splitMarks?.map((mark) => (
+            <div
+              key={mark.key}
+              aria-hidden
+              className="pointer-events-none absolute inset-y-0"
+              style={{ left: `${mark.x * 100}%` }}
+            >
+              {/* Quiet, as the Eventos tab's lines (by request, 2026-12-16):
                 one hairline in the border colour, the number on a pale
                 disc. */}
-            <span className="absolute inset-y-0 border-l border-dashed border-foreground/20" />
-            <span className="absolute bottom-1.5 flex size-5 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-card text-[10px] font-semibold text-muted-foreground tabular-nums">
-              {mark.label}
-            </span>
-          </div>
-        ))}
+              <span className="absolute inset-y-0 border-l border-dashed border-foreground/20" />
+              <span className="absolute bottom-1.5 flex size-5 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-card text-[10px] font-semibold text-muted-foreground tabular-nums">
+                {mark.label}
+              </span>
+            </div>
+          ))}
 
-        {cursorPercent != null && locked && (
-          // The padlock rides the line rather than sitting in a corner: it is
-          // this line that is pinned, and at the top it clears the signal.
-          <div
-            aria-hidden
-            className="pointer-events-none absolute top-2 z-10 flex h-7 w-5 -translate-x-1/2 items-center justify-center rounded-full bg-foreground text-background"
-            style={{ left: `${cursorPercent}%` }}
-          >
-            <Lock className="size-3" />
-          </div>
-        )}
+          {cursorPercent != null && locked && (
+            // The padlock rides the line rather than sitting in a corner: it is
+            // this line that is pinned, and at the top it clears the signal.
+            <div
+              aria-hidden
+              className="pointer-events-none absolute top-2 z-10 flex h-7 w-5 -translate-x-1/2 items-center justify-center rounded-full bg-foreground text-background"
+              style={{ left: `${cursorPercent}%` }}
+            >
+              <Lock className="size-3" />
+            </div>
+          )}
 
-        {cursorPercent != null && (
-          <div
-            aria-hidden
-            // Black and 2px: the red belongs to the impacts, and now that
-            // those sit at 30% the live cursor does not need a colour of its
-            // own to stand out — weight is enough, and it keeps the plot to
-            // one red meaning one thing.
-            className="pointer-events-none absolute inset-y-0 w-0.5 bg-foreground/70"
-            style={{ left: `${cursorPercent}%` }}
-          />
-        )}
+          {cursorPercent != null && (
+            <div
+              aria-hidden
+              // Black and 2px: the red belongs to the impacts, and now that
+              // those sit at 30% the live cursor does not need a colour of its
+              // own to stand out — weight is enough, and it keeps the plot to
+              // one red meaning one thing.
+              className="pointer-events-none absolute inset-y-0 w-0.5 bg-foreground/70"
+              style={{ left: `${cursorPercent}%` }}
+            />
+          )}
 
-        {/* The cursor's reading on the plot: one pill per active series —
+          {/* The cursor's reading on the plot: one pill per active series —
             its dot and the sample's value, the time pill's idiom. Behind a
             toggle (the "Values" switch by the zoom buttons): with several
             series they cost real plot, and the exact figures also live in
@@ -1134,52 +1154,56 @@ export function ImuChart({
             others stay quiet. The reach is generous — 48px, raised from 32
             after trying it — because a scrub follows the time axis, not the
             wiggle of the line, so the hand is rarely ON the trace. */}
-        {showValues &&
-          cursorPercent != null &&
-          cursorIndex != null &&
-          (() => {
-            // The plot's height on screen (350px by class, more with
-            // `fill`), so a px reach converts to the fraction space the
-            // pointer is tracked in.
-            const near = paths.flatMap((p, i) => {
-              const value = series[i].values[cursorIndex];
-              if (!Number.isFinite(value) || !p.d) return [];
-              const range = p.max - p.min || 1;
-              const traceFrac =
-                (H - PAD_Y - ((value - p.min) / range) * (H - PAD_Y * 2)) / H;
-              if (Math.abs(traceFrac - pointerYFrac) * plotHeight > 48)
-                return [];
-              const s = series[i];
-              const text = `${proNumber(value, locale, s.decimals ?? 2)}${s.unit ? ` ${s.unit}` : ""}`;
-              return [{ id: p.id, color: p.color, text }];
-            });
-            if (near.length === 0) return null;
-            return (
-              <div
-                aria-hidden
-                className="pointer-events-none absolute z-10 flex flex-col items-start gap-1"
-                style={{
-                  left: `calc(${cursorPercent}% + ${cursorPercent > 80 ? -8 : 8}px)`,
-                  // Clamped so the stack never hangs off the plot's edge.
-                  top: `${Math.min(92, Math.max(8, pointerYFrac * 100))}%`,
-                  transform: `translateY(-50%)${cursorPercent > 80 ? " translateX(-100%)" : ""}`,
-                }}
-              >
-                {near.map((p) => (
-                  <span
-                    key={p.id}
-                    className="flex items-center gap-1.5 rounded-full bg-foreground py-0.5 pr-2.5 pl-2 text-[11px] font-semibold whitespace-nowrap text-background tabular-nums"
-                  >
+          {showValues &&
+            cursorPercent != null &&
+            cursorIndex != null &&
+            (() => {
+              // The plot's height on screen (350px by class, more with
+              // `fill`), so a px reach converts to the fraction space the
+              // pointer is tracked in.
+              const near = paths.flatMap((p, i) => {
+                const value = series[i].values[cursorIndex];
+                if (!Number.isFinite(value) || !p.d) return [];
+                const range = p.max - p.min || 1;
+                const traceFrac =
+                  (H - PAD_Y - ((value - p.min) / range) * (H - PAD_Y * 2)) / H;
+                if (Math.abs(traceFrac - pointerYFrac) * plotHeight > 48)
+                  return [];
+                const s = series[i];
+                const text = `${proNumber(value, locale, s.decimals ?? 2)}${s.unit ? ` ${s.unit}` : ""}`;
+                return [{ id: p.id, color: p.color, text }];
+              });
+              if (near.length === 0) return null;
+              return (
+                <div
+                  aria-hidden
+                  className="pointer-events-none absolute z-10 flex flex-col items-start gap-1"
+                  style={{
+                    left: `calc(${cursorPercent}% + ${cursorPercent > 80 ? -8 : 8}px)`,
+                    // Clamped so the stack never hangs off the plot's edge.
+                    top: `${Math.min(92, Math.max(8, pointerYFrac * 100))}%`,
+                    transform: `translateY(-50%)${cursorPercent > 80 ? " translateX(-100%)" : ""}`,
+                  }}
+                >
+                  {near.map((p) => (
                     <span
-                      className="size-2 shrink-0 rounded-full"
-                      style={{ backgroundColor: p.color }}
-                    />
-                    {p.text}
-                  </span>
-                ))}
-              </div>
-            );
-          })()}
+                      key={p.id}
+                      className="flex items-center gap-1.5 rounded-full bg-foreground py-0.5 pr-2.5 pl-2 text-[11px] font-semibold whitespace-nowrap text-background tabular-nums"
+                    >
+                      <span
+                        className="size-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: p.color }}
+                      />
+                      {p.text}
+                    </span>
+                  ))}
+                </div>
+              );
+            })()}
+        </div>
+        {callout && cursorPercent != null && (
+          <CursorCallout percent={cursorPercent}>{callout}</CursorCallout>
+        )}
       </div>
 
       {/* The event lane.
@@ -1565,6 +1589,48 @@ function eventSpan(event: ImuEvent): [number, number] {
     default:
       return [event.startMs, event.endMs];
   }
+}
+
+/** Clear of the rule and its padlock, px. */
+const CALLOUT_GAP = 18;
+/** Clear of the plot's sides, px. */
+const CALLOUT_INSET = 8;
+
+/**
+ * The callout's place: right of the cursor's rule, left of it where the
+ * right has no room, and held inside the plot where neither side has.
+ * Placed before paint on every render, as its width goes with its words and
+ * the plot's with the page — the chart renders again when either changes.
+ */
+function CursorCallout({
+  percent,
+  children,
+}: {
+  percent: number;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const plot = el?.parentElement;
+    if (!el || !plot) return;
+    const max = plot.clientWidth - el.offsetWidth - CALLOUT_INSET;
+    const x = (percent / 100) * plot.clientWidth;
+    const right = x + CALLOUT_GAP;
+    const left = x - CALLOUT_GAP - el.offsetWidth;
+    const at = right <= max ? right : left >= CALLOUT_INSET ? left : max;
+    el.style.transform = `translateX(${Math.round(Math.max(CALLOUT_INSET, at))}px)`;
+  });
+  return (
+    <div
+      ref={ref}
+      // Under the event tabs and the shocks' pills.
+      className="pointer-events-none absolute left-0 z-20 w-max max-w-full"
+      style={{ top: SHOCK_PILL_TOP + 8 }}
+    >
+      {children}
+    </div>
+  );
 }
 
 /** How a label centred on an instant shifts at the plot's ends: from the

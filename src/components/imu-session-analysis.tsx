@@ -1443,6 +1443,132 @@ function eventSpanMs(event: ImuEvent): [number, number] {
   }
 }
 
+/** An event in a line: the pace at the cursor for a corner, as its card's big
+ * figure, or else its first figure; then how long it lasted — how far it
+ * flew, for a jump, whose first figure is its time. */
+function eventSummary(
+  metrics: readonly EventMetric[],
+  t: ProDictionary["analysis"],
+): string {
+  const written = (m: EventMetric) =>
+    `${m.value}${!m.unit || /^[°/]/.test(m.unit) ? "" : " "}${m.unit ?? ""}`;
+  const pace = metrics.find((m) => m.profile)?.profile;
+  if (pace && pace.nowKmh != null)
+    return [`${Math.round(pace.nowKmh)} km/h`, pace.duration]
+      .filter(Boolean)
+      .join(" · ");
+  const [first, ...rest] = metrics;
+  if (!first) return "";
+  const second =
+    rest.find((m) => m.label === t.event.duration) ??
+    (first.label === t.event.airtime
+      ? rest.find((m) => m.label === t.event.distance)
+      : undefined);
+  return [first, second]
+    .filter((m) => m != null)
+    .map(written)
+    .join(" · ");
+}
+
+/**
+ * The event under the overview's cursor, in place of its card (by request,
+ * 2026-12-22): its mark, its name, one line of figures. Beside the cursor it
+ * only reads while the cursor follows the hand; pinned, it holds still and
+ * the arrow opens the event on the Events tab. As a strip under the plot,
+ * on touch, the whole of it is the button.
+ */
+function EventCallout({
+  Icon,
+  title,
+  summary,
+  more,
+  onOpen,
+  locked = false,
+  strip = false,
+  className,
+}: {
+  Icon: ComponentType<{ className?: string }>;
+  title: string;
+  summary: string;
+  /** Events at the same instant besides this one. */
+  more: number;
+  onOpen: () => void;
+  locked?: boolean;
+  strip?: boolean;
+  className?: string;
+}) {
+  const t = useProDict().analysis.menus;
+  const arrow =
+    "flex size-9 shrink-0 items-center justify-center rounded-full border border-border transition-colors";
+  const body = (
+    <>
+      <span
+        aria-hidden
+        className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-[#18191C] text-[#C8F500] dark:bg-white/[0.06]"
+      >
+        <Icon className="h-4 w-auto max-w-5" />
+      </span>
+      <span className={cn("min-w-0 text-left", strip && "flex-1")}>
+        <span className="flex items-center gap-2">
+          <span className="truncate text-base leading-5 font-semibold">
+            {title}
+          </span>
+          {more > 0 && (
+            <span className="shrink-0 rounded-full bg-muted px-1.5 text-xs leading-[18px] font-semibold tabular-nums">
+              +{more}
+            </span>
+          )}
+        </span>
+        <span className="block truncate text-sm leading-[18px] text-muted-foreground tabular-nums">
+          {summary}
+        </span>
+      </span>
+    </>
+  );
+  if (strip)
+    return (
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={t.openEvent(title)}
+        className={cn(
+          "flex h-14 w-full cursor-pointer items-center gap-3 rounded-[18px] border border-border bg-card px-2.5",
+          className,
+        )}
+      >
+        {body}
+        <span aria-hidden className={arrow}>
+          <ArrowUpRight className="size-4" strokeWidth={2.2} />
+        </span>
+      </button>
+    );
+  return (
+    <div
+      className={cn(
+        "flex h-14 items-center gap-3 rounded-[18px] border border-border bg-card pl-2.5 shadow-[0_8px_24px_rgba(16,16,20,0.14)]",
+        locked ? "pointer-events-auto pr-2.5" : "pr-4",
+        className,
+      )}
+    >
+      {body}
+      {locked && (
+        <button
+          type="button"
+          onClick={onOpen}
+          aria-label={t.openEvent(title)}
+          title={t.openEvent(title)}
+          className={cn(
+            arrow,
+            "cursor-pointer hover:border-foreground hover:bg-foreground hover:text-background",
+          )}
+        >
+          <ArrowUpRight aria-hidden className="size-4" strokeWidth={2.2} />
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** A stable "no runs" for usePerfectRun, so an empty list is not a new
  * dependency on every render. */
 const NO_RUNS: TimedRun[] = [];
@@ -1826,6 +1952,23 @@ export function ImuSessionAnalysis({
         target?.scrollIntoView({ behavior: "smooth", block: "start" });
       }),
     );
+  };
+
+  /** The Events tab on the event under the cursor: its kind, and those of
+   * the others at that instant, switched on there, its card scrolled to and its stretch framed on the map. A shock
+   * has no event of its own, only its kind. */
+  const openEvent = (
+    ms: number,
+    kinds: readonly string[],
+    event: ImuEvent | null,
+  ) => {
+    setEventsTabKinds((prev) =>
+      kinds.every((kind) => prev.has(kind))
+        ? prev
+        : new Set([...prev, ...kinds]),
+    );
+    setTab("events");
+    pickEvent(ms, event, event ? eventSpanMs(event) : undefined);
   };
 
   /** The map column's width on desktop — dragged by the handle on the
@@ -2506,6 +2649,40 @@ export function ImuSessionAnalysis({
       ? highGNear(data.highG, tMs[cursorIndex], EVENT_REACH_MS)
       : null;
 
+  // The overview's callout (by request, 2026-12-22): the event the cursor is
+  // IN, in one line, with the door to its card on the Events tab. Not the
+  // ones it is merely near, which the cards allow for — but an impact and a
+  // shock are instants, so for those their reach is the event.
+  const insideHits = cursorHits.filter(
+    ({ event, offsetMs }) => offsetMs === 0 || event.kind === "impact",
+  );
+  const calloutEvent = insideHits[0]?.event ?? null;
+  const calloutDesc = calloutEvent
+    ? describeEvent(calloutEvent, eventContext, t, locale)
+    : null;
+  const calloutCount = insideHits.length + (cursorShock ? 1 : 0);
+  const eventCallout =
+    layoutEditable && calloutCount > 0
+      ? {
+          Icon: calloutDesc?.Icon ?? Activity,
+          title: calloutDesc?.title ?? t.event.shockTitle,
+          summary: calloutDesc
+            ? eventSummary(calloutDesc.metrics, t)
+            : `${proNumber(cursorShock!.peakG, locale, 1)} G`,
+          more: calloutCount - 1,
+        }
+      : null;
+  const openCallout = () =>
+    openEvent(
+      tMs[cursorIndex],
+      // Every kind the "+2" counts, so each has its card there.
+      [
+        ...insideHits.map(({ event }) => event.kind),
+        ...(cursorShock ? [HIGHG_KIND] : []),
+      ],
+      calloutEvent,
+    );
+
   // The dashboard reads the same instant as the cards; before the first
   // scrub it parks at the recording's start, so the instruments open on the
   // ride's first breath instead of on a dead panel.
@@ -3013,7 +3190,6 @@ export function ImuSessionAnalysis({
   const trackUnderLost = !!(lossBounds && lossPerfect);
   if (trackUnderLost) shownCards.add("lost");
   if (dashOn) shownCards.add("rider");
-  if (cursorIndex >= 0) shownCards.add("events");
   if (cursorIndex >= 0 && activeSeriesDefs.length > 0)
     shownCards.add("metrics");
   const cardWidths = layoutEditable
@@ -3154,14 +3330,13 @@ export function ImuSessionAnalysis({
         layout={layout}
         width={cardWidths[id]}
         hidden={!shownCards.has(id)}
-        // The laps' list, the events and the metrics scroll. Where the row has a height
+        // The laps' list and the metrics scroll. Where the row has a height
         // set by hand they ask it for none of their own (`h-0`) and stretch
         // to the row as it stands — the set height, or taller where another
         // card's content is — scrolling inside it (by request, 2026-11-13).
         // Without one they grow with their content like every card.
         className={
-          (id === "laps" || id === "events" || id === "metrics") &&
-          layout.heightOf(id) != null
+          (id === "laps" || id === "metrics") && layout.heightOf(id) != null
             ? "lg:[&>:first-child]:h-0 lg:[&>:first-child]:min-h-0 lg:[&>:first-child]:basis-0"
             : undefined
         }
@@ -4213,7 +4388,36 @@ export function ImuSessionAnalysis({
                         splitMarks={splitMarks}
                         sectorBand={sectorBand}
                         bestLabel={tracksT.best}
+                        callout={
+                          eventCallout && (
+                            <EventCallout
+                              {...eventCallout}
+                              onOpen={openCallout}
+                              locked={cursorLocked}
+                              className="max-sm:hidden pointer-coarse:hidden"
+                            />
+                          )
+                        }
                       />
+                      {/* A finger would cover the callout, and never locks the
+                          cursor: there it is a strip under the plot, always
+                          standing while events show, so the page holds still
+                          as the finger crosses them. */}
+                      {layoutEditable && eventsOn && (
+                        <div className="mt-3 hidden px-5 max-sm:block sm:px-6 pointer-coarse:block">
+                          {eventCallout ? (
+                            <EventCallout
+                              {...eventCallout}
+                              onOpen={openCallout}
+                              strip
+                            />
+                          ) : (
+                            <p className="flex h-14 items-center justify-center rounded-[18px] border border-dashed border-border text-sm text-muted-foreground">
+                              {t.menus.noEventHere}
+                            </p>
+                          )}
+                        </div>
+                      )}
                       {/* min-w-0: the row never runs past the card; the flag's
                         track name gives way first (2026-12-21). */}
                       <div className="mt-2 flex min-w-0 items-center gap-1.5 px-5 sm:px-6">
@@ -5010,151 +5214,155 @@ export function ImuSessionAnalysis({
                   Turning the events off leaves the channels alone and puts an
                   outline here instead — the half stays, because it carries the
                   handle that splits the two. */}
-                      {slot(
-                        "events",
-                        <div
-                          className={cn(
-                            // No top margin stacked when there is nothing above to
-                            // stand apart from — the metrics half is gone.
-                            activeSeriesDefs.length > 0 && "mt-5",
-                            "lg:relative lg:mt-0",
-                            // The same `auto-fit` the channels use, against the same
-                            // floor: a half wide enough for two event cards side by
-                            // side gets them, and the cards themselves never had to
-                            // know about it.
-                            //
-                            // Only while there ARE cards. That floor is 320px — a
-                            // card's width — and a track cannot go under it, so with
-                            // the events hidden the outline was held at 320 inside a
-                            // half the handle had taken down to 200 and spilled 120px
-                            // out of the card. Nothing to lay out, no layout: the
-                            // outline is then the half's only child and simply fills
-                            // it.
-                            // The events' high-water mark (by request, 2026-09-28):
-                            // an outline the height of the tallest the cards have been
-                            // this session, never less, so a shorter card leaves room
-                            // in it instead of shortening the page — which pulled the
-                            // page up under the reader whenever it shrank near the
-                            // bottom. Dashed (by request, the same day): a place for
-                            // cards, not a card. `isolate` keeps the outline, drawn behind the
-                            // cards, inside this box rather than behind the page.
-                            // The test copy: a filled card instead, whatever height
-                            // its row gives it (by request, 2026-11-12).
-                            layoutEditable
-                              ? cn(
-                                  "sm:rounded-[22px] sm:bg-card lg:overflow-y-auto",
-                                  DARK_CARD_HAIRLINE_SM,
-                                )
-                              : "lg:isolate lg:before:absolute lg:before:inset-0 lg:before:-z-10 lg:before:rounded-[22px] lg:before:border lg:before:border-dashed lg:before:border-foreground/15 lg:before:content-['']",
-                          )}
-                          // The high-water mark only while the row has no height set
-                          // by hand: there the set height is a ceiling, and a floor
-                          // above it would push the card past it.
-                          style={
-                            eventsMinH && layout.heightOf("events") == null
-                              ? { minHeight: eventsMinH }
-                              : undefined
-                          }
-                        >
-                          {/* The cards' own height, measured for the mark above. One
-                      column: each event a full card, 18px apart. */}
+                      {/* Only on the page's own copy: in the editable layout the
+                  callout beside the cursor says it, and the Events tab the
+                  rest (by request, 2026-12-22). */}
+                      {!layoutEditable &&
+                        slot(
+                          "events",
                           <div
-                            ref={setEventsInner}
                             className={cn(
-                              eventsOn && "lg:flex lg:flex-col lg:gap-[18px]",
+                              // No top margin stacked when there is nothing above to
+                              // stand apart from — the metrics half is gone.
+                              activeSeriesDefs.length > 0 && "mt-5",
+                              "lg:relative lg:mt-0",
+                              // The same `auto-fit` the channels use, against the same
+                              // floor: a half wide enough for two event cards side by
+                              // side gets them, and the cards themselves never had to
+                              // know about it.
+                              //
+                              // Only while there ARE cards. That floor is 320px — a
+                              // card's width — and a track cannot go under it, so with
+                              // the events hidden the outline was held at 320 inside a
+                              // half the handle had taken down to 200 and spilled 120px
+                              // out of the card. Nothing to lay out, no layout: the
+                              // outline is then the half's only child and simply fills
+                              // it.
+                              // The events' high-water mark (by request, 2026-09-28):
+                              // an outline the height of the tallest the cards have been
+                              // this session, never less, so a shorter card leaves room
+                              // in it instead of shortening the page — which pulled the
+                              // page up under the reader whenever it shrank near the
+                              // bottom. Dashed (by request, the same day): a place for
+                              // cards, not a card. `isolate` keeps the outline, drawn behind the
+                              // cards, inside this box rather than behind the page.
+                              // The test copy: a filled card instead, whatever height
+                              // its row gives it (by request, 2026-11-12).
+                              layoutEditable
+                                ? cn(
+                                    "sm:rounded-[22px] sm:bg-card lg:overflow-y-auto",
+                                    DARK_CARD_HAIRLINE_SM,
+                                  )
+                                : "lg:isolate lg:before:absolute lg:before:inset-0 lg:before:-z-10 lg:before:rounded-[22px] lg:before:border lg:before:border-dashed lg:before:border-foreground/15 lg:before:content-['']",
                             )}
+                            // The high-water mark only while the row has no height set
+                            // by hand: there the set height is a ceiling, and a floor
+                            // above it would push the card past it.
+                            style={
+                              eventsMinH && layout.heightOf("events") == null
+                                ? { minHeight: eventsMinH }
+                                : undefined
+                            }
                           >
-                            {!eventsOn && (
-                              <ReadingPlaceholder>
-                                {t.menus.eventsHidden}
-                              </ReadingPlaceholder>
-                            )}
-                            {eventsOn &&
-                              // A fragment because the switch guards two things — the
-                              // headline card and whatever else covers the same instant.
-                              renderEventCards()}
-                          </div>
+                            {/* The cards' own height, measured for the mark above. One
+                      column: each event a full card, 18px apart. */}
+                            <div
+                              ref={setEventsInner}
+                              className={cn(
+                                eventsOn && "lg:flex lg:flex-col lg:gap-[18px]",
+                              )}
+                            >
+                              {!eventsOn && (
+                                <ReadingPlaceholder>
+                                  {t.menus.eventsHidden}
+                                </ReadingPlaceholder>
+                              )}
+                              {eventsOn &&
+                                // A fragment because the switch guards two things — the
+                                // headline card and whatever else covers the same instant.
+                                renderEventCards()}
+                            </div>
 
-                          {/* The handle on the halves' shared edge — the chart/map
+                            {/* The handle on the halves' shared edge — the chart/map
                       split's twin, and deliberately the same object: one
                       grip idiom on this page, not two. Standing in the
                       channel it always says the edge moves, instead of
                       waiting to be discovered. Arrows move it the way they
                       point; a double click puts the halves back. */}
-                          <button
-                            type="button"
-                            role="separator"
-                            aria-orientation="vertical"
-                            aria-label={t.reading.split}
-                            // Only once the reader has moved it: at rest the split is
-                            // `1fr` and its width lives in the DOM, and reading a ref
-                            // during render is exactly what this project's lint rule
-                            // forbids. No value beats a value measured at the wrong
-                            // moment.
-                            aria-valuenow={
-                              readWidth != null
-                                ? Math.round(readWidth)
-                                : undefined
-                            }
-                            aria-valuemin={readMinLeft}
-                            onPointerDown={startReadResize}
-                            onPointerMove={moveReadResize}
-                            onPointerUp={endReadResize}
-                            onPointerCancel={endReadResize}
-                            onPointerEnter={(event) => {
-                              if (event.pointerType === "mouse")
-                                setReadHover(true);
-                            }}
-                            onPointerLeave={() => setReadHover(false)}
-                            onBlur={() => setReadHover(false)}
-                            onDoubleClick={() => setReadWidth(null)}
-                            onKeyDown={(event) => {
-                              if (event.key === "ArrowRight")
-                                setReadWidth(
-                                  Math.min(
-                                    maxReadWidth(),
-                                    currentReadWidth() + 24,
-                                  ),
-                                );
-                              else if (event.key === "ArrowLeft")
-                                setReadWidth(
-                                  Math.max(
-                                    readMinLeft,
-                                    currentReadWidth() - 24,
-                                  ),
-                                );
-                              else return;
-                              event.preventDefault();
-                            }}
-                            // A 32px grab area showing 4px of bar: a 4px target is a
-                            // target you miss. Centred on the channel — half the gap
-                            // left of this column's edge. It is a grid item like the
-                            // cards, so it is taken out of the flow with `absolute`;
-                            // otherwise it would claim a cell of its own and push one
-                            // card off the row. Near the top and not centred (by
-                            // request, 2026-09-28): the column is as tall as its
-                            // tallest card, and centred the grip slid out of reach
-                            // below the fold.
-                            className={cn(
-                              "absolute top-6 left-0 z-20 hidden h-24 w-8 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center outline-none focus-visible:[&>span]:bg-foreground lg:-ml-[11px]",
-                              // No split to move while the channels' half is gone.
-                              activeSeriesDefs.length > 0 && "lg:flex",
-                              // Nor in the test copy, where the halves are cards.
-                              layoutEditable && "lg:hidden",
-                            )}
-                          >
-                            <span
-                              aria-hidden
+                            <button
+                              type="button"
+                              role="separator"
+                              aria-orientation="vertical"
+                              aria-label={t.reading.split}
+                              // Only once the reader has moved it: at rest the split is
+                              // `1fr` and its width lives in the DOM, and reading a ref
+                              // during render is exactly what this project's lint rule
+                              // forbids. No value beats a value measured at the wrong
+                              // moment.
+                              aria-valuenow={
+                                readWidth != null
+                                  ? Math.round(readWidth)
+                                  : undefined
+                              }
+                              aria-valuemin={readMinLeft}
+                              onPointerDown={startReadResize}
+                              onPointerMove={moveReadResize}
+                              onPointerUp={endReadResize}
+                              onPointerCancel={endReadResize}
+                              onPointerEnter={(event) => {
+                                if (event.pointerType === "mouse")
+                                  setReadHover(true);
+                              }}
+                              onPointerLeave={() => setReadHover(false)}
+                              onBlur={() => setReadHover(false)}
+                              onDoubleClick={() => setReadWidth(null)}
+                              onKeyDown={(event) => {
+                                if (event.key === "ArrowRight")
+                                  setReadWidth(
+                                    Math.min(
+                                      maxReadWidth(),
+                                      currentReadWidth() + 24,
+                                    ),
+                                  );
+                                else if (event.key === "ArrowLeft")
+                                  setReadWidth(
+                                    Math.max(
+                                      readMinLeft,
+                                      currentReadWidth() - 24,
+                                    ),
+                                  );
+                                else return;
+                                event.preventDefault();
+                              }}
+                              // A 32px grab area showing 4px of bar: a 4px target is a
+                              // target you miss. Centred on the channel — half the gap
+                              // left of this column's edge. It is a grid item like the
+                              // cards, so it is taken out of the flow with `absolute`;
+                              // otherwise it would claim a cell of its own and push one
+                              // card off the row. Near the top and not centred (by
+                              // request, 2026-09-28): the column is as tall as its
+                              // tallest card, and centred the grip slid out of reach
+                              // below the fold.
                               className={cn(
-                                "h-full w-1 rounded-full transition-colors",
-                                readActive || readHover
-                                  ? "bg-foreground"
-                                  : "bg-muted-foreground/40",
+                                "absolute top-6 left-0 z-20 hidden h-24 w-8 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center outline-none focus-visible:[&>span]:bg-foreground lg:-ml-[11px]",
+                                // No split to move while the channels' half is gone.
+                                activeSeriesDefs.length > 0 && "lg:flex",
+                                // Nor in the test copy, where the halves are cards.
+                                layoutEditable && "lg:hidden",
                               )}
-                            />
-                          </button>
-                        </div>,
-                      )}
+                            >
+                              <span
+                                aria-hidden
+                                className={cn(
+                                  "h-full w-1 rounded-full transition-colors",
+                                  readActive || readHover
+                                    ? "bg-foreground"
+                                    : "bg-muted-foreground/40",
+                                )}
+                              />
+                            </button>
+                          </div>,
+                        )}
                     </div>
                   )}
                 </div>
@@ -7476,34 +7684,24 @@ function ZoomButton({
 /** The cards of the session's row that the test copy can reorder. */
 type CardId =
   "laps" | "lost" | "rider" | "chart" | "map" | "metrics" | "events";
-const CARD_IDS: CardId[] = [
-  "laps",
-  "lost",
-  "rider",
-  "chart",
-  "metrics",
-  "events",
-];
+const CARD_IDS: CardId[] = ["laps", "lost", "rider", "chart", "metrics"];
 /** The page's own rows on desktop, the owner's arrangement made the default
  * (by request, 2026-12-22): the times beside where the time went, the Rider
- * and the plot under them, the reading's two halves at the foot. The
- * highlights and the track stand over these rows, and the map floats beside
+ * and the plot under them, the metrics at the foot — the event's card gave
+ * way to the callout beside the cursor the same day. The highlights and the track stand over these rows, and the map floats beside
  * them all, in OVERVIEW_SIDE_LAYOUT. */
 const DEFAULT_CARD_ROWS: CardId[][] = [
   ["laps", "lost"],
   ["rider", "chart"],
-  ["metrics", "events"],
+  ["metrics"],
 ];
 /** The "where I lost time" card's width, px, until set by hand. */
 const LOST_DEFAULT_W = 500;
-/** …with the times as wide as where they were lost, and the metrics and the
- * events at 297 : 361; the row scales each pair alike. The Rider keeps its
- * width and the plot, with none here, takes the rest of the line. */
+/** …with the times as wide as where they were lost; the row scales the pair
+ * alike. The Rider keeps its width and the plot, with none here, takes the rest of the line. */
 const DEFAULT_CARD_WIDTHS: Partial<Record<CardId, number>> = {
   laps: 500,
   rider: 265,
-  metrics: 297,
-  events: 361,
 };
 /** The rows, each a list of cards left to right (2026-11-12: it had been
  * one order the browser wrapped as it could, so a card could not be put

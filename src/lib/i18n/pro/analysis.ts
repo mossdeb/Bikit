@@ -268,6 +268,9 @@ const en = {
     metricsCount: (n: number): string => `${n} metrics`,
     noData: "no data",
     eventsHidden: "Events hidden",
+    // The overview's callout beside the cursor (2026-12-22).
+    noEventHere: "No event at this instant",
+    openEvent: (title: string): string => `Open in Events: ${title}`,
     events: "Events",
     eventsOf: (n: number, total: number): string => `${n} of ${total} events`,
     more: "More",
@@ -787,6 +790,8 @@ const pt: typeof en = {
     metricsCount: (n) => `${n} métricas`,
     noData: "sem dados",
     eventsHidden: "Eventos ocultos",
+    noEventHere: "Sem evento neste instante",
+    openEvent: (title) => `Abrir nos Eventos: ${title}`,
     events: "Eventos",
     eventsOf: (n, total) => `${n} de ${total} eventos`,
     more: "Mais",
