@@ -840,6 +840,40 @@ export function suspensionSeries(
   return { values, unit: "mm", travel: cal != null, scaleAssumed: !own };
 }
 
+/** How near an end of the sensor's range counts as sitting on it: 2 % is
+ * 4 mm on the fork's 202 mm sensor, 1.6 mm on the shock's 78. */
+const STUCK_END_SHARE = 0.02;
+/** …for this share of the readings, so a loose cable's spikes do not hide it. */
+const STUCK_READINGS_SHARE = 0.95;
+/** A recording shorter than this says nothing either way, ms. */
+const STUCK_MIN_SPAN_MS = 10_000;
+
+/**
+ * True when a suspension sensor sat on one end of its range for practically
+ * the whole recording: unplugged, a bad contact, or a rod that is not
+ * attached. A ridden suspension cannot do that — the rider's sag alone holds
+ * it well inside the range. First seen on R0203 (2026-12-22): 95 % of the
+ * fork's readings under 1.4 of 202 mm, riding, parked and in the air alike.
+ */
+export function suspensionStuckAtEnd(
+  trace: Pick<ImuSuspensionTrace, "tMs" | "medianRaw" | "sensor">,
+): boolean {
+  const { tMs, medianRaw } = trace;
+  const n = medianRaw.length;
+  if (n === 0 || tMs[n - 1] - tMs[0] < STUCK_MIN_SPAN_MS) return false;
+  const known = trace.sensor && trace.sensor.rawMax > trace.sensor.rawMin;
+  const min = known ? trace.sensor!.rawMin : 0;
+  const max = known ? trace.sensor!.rawMax : 4095;
+  const margin = (max - min) * STUCK_END_SHARE;
+  let low = 0;
+  let high = 0;
+  for (let i = 0; i < n; i++) {
+    if (medianRaw[i] <= min + margin) low++;
+    else if (medianRaw[i] >= max - margin) high++;
+  }
+  return Math.max(low, high) >= n * STUCK_READINGS_SHARE;
+}
+
 /**
  * The shock sensor's scale when the file does not write one: the 78 mm rod
  * over 0–4090 that firmware V19.0.034 measured on the bench for the sensor

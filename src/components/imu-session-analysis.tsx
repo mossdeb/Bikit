@@ -42,6 +42,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ImuSignalWarning } from "@/components/imu-signal-warning";
 import { ImuTrackSectors } from "@/components/imu-laps-table";
 import {
   CLICKABLE_CARD_HOVER,
@@ -113,6 +114,7 @@ import { HIGHG_LINK_MS, highGNear, highGWidthMs } from "@/lib/imu/highg";
 import {
   altitudeMSeries,
   suspensionSeries,
+  suspensionStuckAtEnd,
   SHOCK_ASSUMED_SCALE,
   centredMeanSeries,
   corneringGSeries,
@@ -302,6 +304,9 @@ type LabelledSeriesDef = Omit<(typeof SERIES_DEFS)[number], "unit"> & {
   label: string;
   summary: string;
   description: string;
+  /** A suspension sensor stuck at the end of its range — see
+   * suspensionStuckAtEnd. */
+  noSignal?: boolean;
 };
 
 /** The series computed from the raw channels rather than recorded by the
@@ -2165,6 +2170,16 @@ export function ImuSessionAnalysis({
     };
   }, [data, sharpWindow, sharpMm]);
 
+  /** Which suspension sensors gave no usable signal, for the warning by
+   * their names (by request, 2026-12-22). */
+  const noSignal = useMemo(() => {
+    const s = data?.suspension;
+    return {
+      fork: s?.fork ? suspensionStuckAtEnd(s.fork) : false,
+      shock: s?.shock ? suspensionStuckAtEnd(s.shock) : false,
+    };
+  }, [data]);
+
   const seriesValues = useMemo(() => {
     if (!data || !gForce) return null;
     const { tMs, ax, ay, az, gx, gy, gz } = data.channels;
@@ -2513,11 +2528,13 @@ export function ImuSessionAnalysis({
       label: words.label,
       description: words.description,
       unit: side?.unit ?? def.unit,
+      noSignal: noSignal[def.id],
       // Travel from the mounted zero reads differently from the rod's
       // position along the sensor; the summary says which it is.
       // Dev info's Sharp distance: not the rod's position, so said apart.
-      summary:
-        def.id === "fork" && sharpMm
+      summary: noSignal[def.id]
+        ? t.noSignal.summary
+        : def.id === "fork" && sharpMm
           ? "Distância ao alvo · LUT 3,3 V"
           : side?.travel
             ? words.summaryTravel
@@ -3586,6 +3603,7 @@ export function ImuSessionAnalysis({
           color: def.color,
           decimals: seriesDecimals(def.unit),
           values: shownValues[def.id],
+          noSignal: def.noSignal,
         }))}
         windowMs={win}
         sectors={tabSectors}
@@ -5787,7 +5805,7 @@ const LEGEND_MAX = 4;
 function MetricLegend({
   defs,
 }: {
-  defs: { id: string; label: string; color: string }[];
+  defs: { id: string; label: string; color: string; noSignal?: boolean }[];
 }) {
   if (defs.length === 0) return null;
   const shown = defs.slice(0, LEGEND_MAX);
@@ -5799,10 +5817,13 @@ function MetricLegend({
     // names nothing. A legend that cannot be read is not a legend, so the
     // row wraps instead (see the head) and the head grows a line on the one
     // case that causes it: many metrics on at once.
-    <div aria-hidden className="flex items-center gap-1.5">
+    // The names are decoration, the plot says them; the warning is not, so
+    // the hiding from a screen reader is on each name and not on the row.
+    <div className="flex items-center gap-1.5">
       {shown.map((def) => (
         <span
           key={def.id}
+          aria-hidden
           // White, where the menus beside it are the page's own colour. On
           // the background `--muted` is #f1f1f1 against #efefef — two levels,
           // a chip you cannot see. Making it white instead of outlining it
@@ -5827,6 +5848,11 @@ function MetricLegend({
           +{rest}
         </span>
       )}
+      {defs
+        .filter((def) => def.noSignal)
+        .map((def) => (
+          <ImuSignalWarning key={def.id} label={def.label} />
+        ))}
     </div>
   );
 }

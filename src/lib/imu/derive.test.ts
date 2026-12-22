@@ -36,6 +36,7 @@ import {
   sessionSummary,
   speedKmhSeries,
   suspensionSeries,
+  suspensionStuckAtEnd,
   SHOCK_ASSUMED_SCALE,
   windowMeanAbs,
   windowPeak,
@@ -1362,5 +1363,40 @@ describe("suspensionSeries", () => {
     // 1000 is 10 counts BELOW the zero; with compression lowering the
     // reading, that is 0.5 mm of compression.
     expect(out.values[0]).toBeCloseTo(0.5, 5);
+  });
+});
+
+describe("suspensionStuckAtEnd", () => {
+  const sensor = { nominalRateHz: 900, strokeMm: 202, rawMin: 0, rawMax: 4090 };
+  const trace = (reading: (i: number) => number, n = 20_000) => ({
+    tMs: Float64Array.from({ length: n }, (_, i) => i * 1.15),
+    medianRaw: Uint16Array.from({ length: n }, (_, i) => reading(i)),
+    sensor,
+  });
+
+  it("flags a sensor sitting at zero, spikes and all (R0203)", () => {
+    expect(
+      suspensionStuckAtEnd(trace((i) => (i % 100 === 0 ? 700 : i % 20))),
+    ).toBe(true);
+  });
+
+  it("flags the far end too, and a file with no scale", () => {
+    expect(suspensionStuckAtEnd(trace(() => 4085))).toBe(true);
+    expect(suspensionStuckAtEnd({ ...trace(() => 30), sensor: null })).toBe(
+      true,
+    );
+  });
+
+  it("leaves a working fork alone, topping out in the air included", () => {
+    // A fifth of the time at full extension, the rest round the sag.
+    expect(
+      suspensionStuckAtEnd(
+        trace((i) => (i % 1000 < 200 ? 5 : 800 + 300 * Math.sin(i / 50))),
+      ),
+    ).toBe(false);
+  });
+
+  it("says nothing of a recording under ten seconds", () => {
+    expect(suspensionStuckAtEnd(trace(() => 5, 1000))).toBe(false);
   });
 });

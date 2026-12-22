@@ -30,6 +30,7 @@ import {
 import { Lock, Minus, Plus, Undo2 } from "lucide-react";
 import type { ComponentType } from "react";
 import { cn } from "@/lib/utils";
+import { ImuSignalWarning } from "@/components/imu-signal-warning";
 import { DARK_CARD_HAIRLINE } from "@/lib/card-styles";
 import { lowerBoundIndex, upperBoundIndex } from "@/lib/imu/downsample";
 import { formatSessionTime } from "@/lib/imu/derive";
@@ -544,6 +545,8 @@ export interface StackedLane {
   color: string;
   decimals: number;
   values: ArrayLike<number>;
+  /** The sensor gave no usable signal: a warning beside the name. */
+  noSignal?: boolean;
 }
 
 /** Every metric in a lane of its own, on one clock. */
@@ -725,6 +728,9 @@ export function StackedTelemetry({
                   style={{ background: lane.color }}
                 />
                 <span className="truncate">{lane.label}</span>
+                {lane.noSignal && (
+                  <ImuSignalWarning label={lane.label} compact />
+                )}
               </p>
               <p className="truncate pl-4 text-sm text-muted-foreground">
                 {lane.summary}

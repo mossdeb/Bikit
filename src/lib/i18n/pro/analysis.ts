@@ -107,6 +107,15 @@ const en = {
     },
   },
 
+  /** A suspension sensor that never left the end of its range. */
+  noSignal: {
+    short: "No signal",
+    summary: "No valid signal",
+    about: (label: string): string => `${label}: no valid signal`,
+    title: (label: string): string => `${label} with no valid signal`,
+    text: "The reading sat at the end of the sensor's range for almost the whole session. Riding, that means an unplugged sensor, a bad contact or a loose rod. Check the cable and the mounting, and don't use this data to set up the suspension.",
+  },
+
   /** The event kinds on the events menu, in the plural. */
   kinds: {
     curve: "Corners",
@@ -650,6 +659,14 @@ const pt: typeof en = {
       description:
         "O sensor linear do amortecedor, lido cerca de 850 vezes por segundo — a posição da haste ao longo do sensor em mm, o curso desde o zero montado quando o logger estiver calibrado, ou a leitura raw quando o ficheiro não diz o comprimento do sensor",
     },
+  },
+
+  noSignal: {
+    short: "Sem sinal",
+    summary: "Sem sinal válido",
+    about: (label) => `${label}: sem sinal válido`,
+    title: (label) => `${label} sem sinal válido`,
+    text: "A leitura ficou no extremo do sensor durante quase toda a sessão. Em andamento, isso indica o sensor desligado, um mau contacto ou a haste solta. Verifica o cabo e a montagem, e não uses estes dados para afinar a suspensão.",
   },
 
   kinds: {
