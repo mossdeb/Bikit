@@ -353,6 +353,13 @@ const en = {
     referenceFrom: (name: string): string => `Reference: ${name}`,
     worstZone: "Biggest loss",
     noSpeed: "No GPS speed for this sector.",
+    // The overview's card (2026-12-22).
+    whereLost: "Where I lost time",
+    vsPerfect: "Against the Perfect Run",
+    shareNote: (pct: number): string =>
+      `${pct}% of the time to recover in this run`,
+    nothingLost: "This run has the best time in every sector.",
+    openSector: (n: number): string => `See sector ${n}`,
     mainChance: "Main chance to improve",
     shareOfLoss: (n: number, pct: number): string =>
       `Sector ${n} holds about ${pct}% of the time you can recover on this run.`,
@@ -838,6 +845,11 @@ const pt: typeof en = {
     referenceFrom: (name) => `Referência: ${name}`,
     worstZone: "Zona de maior perda",
     noSpeed: "Sem velocidade GPS neste sector.",
+    whereLost: "Onde perdi tempo",
+    vsPerfect: "Face à Perfect Run",
+    shareNote: (pct) => `${pct} % do tempo a recuperar nesta run`,
+    nothingLost: "Esta run tem o melhor tempo em todos os sectores.",
+    openSector: (n) => `Ver sector ${n}`,
     mainChance: "Principal oportunidade de melhoria",
     shareOfLoss: (n, pct) =>
       `O Sector ${n} representa aproximadamente ${pct}% do tempo que podes recuperar nesta passagem.`,

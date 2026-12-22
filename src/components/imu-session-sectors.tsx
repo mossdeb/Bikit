@@ -17,6 +17,7 @@
  */
 import { useMemo, useState, type ReactNode } from "react";
 import {
+  ArrowUpRight,
   TrendingUp,
   ChartLine,
   Check,
@@ -44,7 +45,7 @@ import {
   type SnapshotSession,
 } from "@/lib/imu/snapshot";
 import { formatDurationMillis, nearestSampleIndex } from "@/lib/imu/derive";
-import type { SectorRun } from "@/lib/imu/perfect-run";
+import { sectorLosses, type SectorRun } from "@/lib/imu/perfect-run";
 import {
   PerfectRunView,
   type PerfectRunState,
@@ -491,7 +492,13 @@ export function PointSectors({
   renderMap,
   arrange,
   runsTable,
+  picked,
+  onPickedChange: setPicked,
 }: {
+  /** The sector on screen, held by the page: the overview's "where I lost
+   * time" card opens the tab on one (2026-12-22). */
+  picked: number;
+  onPickedChange: (sector: number) => void;
   /** This run's crossings: the start, each split, the finish (whole
    * recording's clock). */
   bounds: number[];
@@ -516,7 +523,6 @@ export function PointSectors({
   const [view, setView] = useState<"compare" | "runs">("compare");
   const compareView = view === "compare" || runsTable == null;
   const locale = useProLocale();
-  const [picked, setPicked] = useState(0);
   const [choice, setChoice] = useState<RefChoice>({ kind: "perfect" });
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -664,8 +670,9 @@ export function PointSectors({
     ),
     table: (
       <section
+        data-sector-table
         className={card(
-          "p-5 sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9",
+          "scroll-mt-24 p-5 sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9",
         )}
       >
         <div className="flex flex-wrap items-center gap-3">
@@ -1035,6 +1042,115 @@ export function PointSectors({
       {blocks.detail}
       {blocks.perfect}
     </div>
+  );
+}
+
+/**
+ * The overview's "where I lost time" (2026-12-22, from the Figma proposal):
+ * this run against the Perfect Run, the sector that cost the most in big and
+ * every sector's loss as a bar. The bars only read (by request, 2026-12-22):
+ * the button at the foot opens the Sectores tab on the worst one.
+ */
+export function SectorLossCard({
+  bounds,
+  perfect,
+  onOpen,
+  className,
+}: {
+  bounds: number[];
+  perfect: PerfectRunState;
+  onOpen: (sector: number) => void;
+  className?: string;
+}) {
+  const w = useProDict().analysis.sectorsTab;
+  const locale = useProLocale();
+  const losses =
+    perfect.status === "ready" ? sectorLosses(bounds, perfect.result) : null;
+  const worst = losses?.worst ?? null;
+  const most = losses ? Math.max(1, ...losses.lossMs) : 1;
+  return (
+    <section
+      className={cn(
+        "flex-col p-5 sm:px-8 sm:py-7 min-[100rem]:px-10 min-[100rem]:py-9",
+        className,
+      )}
+    >
+      <div className="mb-5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h2 className="font-display text-xl font-semibold">{w.whereLost}</h2>
+        <span className="text-sm text-muted-foreground">{w.vsPerfect}</span>
+      </div>
+      {!losses ? (
+        <p className="text-sm text-muted-foreground">
+          {perfect.status === "loading" ? w.loading : w.needsTwo}
+        </p>
+      ) : (
+        <>
+          {worst != null ? (
+            <div>
+              <p className="text-sm text-muted-foreground">
+                {w.sectorN(worst + 1)}
+              </p>
+              <p className="mt-1.5 font-display text-4xl leading-none font-semibold tabular-nums">
+                {seconds(losses.lossMs[worst], locale)}
+              </p>
+              <p className="mt-2 text-sm text-muted-foreground">
+                {w.shareNote(Math.round(losses.worstShare * 100))}
+              </p>
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">{w.nothingLost}</p>
+          )}
+          <ul className="-mx-2 mt-4">
+            {losses.lossMs.map((ms, i) => (
+              <li
+                key={i}
+                className="flex h-11 items-center gap-3 px-2 text-sm tabular-nums"
+              >
+                <span className="w-6 shrink-0 text-left font-medium">
+                  S{i + 1}
+                </span>
+                <span className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-foreground/[0.06]">
+                  <span
+                    className={cn(
+                      "block h-full rounded-full",
+                      i === worst ? "bg-[#E5484D]" : "bg-muted-foreground",
+                    )}
+                    style={{ width: `${(ms / most) * 100}%` }}
+                  />
+                </span>
+                <span
+                  className={cn(
+                    "w-14 shrink-0 text-right",
+                    i === worst && "font-semibold text-[#E5484D]",
+                  )}
+                >
+                  {seconds(ms, locale)}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 pt-4 text-sm font-medium">
+            <span className="tabular-nums">
+              {w.total} {seconds(losses.totalMs, locale)}
+            </span>
+            {worst != null && (
+              <button
+                type="button"
+                onClick={() => onOpen(worst)}
+                className="ml-auto inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-border px-3.5 transition-colors hover:border-foreground hover:bg-foreground hover:text-background"
+              >
+                {w.openSector(worst + 1)}
+                <ArrowUpRight
+                  aria-hidden
+                  className="size-4"
+                  strokeWidth={2.2}
+                />
+              </button>
+            )}
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 

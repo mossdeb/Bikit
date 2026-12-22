@@ -7,7 +7,7 @@ import {
   Check,
   Pencil,
   Plus,
-  SquareArrowOutUpRight,
+  ArrowUpRight,
   Timer,
   Trash2,
   Trophy,
@@ -791,7 +791,7 @@ function TrackView({
         </div>
       )}
 
-      <div>
+      <div className="@container">
         {/* In the card the heading says it (by request, 2026-12-21). */}
         {!card && <p className="mb-2 text-sm font-semibold">{t.runsTitle}</p>}
         <ol
@@ -832,36 +832,46 @@ function TrackView({
                       .join(" · ")}
                   </span>
                 </span>
+                {/* In a narrow card the gap goes under the time, so the name
+                    keeps room beside "This run" (2026-12-22). */}
                 <span
                   className={cn(
-                    "font-semibold tabular-nums",
-                    card ? "text-lg" : "text-base",
+                    "flex shrink-0 items-center gap-3",
+                    card &&
+                      "@max-[28rem]:flex-col @max-[28rem]:items-end @max-[28rem]:gap-1",
                   )}
                 >
-                  {formatRunTime(r.run.durationMs)}
-                </span>
-                {card ? (
-                  // The Perfect Run's pills: lime for the best, the red of
-                  // time to recover for a gap.
-                  <span className="flex w-24 shrink-0 justify-end">
-                    <span
-                      className={cn(
-                        "rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums",
-                        gap
-                          ? "bg-[#E5484D]/12 text-[#E5484D]"
-                          : i === 0
-                            ? "bg-[#C8F500] text-[#101014]"
-                            : "bg-muted text-muted-foreground",
-                      )}
-                    >
+                  <span
+                    className={cn(
+                      "font-semibold tabular-nums",
+                      card ? "text-lg" : "text-base",
+                    )}
+                  >
+                    {formatRunTime(r.run.durationMs)}
+                  </span>
+                  {card ? (
+                    // The Perfect Run's pills: lime for the best, the red of
+                    // time to recover for a gap.
+                    <span className="flex w-24 shrink-0 justify-end">
+                      <span
+                        className={cn(
+                          "rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums",
+                          gap
+                            ? "bg-[#E5484D]/12 text-[#E5484D]"
+                            : i === 0
+                              ? "bg-[#C8F500] text-[#101014]"
+                              : "bg-muted text-muted-foreground",
+                        )}
+                      >
+                        {gap ?? (i === 0 ? t.best : t.tied)}
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="w-20 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
                       {gap ?? (i === 0 ? t.best : t.tied)}
                     </span>
-                  </span>
-                ) : (
-                  <span className="w-20 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
-                    {gap ?? (i === 0 ? t.best : t.tied)}
-                  </span>
-                )}
+                  )}
+                </span>
               </>
             );
             const key = `${r.sessionId}-${r.run.entryMs}`;
@@ -901,10 +911,10 @@ function TrackView({
           <button
             type="button"
             onClick={onMore}
-            className="mt-3 inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-foreground/25 px-3.5 text-sm font-medium transition-colors hover:border-foreground hover:bg-muted"
+            className="mt-3 inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-border px-3.5 text-sm font-medium transition-colors hover:border-foreground hover:bg-foreground hover:text-background"
           >
             {t.seeAllRuns(timed.length)}
-            <SquareArrowOutUpRight aria-hidden className="size-4" />
+            <ArrowUpRight aria-hidden className="size-4" strokeWidth={2.2} />
           </button>
         )}
         {timed.length <= 1 && pending.length === 0 && (

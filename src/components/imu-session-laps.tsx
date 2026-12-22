@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronDown, SquareArrowOutUpRight } from "lucide-react";
+import { ChevronDown, ArrowUpRight } from "lucide-react";
 import { useProDict, useProLocale } from "@/components/pro-locale";
 import { FinishFlag } from "@/components/imu-session-track";
 import { lapSectorStats, lapTime } from "@/components/imu-laps-table";
@@ -95,10 +95,10 @@ export function ImuSessionLaps({
             onClick={onExpand}
             // Named for the tab it opens (by request, 2026-11-13; an icon
             // alone before), in the outlined pill of the rows' buttons.
-            className="flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-full border border-foreground/25 px-3.5 text-sm font-medium transition-colors hover:border-foreground hover:bg-muted"
+            className="flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-full border border-border px-3.5 text-sm font-medium transition-colors hover:border-foreground hover:bg-foreground hover:text-background"
           >
             {t.perfect.tabLaps}
-            <SquareArrowOutUpRight aria-hidden className="size-4" />
+            <ArrowUpRight aria-hidden className="size-4" strokeWidth={2.2} />
           </button>
         )}
       </div>
@@ -319,10 +319,10 @@ export function ImuSessionSplits({
             onClick={onExpand}
             // Named for the tab it opens (by request, 2026-11-13; an icon
             // alone before), in the outlined pill of the rows' buttons.
-            className="flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-full border border-foreground/25 px-3.5 text-sm font-medium transition-colors hover:border-foreground hover:bg-muted"
+            className="flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-full border border-border px-3.5 text-sm font-medium transition-colors hover:border-foreground hover:bg-foreground hover:text-background"
           >
             {t.perfect.tabSectors}
-            <SquareArrowOutUpRight aria-hidden className="size-4" />
+            <ArrowUpRight aria-hidden className="size-4" strokeWidth={2.2} />
           </button>
         )}
       </div>

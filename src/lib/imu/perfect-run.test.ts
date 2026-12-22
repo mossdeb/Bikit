@@ -7,6 +7,8 @@ import {
   perfectRun,
   perfectRunPool,
   readSectorRun,
+  sectorLosses,
+  type PerfectRunSector,
   type SectorRun,
 } from "./perfect-run";
 
@@ -153,7 +155,11 @@ describe("perfectRun", () => {
 });
 
 describe("perfectRun's checks", () => {
-  const run = (id: string, sectorsMs: number[], over: Partial<SectorRun> = {}) => ({
+  const run = (
+    id: string,
+    sectorsMs: number[],
+    over: Partial<SectorRun> = {},
+  ) => ({
     id,
     sessionId: id,
     riderName: "Miguel",
@@ -228,5 +234,36 @@ describe("perfectRun's checks", () => {
     ])!;
     // Six sectors: twelve crossings, plus the best run's two.
     expect(result.uncertaintyMs).toBe(Math.round(110 * Math.sqrt(14)));
+  });
+});
+
+describe("sectorLosses", () => {
+  const perfect = (best: number[]) => ({
+    sectors: best.map((bestMs) => ({ bestMs })) as PerfectRunSector[],
+    perfectMs: best.reduce((a, b) => a + b, 0),
+  });
+
+  it("finds the sector that cost the most and its share", () => {
+    // R0400's figures, on a recording trimmed 5 s in.
+    const bounds = [5_000, 49_400, 106_540, 159_520, 206_680];
+    const out = sectorLosses(bounds, perfect([44_400, 54_310, 52_400, 46_090]));
+    expect(out?.lossMs).toEqual([0, 2_830, 580, 1_070]);
+    expect(out?.worst).toBe(1);
+    expect(Math.round(out!.worstShare * 100)).toBe(63);
+    expect(out?.totalMs).toBe(4_480);
+  });
+
+  it("names no sector when the run has every best", () => {
+    const out = sectorLosses([0, 10_000, 30_000], perfect([10_000, 20_000]));
+    expect(out).toMatchObject({ worst: null, totalMs: 0, worstShare: 0 });
+  });
+
+  it("counts a sector faster than the best kept as nothing lost", () => {
+    const out = sectorLosses([0, 9_000, 30_000], perfect([10_000, 20_000]));
+    expect(out).toMatchObject({ lossMs: [0, 1_000], worst: 1, worstShare: 1 });
+  });
+
+  it("gives nothing when the sectors do not match", () => {
+    expect(sectorLosses([0, 10_000], perfect([5_000, 5_000]))).toBeNull();
   });
 });

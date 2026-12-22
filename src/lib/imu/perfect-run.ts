@@ -8,7 +8,6 @@ import {
   type SnapshotSession,
 } from "@/lib/imu/snapshot";
 import {
-
   LINE_HEADING_SPAN_M,
   type TimedRun,
   type TimedTrackDefinition,
@@ -381,7 +380,8 @@ export function perfectRun(runs: SectorRun[]): PerfectRun | null {
       let reason: SectorExclusionReason | null = null;
       if (
         medianM > 0 &&
-        Math.abs(r.distancesM[i] - medianM) / medianM > SECTOR_DISTANCE_TOLERANCE
+        Math.abs(r.distancesM[i] - medianM) / medianM >
+          SECTOR_DISTANCE_TOLERANCE
       )
         reason = "distance";
       else if (r.fixGapsMs[i] > SECTOR_MAX_FIX_GAP_MS) reason = "gps_gap";
@@ -418,5 +418,37 @@ export function perfectRun(runs: SectorRun[]): PerfectRun | null {
     uncertaintyMs: Math.round(GATE_ERROR_MS * Math.sqrt(2 * n + 2)),
     excluded,
     runCount: runs.length,
+  };
+}
+
+/**
+ * Where a run lost time to the Perfect Run (2026-12-22, the overview's
+ * card): its loss in each sector, the worst one and that one's share of all
+ * the losses. A sector ridden faster than the best kept — its reading was
+ * left out — counts as nothing lost. `worst` is null when every loss is
+ * under what the times are shown to. `totalMs` is the Sectores tab's "room
+ * to improve", so the two never disagree.
+ */
+export function sectorLosses(
+  bounds: number[],
+  perfect: Pick<PerfectRun, "sectors" | "perfectMs">,
+): {
+  lossMs: number[];
+  totalMs: number;
+  worst: number | null;
+  worstShare: number;
+} | null {
+  const n = bounds.length - 1;
+  if (n < 1 || perfect.sectors.length !== n) return null;
+  const lossMs = perfect.sectors.map((s, i) =>
+    Math.max(0, bounds[i + 1] - bounds[i] - s.bestMs),
+  );
+  const most = Math.max(...lossMs);
+  const sum = lossMs.reduce((a, b) => a + b, 0);
+  return {
+    lossMs,
+    totalMs: Math.max(0, bounds[n] - bounds[0] - perfect.perfectMs),
+    worst: most >= 5 ? lossMs.indexOf(most) : null,
+    worstShare: sum > 0 ? most / sum : 0,
   };
 }
