@@ -1859,9 +1859,9 @@ export function ImuSessionAnalysis({
   // picking kinds there leaves the overview's plot as it was, and back.
   // Since 2026-12-18 (by request) the overview and the telemetry open with
   // no events at all, a tick in the menu away; the Events tab keeps its
-  // three.
+  // three. Since 2026-12-22 (by request) the two open on the curves again.
   const [overviewKinds, setOverviewKinds] = useState<Set<string>>(
-    () => new Set<string>(),
+    () => new Set(["curve"]),
   );
   const [eventsTabKinds, setEventsTabKinds] = useState<Set<string>>(
     () => new Set(["curve", "jump", "braking"]),
