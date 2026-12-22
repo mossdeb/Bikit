@@ -477,6 +477,19 @@ export function runTrimOf(
   return null;
 }
 
+/** The trim of a run by the lines of its ONE track (2026-12-22), and by no
+ * other it happens to pass: the ranking reads a trim as the run's time on
+ * its track, so Casa DH race's runs trimmed to "Nova pista 20" — the same
+ * start, a finish halfway down — put R0103, the best, 9th. Null without a track, or when it does not pass it. */
+export function ownTrackTrim(
+  prepared: SnapshotSession,
+  tracks: { id: string; definition: TimedTrackDefinition }[],
+  ownId: string | null,
+): { startMs: number; endMs: number } | null {
+  const own = ownId ? tracks.find((track) => track.id === ownId) : undefined;
+  return own ? runTrimOf(prepared, [own.definition]) : null;
+}
+
 /** Why a run near a track does not count on it (2026-11-15, for the track
  * editor's list): it misses the start line, misses the finish, crosses
  * both but not start-then-finish within a run's time, or rides another way

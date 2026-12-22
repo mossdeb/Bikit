@@ -16,6 +16,7 @@ import {
   formatRunGap,
   formatRunTime,
   isTimedTrackDefinition,
+  ownTrackTrim,
   runTrimOf,
   trackNameOfRun,
   samePath,
@@ -185,9 +186,7 @@ describe("circuits", () => {
   });
 
   it("does not count a long rest as a lap", () => {
-    const prepared = prepareSnapshotSession(
-      circuit([60, 55, 58, 52], 300, 1),
-    );
+    const prepared = prepareSnapshotSession(circuit([60, 55, 58, 52], 300, 1));
     const { definition } = createLapTrack(prepared, finishAt)!;
     const laps = findTimedRuns(prepared, definition);
     // The rest falls just short of the line, inside the 55 s lap: that lap
@@ -274,6 +273,24 @@ describe("timed tracks", () => {
     expect(runTrimOf(other, [])).toBeNull();
   });
 
+  it("trims a run by its own track, not another it also passes", () => {
+    const prepared = prepareSnapshotSession(descent(10, 60));
+    const long = createTimedTrack(prepared, 10_000, 50_000)!.definition;
+    const short = createTimedTrack(prepared, 20_000, 40_000)!.definition;
+    // The shorter one first, as when its page is the one open.
+    const tracks = [
+      { id: "short", definition: short },
+      { id: "long", definition: long },
+    ];
+    const run = findTimedRuns(prepared, long)[0];
+    expect(ownTrackTrim(prepared, tracks, "long")).toEqual({
+      startMs: Math.round(run.entryMs),
+      endMs: Math.round(run.exitMs),
+    });
+    expect(ownTrackTrim(prepared, tracks, null)).toBeNull();
+    expect(ownTrackTrim(prepared, tracks, "gone")).toBeNull();
+  });
+
   it("tells which track a stretch's pass was ridden on", () => {
     const prepared = prepareSnapshotSession(descent(10, 60));
     const track = createTimedTrack(prepared, 10_000, 50_000)!;
@@ -344,7 +361,10 @@ describe("the way between the lines", () => {
   ).definition;
 
   it("cuts the reference run's outline between the lines", () => {
-    const path = trackPathFromOutline(made.definition, outlineOf(descent(10, 60)));
+    const path = trackPathFromOutline(
+      made.definition,
+      outlineOf(descent(10, 60)),
+    );
     expect(path).not.toBeNull();
     // From near the start (100 m up) to near the finish (500 m up).
     const north = (p: [number, number]) => (p[0] - LAT0) * R * RAD;
@@ -415,12 +435,17 @@ describe("pickTrack", () => {
   it("reads names without case or accents", () => {
     const mitica = { id: "m", name: "Mítica" };
     expect(
-      pickTrack([...passed, { track: mitica, runs: run(1000) }], "R0116 -mitica"),
+      pickTrack(
+        [...passed, { track: mitica, runs: run(1000) }],
+        "R0116 -mitica",
+      ),
     ).toBe(mitica);
   });
 
   it("has no track for a run that passes none", () => {
-    expect(pickTrack([{ track: casaDh, runs: [] }], "R0108 - casa velha")).toBeNull();
+    expect(
+      pickTrack([{ track: casaDh, runs: [] }], "R0108 - casa velha"),
+    ).toBeNull();
   });
 });
 
@@ -481,7 +506,11 @@ describe("findSameTrack", () => {
   };
 
   it("finds the closest track whose lines are both within 25 m", () => {
-    const found = findSameTrack(casaDh, [shortCasaVelha, newTrack08, casaVelha]);
+    const found = findSameTrack(casaDh, [
+      shortCasaVelha,
+      newTrack08,
+      casaVelha,
+    ]);
     expect(found?.track.id).toBe("cv");
     expect(found!.startM).toBeLessThan(3);
     expect(found!.finishM).toBeGreaterThan(10);

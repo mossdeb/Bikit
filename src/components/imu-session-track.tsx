@@ -47,6 +47,7 @@ import {
   formatRunGap,
   formatRunTime,
   runPath,
+  ownTrackTrim,
   runTrimOf,
   type TimedRun,
 } from "@/lib/imu/timed-track";
@@ -642,9 +643,12 @@ function TrackView({
         cache.current.set(c.id, loading);
       }
       void loading.then((p) => {
+        // Its one track (2026-11-15): it is listed on that track only.
+        const own = p ? candidateTrackId(p, c, tracks) : null;
         // The other runs are trimmed to the lines as they are read, like
         // this one on its own page — once each, while the dialog is open.
-        const target = p && trackTrimOf(p, tracks);
+        // To their OWN track's lines (2026-12-22), never the open one's.
+        const target = p && ownTrackTrim(p, tracks, own);
         if (
           p &&
           target &&
@@ -662,9 +666,7 @@ function TrackView({
           const full = buildTrackIndex(p.session.gps);
           if (full) void setImuSessionWholeIndex({ sessionId: c.id, full });
         }
-        // Its one track (2026-11-15): it is listed on that track only,
-        // and the dialog fills it in for the runs no page has opened yet.
-        const own = p ? candidateTrackId(p, c, tracks) : null;
+        // The dialog fills its track in for the runs no page has opened yet.
         if (p && !c.trackByHand && !trackSynced.current.has(c.id)) {
           if (own !== c.trackId) {
             trackSynced.current.add(c.id);
@@ -1560,9 +1562,10 @@ export function ImuTrackRanking({
   for (const c of candidates) {
     if (c.id === sessionId || !c.trimByTrack || !c.trim) continue;
     if (!first.track.candidateIds.includes(c.id)) continue;
-    // A run kept on another track is not on this one (2026-11-15); one with
-    // no track kept yet still counts, until it is read.
-    if (c.trackId && c.trackId !== first.track.id) continue;
+    // Only the runs kept on this track, as the list (2026-12-22): one with
+    // no track counted here, and R0030 — cut by lines it no longer passes —
+    // put R0072 6th while the list had it 5th.
+    if (c.trackId !== first.track.id) continue;
     if (c.trim.endMs - c.trim.startMs < mine) rank++;
   }
   return (

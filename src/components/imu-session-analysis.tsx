@@ -2231,8 +2231,15 @@ export function ImuSessionAnalysis({
         ? { min, max, avg: sum / values.length, peak }
         : { min: 0, max: 0, avg: 0, peak: 0 };
     }
+    // The top speed is the receiver's, the "Vel. máx" tile's figure
+    // (2026-12-22): between two fixes the plotted curve is the
+    // accelerometer's estimate and can overshoot both — R0103 drew 58.7
+    // between fixes of 40.8 and 46.2, its fastest fix being 48.2. The gauge
+    // keeps the curve's own peak, so its needle never leaves the scale.
+    if (stats.speed && summary?.maxSpeedKmh != null)
+      stats.speed.max = summary.maxSpeedKmh;
     return stats;
-  }, [shownValues]);
+  }, [shownValues, summary]);
 
   if (loadError) {
     // Written on screen with the whole message — the garage rule.

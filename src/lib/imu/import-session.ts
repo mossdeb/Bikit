@@ -35,7 +35,7 @@ import {
   findTimedRuns,
   isTimedTrackDefinition,
   runPath,
-  runTrimOf,
+  ownTrackTrim,
   isClosedStretch,
   pickTrack,
   trackNameOfRun,
@@ -57,7 +57,7 @@ export interface ImportTrack {
 }
 
 /** The account's timed tracks, newest first — the order the session page
- * and runTrimOf give them. Read once per import, however many files. The
+ * gives them. Read once per import, however many files. The
  * account's own (RLS); a failed read is no tracks. */
 export async function loadImportTracks(): Promise<ImportTrack[]> {
   const supabase = createClient();
@@ -186,14 +186,6 @@ export async function uploadAndRegisterImuSession(input: {
     const whole = withBikeFrameEvents(alignSession(session));
     const prepared = prepareSnapshotSession(whole);
     tracks = input.tracks ?? (await loadImportTracks());
-    trim =
-      tracks.length > 0
-        ? runTrimOf(
-            prepared,
-            tracks.map((track) => track.definition),
-          )
-        : null;
-    trimByTrack = trim != null;
     pickedTrackId =
       pickTrack(
         tracks.map((track) => ({
@@ -202,6 +194,9 @@ export async function uploadAndRegisterImuSession(input: {
         })),
         input.name,
       )?.id ?? null;
+    // By that track's lines and no other's (2026-12-22).
+    trim = ownTrackTrim(prepared, tracks, pickedTrackId);
+    trimByTrack = trim != null;
     if (!trim) {
       const suggested = suggestTrim(whole);
       // A stretch that ends where it began is laps of a circuit: two lines
