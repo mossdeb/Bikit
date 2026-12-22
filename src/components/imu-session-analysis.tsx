@@ -1474,8 +1474,8 @@ function eventSummary(
  * The event under the overview's cursor, in place of its card (by request,
  * 2026-12-22): its mark, its name, one line of figures. Beside the cursor it
  * only reads while the cursor follows the hand; pinned, it holds still and
- * the arrow opens the event on the Events tab. As a strip under the plot,
- * on touch, the whole of it is the button.
+ * the whole of it opens the event on the Events tab, the arrow showing the
+ * hover. On touch it is a strip under the plot, a button always.
  */
 function EventCallout({
   Icon,
@@ -1498,8 +1498,6 @@ function EventCallout({
   className?: string;
 }) {
   const t = useProDict().analysis.menus;
-  const arrow =
-    "flex size-9 shrink-0 items-center justify-center rounded-full border border-border transition-colors";
   const body = (
     <>
       <span
@@ -1525,47 +1523,31 @@ function EventCallout({
       </span>
     </>
   );
-  if (strip)
-    return (
-      <button
-        type="button"
-        onClick={onOpen}
-        aria-label={t.openEvent(title)}
-        className={cn(
-          "flex h-14 w-full cursor-pointer items-center gap-3 rounded-[18px] border border-border bg-card px-2.5",
-          className,
-        )}
-      >
-        {body}
-        <span aria-hidden className={arrow}>
-          <ArrowUpRight className="size-4" strokeWidth={2.2} />
-        </span>
-      </button>
-    );
+  const box = cn(
+    "flex h-14 items-center gap-3 rounded-[18px] border border-border bg-card pl-2.5",
+    strip ? "w-full" : "shadow-[0_8px_24px_rgba(16,16,20,0.14)]",
+    className,
+  );
+  if (!strip && !locked) return <div className={cn(box, "pr-4")}>{body}</div>;
   return (
-    <div
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={t.openEvent(title)}
+      title={strip ? undefined : t.openEvent(title)}
       className={cn(
-        "flex h-14 items-center gap-3 rounded-[18px] border border-border bg-card pl-2.5 shadow-[0_8px_24px_rgba(16,16,20,0.14)]",
-        locked ? "pointer-events-auto pr-2.5" : "pr-4",
-        className,
+        box,
+        "group/callout pointer-events-auto cursor-pointer pr-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
       )}
     >
       {body}
-      {locked && (
-        <button
-          type="button"
-          onClick={onOpen}
-          aria-label={t.openEvent(title)}
-          title={t.openEvent(title)}
-          className={cn(
-            arrow,
-            "cursor-pointer hover:border-foreground hover:bg-foreground hover:text-background",
-          )}
-        >
-          <ArrowUpRight aria-hidden className="size-4" strokeWidth={2.2} />
-        </button>
-      )}
-    </div>
+      <span
+        aria-hidden
+        className="flex size-9 shrink-0 items-center justify-center rounded-full border border-border transition-colors group-hover/callout:border-foreground group-hover/callout:bg-foreground group-hover/callout:text-background"
+      >
+        <ArrowUpRight className="size-4" strokeWidth={2.2} />
+      </span>
+    </button>
   );
 }
 
