@@ -400,10 +400,13 @@ export function PlotZoomBar({
   zoom,
   windowMs,
   cursorMs,
+  children,
 }: {
   zoom: PlotZoom;
   windowMs: [number, number];
   cursorMs: number | null;
+  /** Switches at the row's far end, apart from the zoom's buttons. */
+  children?: ReactNode;
 }) {
   const [f0, f1] = zoom.fullMs;
   const zoomed = windowMs[1] - windowMs[0] < f1 - f0 - 1;
@@ -449,6 +452,9 @@ export function PlotZoomBar({
           <Undo2 className="size-3.5" />
           {zoom.words.reset}
         </button>
+      )}
+      {children && (
+        <div className="ml-auto flex items-center gap-3">{children}</div>
       )}
     </div>
   );
@@ -555,6 +561,7 @@ export function StackedTelemetry({
   onLockChange,
   laneHeights,
   laneResize,
+  showValues = true,
 }: {
   tMs: Float64Array;
   lanes: readonly StackedLane[];
@@ -568,6 +575,8 @@ export function StackedTelemetry({
   words: { min: string; max: string; mean: string; empty: string };
   zoom?: PlotZoom;
   onLockChange?: (locked: boolean) => void;
+  /** The value pills beside the cursor's line. */
+  showValues?: boolean;
   /** Each lane's height set by hand, px (2026-12-16). */
   laneHeights?: Partial<Record<string, number>>;
   /** While the layout is edited: a handle under each lane sets its own
@@ -696,7 +705,7 @@ export function StackedTelemetry({
     );
 
   return (
-    <div className="grid grid-cols-[112px_minmax(0,1fr)] pr-5 sm:grid-cols-[200px_minmax(0,1fr)] sm:pr-8 min-[100rem]:pr-10">
+    <div className="grid grid-cols-[112px_minmax(0,1fr)] pr-5 sm:grid-cols-[200px_minmax(0,1fr)] sm:pr-8 min-[100rem]:pr-10 min-[1500px]:@3xl:grid-cols-[200px_minmax(0,1fr)_220px]">
       {/* The names and the figures, one cell per lane. Each lane 285 px
           tall from `sm` until the rider sets its own (by request,
           2026-12-18: the height a dragged lane had read best at). */}
@@ -721,7 +730,9 @@ export function StackedTelemetry({
                 {lane.summary}
               </p>
             </div>
-            <dl className="hidden grid-cols-[auto_1fr] gap-x-3 gap-y-1 pl-4 text-sm tabular-nums sm:grid">
+            {/* Only while the panel on the right, which says the same, is
+                not there (by request, 2026-12-22): same condition. */}
+            <dl className="hidden grid-cols-[auto_1fr] gap-x-3 gap-y-1 pl-4 text-sm tabular-nums sm:grid min-[1500px]:@3xl:hidden">
               <dt className="text-muted-foreground">{words.min}</dt>
               <dd>{figure(min, lane)}</dd>
               <dt className="text-muted-foreground">{words.max}</dt>
@@ -773,7 +784,8 @@ export function StackedTelemetry({
                   end={laneResize.end}
                 />
               )}
-              {cursorI >= 0 &&
+              {showValues &&
+                cursorI >= 0 &&
                 Number.isFinite(lane.values[cursorI]) &&
                 (() => {
                   const v = lane.values[cursorI];
@@ -829,6 +841,111 @@ export function StackedTelemetry({
           <TimeAxis windowMs={windowMs} />
         </div>
       </div>
+
+      {/* The value at the cursor against the window's range, one cell per
+          lane (by request, 2026-12-22), on a window from
+          1500 px and a card with the room. */}
+      <div className="relative hidden min-[1500px]:@3xl:block">
+        <span
+          aria-hidden
+          className="absolute inset-y-0 left-5 w-px bg-border"
+        />
+        <div className="h-8" />
+        {drawn.map(({ lane, min, max, mean }) => (
+          <div
+            key={lane.id}
+            style={laneStyle(lane.id)}
+            className="flex h-[285px] flex-col justify-center overflow-hidden border-t border-border pl-10"
+          >
+            <LaneReading
+              lane={lane}
+              value={cursorI >= 0 ? lane.values[cursorI] : NaN}
+              min={min}
+              max={max}
+              mean={mean}
+              words={words}
+              figure={figure}
+              short={(laneH(lane.id) ?? Infinity) < LANE_READING_H}
+            />
+          </div>
+        ))}
+        <div className="h-8 border-t border-border" />
+      </div>
+    </div>
+  );
+}
+
+/** A lane shorter than this keeps only the value and its bar, px. */
+const LANE_READING_H = 140;
+
+/** One lane's value at the cursor: the figure, and where it sits between
+ * the window's lowest and highest, the mean as a tick. */
+function LaneReading({
+  lane,
+  value,
+  min,
+  max,
+  mean,
+  words,
+  figure,
+  short,
+}: {
+  lane: StackedLane;
+  value: number;
+  min: number;
+  max: number;
+  mean: number;
+  words: { min: string; max: string; mean: string };
+  figure: (v: number, lane: StackedLane) => string;
+  short: boolean;
+}) {
+  const locale = useProLocale();
+  const known = Number.isFinite(value);
+  /** Where a value sits on the bar, %; a flat lane sits at its start. */
+  const at = (v: number) =>
+    max > min ? Math.min(100, Math.max(0, ((v - min) / (max - min)) * 100)) : 0;
+  return (
+    <div className="tabular-nums">
+      <p className="flex items-baseline gap-1.5 whitespace-nowrap">
+        <span className="font-display text-3xl leading-none font-bold">
+          {known ? proNumber(value, locale, lane.decimals) : "—"}
+        </span>
+        {known && (
+          <span className="text-sm text-muted-foreground">{lane.unit}</span>
+        )}
+      </p>
+      {!short && (
+        <p className="mt-4 text-xs text-muted-foreground">
+          {words.mean} {figure(mean, lane)}
+        </p>
+      )}
+      <div
+        aria-hidden
+        className="relative my-3 h-1.5 rounded-full bg-foreground/[0.07]"
+      >
+        {known && (
+          <span
+            className="absolute inset-y-0 left-0 min-w-1.5 rounded-full"
+            style={{ width: `${at(value)}%`, background: lane.color }}
+          />
+        )}
+        {Number.isFinite(mean) && (
+          <span
+            className="absolute -inset-y-1.5 w-0.5 -translate-x-1/2 bg-foreground"
+            style={{ left: `${at(mean)}%` }}
+          />
+        )}
+      </div>
+      {!short && (
+        <p className="flex flex-wrap justify-between gap-x-2 text-xs text-muted-foreground">
+          <span>
+            {words.min} {figure(min, lane)}
+          </span>
+          <span>
+            {words.max} {figure(max, lane)}
+          </span>
+        </p>
+      )}
     </div>
   );
 }
