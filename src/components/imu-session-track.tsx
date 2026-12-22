@@ -702,11 +702,16 @@ function TrackView({
     .filter((r): r is Extract<RunRow, { status: "ok" }> => r.status === "ok")
     .sort((a, b) => a.run.durationMs - b.run.durationMs);
   const pending = all.filter((r) => r.status !== "ok");
-  // The card's top five, and this run under them when it is further down.
+  // The card's five rows, never more (by request, 2026-12-22): the best
+  // five, and this run in the fifth's place when it is further down, with
+  // its own position. On a circuit, its best lap alone.
   const TOP = 5;
-  const shown = card
-    ? timed.filter((r, i) => i < TOP || (r.sessionId === sessionId && i >= TOP))
-    : timed;
+  const mineAt = timed.findIndex((r) => r.sessionId === sessionId);
+  const shown = !card
+    ? timed
+    : mineAt >= TOP
+      ? [...timed.slice(0, TOP - 1), timed[mineAt]]
+      : timed.slice(0, TOP);
   const bestMs = timed[0]?.run.durationMs ?? null;
   const isCircuit = isLapTrack(current.track.definition);
   const mineMs = headlineRunMs(current.track.definition, current.runs);
@@ -850,17 +855,17 @@ function TrackView({
                     {formatRunTime(r.run.durationMs)}
                   </span>
                   {card ? (
-                    // The Perfect Run's pills: lime for the best, the red of
-                    // time to recover for a gap.
+                    // A gap in the red of time to recover; the best in plain
+                    // text (by request, 2026-12-22), so the lime is this
+                    // run's alone.
                     <span className="flex w-24 shrink-0 justify-end">
                       <span
                         className={cn(
-                          "rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums",
+                          "py-0.5 text-xs font-semibold tabular-nums",
                           gap
-                            ? "bg-[#E5484D]/12 text-[#E5484D]"
-                            : i === 0
-                              ? "bg-[#C8F500] text-[#101014]"
-                              : "bg-muted text-muted-foreground",
+                            ? "rounded-full bg-[#E5484D]/12 px-2 text-[#E5484D]"
+                            : i !== 0 &&
+                                "rounded-full bg-muted px-2 text-muted-foreground",
                         )}
                       >
                         {gap ?? (i === 0 ? t.best : t.tied)}

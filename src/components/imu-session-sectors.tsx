@@ -1087,9 +1087,7 @@ export function SectorLossCard({
         <>
           {worst != null ? (
             <div>
-              <p className="text-sm text-muted-foreground">
-                {w.sectorN(worst + 1)}
-              </p>
+              <p className="text-sm">{w.sectorN(worst + 1)}</p>
               <p className="mt-1.5 font-display text-4xl leading-none font-semibold tabular-nums">
                 {seconds(losses.lossMs[worst], locale)}
               </p>
