@@ -735,7 +735,7 @@ function TrackView({
   }
 
   return (
-    <div className="space-y-5">
+    <div className={cn("space-y-5", card && "flex shrink-0 grow flex-col")}>
       {/* Off in the card for now (by request, 2026-12-21): the list marks
           this run already. Its card styles are kept to bring it back. */}
       {!card && (
@@ -796,7 +796,7 @@ function TrackView({
         </div>
       )}
 
-      <div className="@container">
+      <div className={cn("@container", card && "flex grow flex-col")}>
         {/* In the card the heading says it (by request, 2026-12-21). */}
         {!card && <p className="mb-2 text-sm font-semibold">{t.runsTitle}</p>}
         <ol
@@ -912,16 +912,6 @@ function TrackView({
             </li>
           ))}
         </ol>
-        {card && onMore && timed.length > TOP && (
-          <button
-            type="button"
-            onClick={onMore}
-            className="mt-3 inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-border px-3.5 text-sm font-medium transition-colors hover:border-foreground hover:bg-foreground hover:text-background"
-          >
-            {t.seeAllRuns(timed.length)}
-            <ArrowUpRight aria-hidden className="size-4" strokeWidth={2.2} />
-          </button>
-        )}
         {timed.length <= 1 && pending.length === 0 && (
           <p className="mt-2 text-sm text-muted-foreground">{t.noOtherRuns}</p>
         )}
@@ -929,6 +919,20 @@ function TrackView({
         <AdminOnly>
           <p className="mt-2 text-xs text-muted-foreground">{t.tie}</p>
         </AdminOnly>
+        {/* In the card's bottom right corner, as the loss card's button
+            beside it (by request, 2026-12-22). */}
+        {card && onMore && timed.length > TOP && (
+          <div className="mt-auto flex justify-end pt-4">
+            <button
+              type="button"
+              onClick={onMore}
+              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-border px-3.5 text-sm font-medium transition-colors hover:border-foreground hover:bg-foreground hover:text-background"
+            >
+              {t.seeAllRuns(timed.length)}
+              <ArrowUpRight aria-hidden className="size-4" strokeWidth={2.2} />
+            </button>
+          </div>
+        )}
       </div>
 
       {others.length > 0 && (
@@ -1041,7 +1045,7 @@ export function ImuTrackTimesCard({
       </h2>
       {/* Two px each side for the rows' hover, which reaches past the
           text: inside a scroller it made a horizontal scrollbar. */}
-      <div className="-mx-2 px-2 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+      <div className="-mx-2 flex grow flex-col px-2 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
         <TrackView
           card
           onMore={onMore}
