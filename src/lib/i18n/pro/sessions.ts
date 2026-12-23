@@ -69,6 +69,55 @@ const en = {
   page: {
     report: "Report",
   },
+  /** The share dialog: the filters laid over a photo (2026-12-23). The
+   * figures' names are drawn in the picture, so they are kept short. */
+  share: {
+    title: "Share session",
+    description:
+      "Add a photo, or keep the background transparent to lay it over your photos and videos.",
+    pick: "Filter",
+    styles: {
+      minimal: { name: "Minimal", description: "Top speed and the essentials" },
+      performance: {
+        name: "Performance",
+        description: "A board with the forces on the bike",
+      },
+      telemetry: {
+        name: "Telemetry",
+        description: "The route and the ride's curves",
+      },
+    },
+    preview: (style: string): string => `Preview of the ${style} filter`,
+    share: "Share",
+    download: "Download PNG",
+    downloadPhoto: "Download image",
+    photo: {
+      add: "Add photo",
+      change: "Change photo",
+      remove: "Remove photo",
+      move: "Background photo. Drag it or use the arrow keys to frame it.",
+      failed: "This photo could not be opened. Try a JPEG or a PNG.",
+    },
+    preparing: "Preparing…",
+    shareFailed: "The share menu did not open. Download the picture instead.",
+    renderFailed: "The picture could not be made. Close this and try again.",
+    figures: {
+      maxSpeed: "Max speed",
+      distance: "Distance",
+      duration: "Time",
+      elevation: "Elevation",
+      maxG: "Max G",
+      airtime: "Airtime",
+      jumps: "Jumps",
+      impacts: "Impacts",
+      harshness: "Harshness",
+      chassisMovement: "Chassis Movement",
+      chatter: "Chatter",
+      forkUse: "Fork travel used",
+      shockUse: "Shock travel used",
+    },
+    traces: { speed: "Speed", altitude: "Elevation", gForce: "G force" },
+  },
   /** The instant dashboard's three instruments. "Rider" is the lab's word
    * in both languages. */
   dashboard: {
@@ -212,6 +261,57 @@ const pt: typeof en = {
   },
   page: {
     report: "Relatório",
+  },
+  share: {
+    title: "Partilhar sessão",
+    description:
+      "Adiciona uma fotografia, ou deixa o fundo transparente para sobrepor às tuas fotos e vídeos.",
+    pick: "Filtro",
+    styles: {
+      minimal: {
+        name: "Minimal",
+        description: "A velocidade máxima e o essencial",
+      },
+      performance: {
+        name: "Performance",
+        description: "Um quadro com as forças na bicicleta",
+      },
+      telemetry: {
+        name: "Telemetry",
+        description: "O percurso e as curvas da sessão",
+      },
+    },
+    preview: (style) => `Pré-visualização do filtro ${style}`,
+    share: "Partilhar",
+    download: "Descarregar PNG",
+    downloadPhoto: "Descarregar imagem",
+    photo: {
+      add: "Adicionar foto",
+      change: "Trocar foto",
+      remove: "Remover foto",
+      move: "Fotografia de fundo. Arrasta-a ou usa as setas para a enquadrar.",
+      failed: "Não foi possível abrir esta fotografia. Tenta um JPEG ou um PNG.",
+    },
+    preparing: "A preparar…",
+    shareFailed: "O menu de partilha não abriu. Descarrega a imagem.",
+    renderFailed:
+      "Não foi possível criar a imagem. Fecha esta janela e tenta outra vez.",
+    figures: {
+      maxSpeed: "Velocidade máx",
+      distance: "Distância",
+      duration: "Tempo",
+      elevation: "Desnível",
+      maxG: "G máx",
+      airtime: "No ar",
+      jumps: "Saltos",
+      impacts: "Impactos",
+      harshness: "Harshness",
+      chassisMovement: "Chassis Movement",
+      chatter: "Chatter",
+      forkUse: "Curso do garfo",
+      shockUse: "Curso do amortecedor",
+    },
+    traces: { speed: "Velocidade", altitude: "Desnível", gForce: "Força G" },
   },
   dashboard: {
     rider: "Rider",

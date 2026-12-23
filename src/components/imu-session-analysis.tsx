@@ -1,7 +1,10 @@
 "use client";
 
 import { AnimatedNumber } from "@/components/animated-number";
-import { SessionDataContext } from "@/components/imu-session-data";
+import {
+  SessionDataContext,
+  SessionTrackFiguresContext,
+} from "@/components/imu-session-data";
 import {
   recordImuSessionRiderSag,
   setImuSessionWholeIndex,
@@ -69,6 +72,7 @@ import {
 import { loadImuSession, useImuSession } from "@/lib/imu/use-imu-session";
 import type { ImuSessionTrim } from "@/lib/imu/trim";
 import { lowerBoundIndex, upperBoundIndex } from "@/lib/imu/downsample";
+import { sessionPeakGText } from "@/lib/imu/share-figures";
 import { ImuSessionLaps } from "@/components/imu-session-laps";
 import { ImuSessionTrimDialog } from "@/components/imu-session-trim";
 import { isLapTrack, lapMarks, type TimedRun } from "@/lib/imu/timed-track";
@@ -628,11 +632,6 @@ interface EventContext {
   forwardKnown: boolean;
   cursorIndex: number;
 }
-
-/** The main IMU's ceiling as the file's G column carries it: the
- * LSM6DS3 reads ±16 g and the column stops at 16.00 (R0173), so a peak
- * there is the limit, not the hit. A hair under 16 for float noise. */
-const LSM_CEILING_G = 15.995;
 
 /** How long after a jump's landing its exit speed is read — past the
  * landing's own shock, where the speed says what the jump gave back. */
@@ -2068,15 +2067,6 @@ export function ImuSessionAnalysis({
     return () => observer.disconnect();
   }, [eventsInner, sessionId]);
 
-  /** The high-g sensor's hardest reading this session, G — null without
-   * one (firmware before V15, or no shock past its trigger). */
-  const highGPeak = useMemo(() => {
-    const events = data?.highG;
-    if (!events || events.length === 0) return null;
-    let peak = 0;
-    for (const e of events) if (e.peakG > peak) peak = e.peakG;
-    return peak;
-  }, [data]);
   const gForce = useMemo(() => (data ? gForceOf(data) : null), [data]);
   // The session as a Snapshot reads it — its track and the speed the
   // figures come from — made once, for the "Snapshot" button on an event's
@@ -3230,6 +3220,12 @@ export function ImuSessionAnalysis({
       ? altitudeAround(whole.gps, ownPass.entryMs) -
         altitudeAround(whole.gps, ownPass.exitMs)
       : null;
+  // The session is that one pass: the trim follows the track's lines.
+  const isOwnPass =
+    ownPass != null &&
+    trim != null &&
+    Math.abs(ownPass.entryMs - trim.startMs) < 50 &&
+    Math.abs(ownPass.exitMs - trim.endMs) < 50;
   const trackFigures: { value: string; unit: string; label: string }[] = [];
   if (trackLengthM != null && trackLengthM > 0)
     trackFigures.push(
@@ -3274,13 +3270,7 @@ export function ImuSessionAnalysis({
       <HighlightCard
         Icon={StatMetricIcon}
         label={t.resume.maxG}
-        value={
-          highGPeak != null && highGPeak > summary.maxG
-            ? proNumber(highGPeak, locale, 0)
-            : summary.maxG >= LSM_CEILING_G
-              ? "≥ 16"
-              : proNumber(summary.maxG, locale, 2)
-        }
+        value={sessionPeakGText(data, summary.maxG, locale)}
         unit="G"
       />
       {/* Top speed only with a GPS track: the same figure the Rider
@@ -4150,7 +4140,15 @@ export function ImuSessionAnalysis({
   return (
     <SessionDataContext.Provider value={data}>
       <SessionCards
-        header={header}
+        header={
+          <SessionTrackFiguresContext.Provider
+            value={
+              isOwnPass ? { lengthM: trackLengthM, dropM: trackDropM } : null
+            }
+          >
+            {header}
+          </SessionTrackFiguresContext.Provider>
+        }
         corner={
           // The run's time, big, with the stopwatch (by request,
           // 2026-10-26, from a mockup): with the trim set by a track's

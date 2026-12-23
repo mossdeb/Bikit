@@ -24,6 +24,7 @@ import {
   SessionFileBadges,
 } from "@/components/imu-session-analysis";
 import { ImuSessionSettings } from "@/components/imu-session-settings";
+import { ImuSessionShare } from "@/components/imu-session-share";
 import type { ImuSnapshotTwin } from "@/components/imu-snapshot-create";
 import {
   ImuSessionSetup,
@@ -285,6 +286,7 @@ export async function SessionPage({
   const riderDefault = metadata?.full_name?.trim() || email || "";
   const locale = localeFromMetadata(userData?.claims?.user_metadata);
   const t = getProDictionary(locale);
+  const trim = trimOf(session.trim_start_ms, session.trim_end_ms);
 
   return (
     // 15px of side margin on a phone instead of the app's 20: the plot inside
@@ -313,7 +315,7 @@ export async function SessionPage({
         mountOrientation={
           session.mount_orientation as unknown as ImuMountOrientation | null
         }
-        trim={trimOf(session.trim_start_ms, session.trim_end_ms)}
+        trim={trim}
         trimByTrack={session.trim_by_track}
         riderSagStored={session.rider_sag != null}
         engineFilter={session.engine_filter}
@@ -490,6 +492,25 @@ export async function SessionPage({
                         track.candidateIds.includes(session.id),
                     )
                     .map(({ id, name }) => ({ id, name }))}
+                />
+                {/* The figures as a picture to lay over a photo: headed by
+                    the track, or by the bike without one. */}
+                <ImuSessionShare
+                  name={session.name}
+                  title={
+                    timedTracks.find((track) => track.id === session.track_id)
+                      ?.name ??
+                    bike?.name ??
+                    session.name
+                  }
+                  date={formatDate(session.created_at, locale)}
+                  runMs={
+                    session.trim_by_track && trim
+                      ? trim.endMs - trim.startMs
+                      : null
+                  }
+                  forkTravelMm={setupValues.fork?.travelMm ?? null}
+                  shockStrokeMm={setupValues.shock?.travelMm ?? null}
                 />
               </div>
             </div>

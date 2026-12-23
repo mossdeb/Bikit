@@ -10,6 +10,23 @@ import type { ImuSessionData } from "@/lib/imu/format";
  * badges) can read it without importing the analysis. */
 export const SessionDataContext = createContext<ImuSessionData | null>(null);
 
+/** The run's ground and drop as the track's card prints them, for the share
+ * dialog to print the same. */
+export interface SessionTrackFigures {
+  lengthM: number | null;
+  /** Height lost from the start line to the finish; negative on a climb. */
+  dropM: number | null;
+}
+
+/** Null unless the session is exactly one pass of its track: with several
+ * laps in it, the card speaks of one and the session of them all. */
+export const SessionTrackFiguresContext =
+  createContext<SessionTrackFigures | null>(null);
+
+export function useSessionTrackFigures(): SessionTrackFigures | null {
+  return useContext(SessionTrackFiguresContext);
+}
+
 /** The recording once it is read; null before that, and on pages with no
  * recording loaded (the report, a bike's setups). */
 export function useLoadedSession(): ImuSessionData | null {
