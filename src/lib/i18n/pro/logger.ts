@@ -123,6 +123,24 @@ const en = {
       shockOff: "The shock sensor is neither read nor recorded.",
     },
     /** Calibration's bench tests (CAL_BENCH, 2026-12-07), temporary. */
+    /** The logger's own files, Dev info only (FILES / GET <key>, 2026-12-24). */
+    files: {
+      title: "Diagnostics & Calibration",
+      loading: "Reading the logger's files…",
+      unsupported: "This logger's firmware doesn't have file downloads yet.",
+      missing: "Not on the logger's card",
+      empty: "Empty file",
+      refresh: "Read the list again",
+      download: (name: string) => `Download: ${name}`,
+      items: {
+        LOG: { label: "Diagnostic log", hint: "Download logger diagnostic history" },
+        LOG_OLD: { label: "Previous diagnostic log", hint: "Download the archived log" },
+        CAL: { label: "Calibration file", hint: "Export the active logger calibration" },
+        CAL_SAG: { label: "SAG reference", hint: "Export the separate SAG file" },
+        CAL_CH0: { label: "CH0 calibration", hint: "Export the fork sensor's calibration" },
+        CAL_CH1: { label: "CH1 calibration", hint: "Export the shock sensor's calibration" },
+      },
+    },
     calBench: {
       title: "Calibration",
       label: "Bench test mode",
@@ -341,6 +359,23 @@ const pt: typeof en = {
       shock: "Sensor do amortecedor",
       shockOn: "O sensor do amortecedor é lido e gravado em todas as sessões.",
       shockOff: "O sensor do amortecedor não é lido nem gravado.",
+    },
+    files: {
+      title: "Diagnóstico e calibração",
+      loading: "A ler os ficheiros do logger…",
+      unsupported: "O firmware deste logger ainda não permite descarregar ficheiros.",
+      missing: "Não está no cartão do logger",
+      empty: "Ficheiro vazio",
+      refresh: "Ler a lista outra vez",
+      download: (name: string) => `Descarregar: ${name}`,
+      items: {
+        LOG: { label: "Registo de diagnóstico", hint: "Descarrega o histórico de diagnóstico do logger" },
+        LOG_OLD: { label: "Registo de diagnóstico anterior", hint: "Descarrega o registo arquivado" },
+        CAL: { label: "Ficheiro de calibração", hint: "Exporta a calibração ativa do logger" },
+        CAL_SAG: { label: "Referência do SAG", hint: "Exporta o ficheiro separado do SAG" },
+        CAL_CH0: { label: "Calibração do CH0", hint: "Exporta a calibração do sensor da suspensão dianteira" },
+        CAL_CH1: { label: "Calibração do CH1", hint: "Exporta a calibração do sensor do amortecedor" },
+      },
     },
     calBench: {
       title: "Calibração",

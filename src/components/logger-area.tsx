@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -10,9 +11,12 @@ import {
   Bluetooth,
   Check,
   ChevronDown,
+  Download,
+  FileText,
   Loader2,
   Plus,
   RefreshCw,
+  SlidersHorizontal,
   TriangleAlert,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -48,6 +52,8 @@ import {
   type BikitConfigKey,
   type BikitDeviceConfig,
   type BikitDeviceInfo,
+  type BikitFileEntry,
+  type BikitFileKey,
   type BikitGpsStatus,
   type BikitRemoteAction,
   type BikitRemoteFound,
@@ -58,6 +64,7 @@ import {
 } from "@/lib/bikit-ble/protocol";
 import { BikitPinForm, useBikitLink } from "@/components/use-bikit-link";
 import { useAdminUi } from "@/components/admin-ui";
+import { throttleBleProgress } from "@/lib/bikit-ble/progress";
 
 /**
  * The Logger area (2026-11-08): connect to the logger, see it in the header
@@ -225,6 +232,26 @@ export function LoggerArea({ simulate }: { simulate: boolean }) {
     await serial(() => device.remoteCommand(action));
   }
 
+  /** The logger's own files (2026-12-24). A download keeps its place in
+   * the queue to the end, so nothing else is written in the middle of it. */
+  const readFiles = useCallback(async () => {
+    const device = linkedDevice();
+    if (!device) throw new Error(td.deviceDisconnected);
+    return serial(() => device.listFiles());
+  }, [linkedDevice, td]);
+  async function downloadFile(key: BikitFileKey, onPercent: (n: number) => void) {
+    const device = linkedDevice();
+    if (!device) throw new Error(td.deviceDisconnected);
+    const { bytes } = await serial(() =>
+      device.download(key, {
+        onProgress: throttleBleProgress((p) =>
+          onPercent(Math.floor((p.uniqueBytes / p.totalBytes) * 100)),
+        ),
+      }),
+    );
+    return bytes;
+  }
+
   // The finds come as notifications (V21.4.0), best effort: while the scan
   // runs, REMOTE LIST every few seconds recovers a lost one. Once the scan
   // ends with remotes found (SELECTING), the list is fixed: asked once,
@@ -361,6 +388,12 @@ export function LoggerArea({ simulate }: { simulate: boolean }) {
             save={save}
             resync={resync}
             remoteLive={remoteLive}
+            files={
+              // Past the lock and the first reads: INFO and CONFIG are in.
+              phase.kind === "connected" && info && config.kind !== "loading"
+                ? { read: readFiles, download: downloadFile }
+                : null
+            }
             pairing={
               pairingSupported
                 ? { found: remoteFound, run: remoteCommand }
@@ -517,6 +550,7 @@ function LoggerSettings({
   save,
   resync,
   remoteLive,
+  files,
   pairing,
 }: {
   connected: boolean;
@@ -524,6 +558,8 @@ function LoggerSettings({
   save: SaveFn;
   resync: () => Promise<void>;
   remoteLive: BikitRemoteLive;
+  /** Null until the logger is linked and read. */
+  files: LoggerFiles | null;
   /** Null on firmware without the pairing commands (2026-12-03). */
   pairing: RemotePairing | null;
 }) {
@@ -685,6 +721,7 @@ function LoggerSettings({
             />
           </SettingsCard>
         )}
+        {adminUi && <LoggerFilesCard files={files} />}
         </div>
         {/* The right column stacks: the vehicle, then the linear sensors
             (2026-11-22), so the left card's height is not left empty. */}
@@ -787,6 +824,171 @@ function LoggerSettings({
         </div>
       </div>
     </div>
+  );
+}
+
+/** What the files' card needs from the page (2026-12-24). */
+interface LoggerFiles {
+  read: () => Promise<BikitFileEntry[] | null>;
+  download: (key: BikitFileKey, onPercent: (n: number) => void) => Promise<ArrayBuffer>;
+}
+
+/** The card's rows, with the name to save as when the logger gives none.
+ * The two `always` rows are drawn whatever the card holds; the others only
+ * when FILES lists them. */
+const LOGGER_FILES: { key: BikitFileKey; name: string; always?: boolean }[] = [
+  { key: "LOG", name: "BIKIT.LOG", always: true },
+  { key: "LOG_OLD", name: "BIKIT_OLD.LOG" },
+  { key: "CAL", name: "BIKIT.CAL", always: true },
+  { key: "CAL_SAG", name: "BIKIT.SAG" },
+  { key: "CAL_CH0", name: "BIKIT.LCA" },
+  { key: "CAL_CH1", name: "BIKIT.LCB" },
+];
+
+function saveBytes(bytes: ArrayBuffer, name: string) {
+  const url = URL.createObjectURL(
+    new Blob([bytes], { type: "application/octet-stream" }),
+  );
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = name;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const fileSize = (bytes: number) =>
+  bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
+
+/**
+ * Diagnostics & Calibration (by request, 2026-12-24): the logger's log and
+ * calibration files, saved to this computer. Dev info only. FILES says what
+ * the card holds; a firmware without it says so, with the buttons off.
+ */
+function LoggerFilesCard({ files }: { files: LoggerFiles | null }) {
+  const t = useProDict().logger.settings.files;
+  type Listing =
+    | { kind: "loading" }
+    | { kind: "error"; message: string }
+    | { kind: "ready"; entries: BikitFileEntry[] | null };
+  const [listing, setListing] = useState<Listing>({ kind: "loading" });
+  /** Bumped to read the list again. */
+  const [round, setRound] = useState(0);
+  const [active, setActive] = useState<{ key: BikitFileKey; percent: number } | null>(null);
+  const [failed, setFailed] = useState<{ key: BikitFileKey; message: string } | null>(null);
+  const read = files?.read;
+  useEffect(() => {
+    if (!read) return;
+    let stopped = false;
+    read().then(
+      (entries) => !stopped && setListing({ kind: "ready", entries }),
+      (e) => !stopped && setListing({ kind: "error", message: describe(e) }),
+    );
+    return () => {
+      stopped = true;
+      setListing({ kind: "loading" });
+      setFailed(null);
+    };
+  }, [read, round]);
+
+  async function download(key: BikitFileKey, name: string) {
+    if (!files || active) return;
+    setFailed(null);
+    setActive({ key, percent: 0 });
+    try {
+      const bytes = await files.download(key, (percent) => setActive({ key, percent }));
+      saveBytes(bytes, name);
+    } catch (e) {
+      setFailed({ key, message: describe(e) });
+    } finally {
+      setActive(null);
+    }
+  }
+
+  const entries = files && listing.kind === "ready" ? listing.entries : null;
+  const note = !files
+    ? undefined
+    : listing.kind === "loading"
+      ? t.loading
+      : listing.kind === "error"
+        ? listing.message
+        : listing.entries === null
+          ? t.unsupported
+          : undefined;
+  return (
+    <SettingsCard
+      title={t.title}
+      hint={note}
+      action={
+        files && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={t.refresh}
+            title={t.refresh}
+            disabled={listing.kind === "loading" || active !== null}
+            onClick={() => setRound((n) => n + 1)}
+          >
+            <RefreshCw className="size-4" aria-hidden />
+          </Button>
+        )
+      }
+    >
+      {LOGGER_FILES.map(({ key, name, always }) => {
+        const entry = entries?.find((f) => f.key === key);
+        if (!always && !entry) return null;
+        const { label, hint } = t.items[key];
+        const Icon = key.startsWith("LOG") ? FileText : SlidersHorizontal;
+        const running = active?.key === key ? active : null;
+        const detail = !entries
+          ? hint
+          : !entry
+            ? t.missing
+            : entry.size === 0
+              ? t.empty
+              : `${hint} · ${fileSize(entry.size)}`;
+        return (
+          <div key={key} className="py-5 first:pt-0 last:pb-0">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex min-w-0 items-center gap-3">
+                <Icon className="size-7 shrink-0" strokeWidth={1.75} aria-hidden />
+                <div className="min-w-0">
+                  <p className="text-base font-semibold">{label}</p>
+                  <p className="mt-0.5 text-sm text-muted-foreground">{detail}</p>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {running && (
+                  <span className="text-sm text-muted-foreground tabular-nums">
+                    {running.percent}%
+                  </span>
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t.download(label)}
+                  title={t.download(label)}
+                  disabled={!entry || entry.size === 0 || active !== null}
+                  onClick={() => void download(key, entry?.name ?? name)}
+                >
+                  {running ? (
+                    <Loader2 className="size-5 motion-safe:animate-spin" aria-hidden />
+                  ) : (
+                    <Download className="size-5" aria-hidden />
+                  )}
+                </Button>
+              </div>
+            </div>
+            {failed?.key === key && (
+              <p role="alert" className="mt-2 text-sm text-destructive">
+                {failed.message}
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </SettingsCard>
   );
 }
 

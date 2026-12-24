@@ -4,8 +4,10 @@ import {
   BikitDevice,
   BikitDeviceError,
   describeDeviceMessage,
+  parseFileLine,
   parseSessionLine,
 } from "./protocol";
+import { SimulatedLoggerTransport } from "./simulated-transport";
 import type { BikitTransport, ControlWriteMode } from "./transport";
 
 /**
@@ -681,5 +683,48 @@ describe("parseSessionLine (the recording's date, 2026-12-13)", () => {
       { id: 2, sizeBytes: 4096, startedAtMs: recent },
       { id: 1, sizeBytes: 4096 },
     ]);
+  });
+});
+
+describe("the logger's own files", () => {
+  it("reads a FILE line, and leaves unknown keys out", () => {
+    expect(parseFileLine("FILE LOG 5120 /BIKIT/BIKIT.LOG")).toEqual({
+      key: "LOG",
+      size: 5120,
+      name: "BIKIT.LOG",
+    });
+    expect(parseFileLine("FILE CAL_CH0 64")).toEqual({ key: "CAL_CH0", size: 64, name: null });
+    expect(parseFileLine("FILE SECRETS 64")).toBeNull();
+    expect(parseFileLine("FILE LOG")).toBeNull();
+    expect(parseFileLine("FILES_END")).toBeNull();
+  });
+
+  it("lists the files and downloads each at its announced size", async () => {
+    const device = await BikitDevice.connect(new SimulatedLoggerTransport(0));
+    const files = await device.listFiles();
+    expect(files?.map((f) => f.key)).toEqual(["LOG", "CAL", "CAL_SAG", "CAL_CH0", "CAL_CH1"]);
+    for (const f of files ?? []) {
+      const { bytes } = await device.download(f.key);
+      expect(bytes.byteLength).toBe(f.size);
+      if (f.key === "LOG")
+        expect(new TextDecoder().decode(bytes)).toMatch(/diagnostic line 159\n$/);
+    }
+    await expect(device.download("LOG_OLD")).rejects.toMatchObject({ raw: "ERROR FILE_NOT_FOUND" });
+  });
+
+  it("says null on firmware without FILES", async () => {
+    const device = await BikitDevice.connect(new FakeLogger());
+    expect(await device.listFiles()).toBeNull();
+  });
+
+  it("refuses a transfer that begins with another file", async () => {
+    const logger = new FakeLogger();
+    const write = logger.writeControl.bind(logger);
+    logger.writeControl = async (command, mode) => {
+      if (command !== "GET CAL") return write(command, mode);
+      for (const h of logger["status"]) h("TRANSFER_BEGIN LOG 128 240 1440");
+    };
+    const device = await BikitDevice.connect(logger);
+    await expect(device.download("CAL")).rejects.toThrow(/LOG em vez de CAL/);
   });
 });

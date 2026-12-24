@@ -477,6 +477,37 @@ export function parseSessionLine(
   return entry;
 }
 
+/** The logger's own files the app can download (2026-12-24): the
+ * diagnostic log and its archive, the active calibration, and the parts the
+ * firmware keeps apart from it (the SAG reference, each channel's). */
+export const BIKIT_FILE_KEYS = [
+  "LOG",
+  "LOG_OLD",
+  "CAL",
+  "CAL_SAG",
+  "CAL_CH0",
+  "CAL_CH1",
+] as const;
+export type BikitFileKey = (typeof BIKIT_FILE_KEYS)[number];
+
+export interface BikitFileEntry {
+  key: BikitFileKey;
+  size: number;
+  /** The file's name on the card, when the logger says it. */
+  name: string | null;
+}
+
+/** `FILE <key> <size> [<name>]`, one line of FILES' answer. Null for any
+ * other line, and for a key this build does not know. */
+export function parseFileLine(line: string): BikitFileEntry | null {
+  const [head, rawKey = "", rawSize = "", rawName] = line.trim().split(/\s+/);
+  if (head !== "FILE" || !/^\d+$/.test(rawSize)) return null;
+  const key = BIKIT_FILE_KEYS.find((k) => k === rawKey.toUpperCase());
+  if (!key) return null;
+  // A path is cut down to the file's own name.
+  return { key, size: Number(rawSize), name: rawName?.split("/").pop() || null };
+}
+
 export interface TransferProgress {
   uniqueBytes: number;
   totalBytes: number;
@@ -549,6 +580,8 @@ export function describeDeviceMessage(raw: string): string {
     switch (code) {
       case "SESSION_NOT_FOUND":
         return "Essa sessão já não está no cartão.";
+      case "FILE_NOT_FOUND":
+        return "Esse ficheiro não está no cartão do logger.";
       case "INVALID_SESSION":
         return "Número de sessão inválido.";
       case "INVALID_BKT_SIZE":
@@ -1323,18 +1356,38 @@ export class BikitDevice {
     }).then((r) => ("unsupported" in r ? null : r));
   }
 
+  /**
+   * `FILES` → `FILES_BEGIN <n>`, one `FILE <key> <size> [<name>]` line per
+   * file on the card, then `FILES_END`. The command names are the
+   * firmware's plan (2026-12-24); the answer's lines are this app's
+   * proposal, in the shape of SESSIONS', and no firmware sends them yet.
+   * Resolves null on firmware without it (`ERROR UNKNOWN_COMMAND`).
+   */
+  listFiles(): Promise<BikitFileEntry[] | null> {
+    const files: BikitFileEntry[] = [];
+    return this.request("FILES", (m) => {
+      if (m === "ERROR UNKNOWN_COMMAND") return { files: null };
+      if (m === "FILES_END") return { files };
+      const file = parseFileLine(m);
+      if (file) files.push(file);
+      return undefined;
+    }).then((r) => r.files);
+  }
+
   async cancel(): Promise<void> {
     await this.write("CANCEL", "response").catch(() => {});
   }
 
   /**
-   * Downloads one session's .BKT, byte-exact. Resolves with the file and the
+   * Downloads one session's .BKT, or one of the logger's own files by its
+   * key (`GET LOG`, …: same transfer, with the key where TRANSFER_BEGIN
+   * has the session's number), byte-exact. Resolves with the file and the
    * protocol counters; rejects on the device's refusal, a stall, a dropped
    * link, or the caller's abort. The bytes are NOT validated here — see
    * the file header.
    */
   download(
-    sessionId: number,
+    target: number | BikitFileKey,
     options: {
       onProgress?: (progress: TransferProgress) => void;
       signal?: AbortSignal;
@@ -1488,11 +1541,18 @@ export class BikitDevice {
       const onStatus = (message: string) => {
         armStall();
         if (message.startsWith("TRANSFER_BEGIN ")) {
-          const [, sid, total, payload, win] = message.split(/\s+/).map(Number);
-          if (sid !== sessionId) {
+          const [, sent, ...geometry] = message.split(/\s+/);
+          const [total, payload, win] = geometry.map(Number);
+          const same =
+            typeof target === "number"
+              ? Number(sent) === target
+              : sent.toUpperCase() === target;
+          if (!same) {
             fail(
               new Error(
-                `O dispositivo começou a enviar a sessão ${sid} em vez da ${sessionId}.`,
+                typeof target === "number"
+                  ? `O dispositivo começou a enviar a sessão ${sent} em vez da ${target}.`
+                  : `O dispositivo começou a enviar ${sent} em vez de ${target}.`,
               ),
             );
             return;
@@ -1611,7 +1671,7 @@ export class BikitDevice {
       this.disconnectHandlers.add(onDisconnect);
       armStall();
 
-      this.write(`GET ${sessionId}`, "response").catch((error: unknown) =>
+      this.write(`GET ${target}`, "response").catch((error: unknown) =>
         fail(error instanceof Error ? error : new Error(String(error))),
       );
     });

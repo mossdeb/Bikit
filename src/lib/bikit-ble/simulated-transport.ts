@@ -35,6 +35,40 @@ export class SimulatedLoggerTransport implements BikitTransport {
     CAL_BENCH: "0",
   };
 
+  private data = new Set<(p: Uint8Array) => void>();
+  /** The logger's own files (2026-12-24), for FILES and GET <key>. The
+   * calibrations are filler bytes, not real ones; no LOG_OLD, so a file
+   * missing from the card can be seen too. */
+  private readonly files: Record<string, { name: string; bytes: Uint8Array }> = {
+    LOG: {
+      name: "BIKIT.LOG",
+      bytes: new TextEncoder().encode(
+        Array.from({ length: 160 }, (_, i) => `[${i * 1000}] SIMULATED diagnostic line ${i}\n`).join(""),
+      ),
+    },
+    CAL: { name: "BIKIT.CAL", bytes: new Uint8Array(128).fill(0xca) },
+    CAL_SAG: { name: "BIKIT.SAG", bytes: new Uint8Array(64).fill(0x5a) },
+    CAL_CH0: { name: "BIKIT.LCA", bytes: new Uint8Array(64).fill(0xc0) },
+    CAL_CH1: { name: "BIKIT.LCB", bytes: new Uint8Array(64).fill(0xc1) },
+  };
+  private transfer: { key: string; bytes: Uint8Array; windowEnd: number } | null = null;
+  private static readonly PAYLOAD = 240;
+  private static readonly WINDOW = 1440;
+
+  /** One window of DATA from `start`: `u32 LE offset` + payload. */
+  private sendWindow(start: number) {
+    const t = this.transfer;
+    if (!t) return;
+    t.windowEnd = Math.min(start + SimulatedLoggerTransport.WINDOW, t.bytes.length);
+    for (let at = start; at < t.windowEnd; at += SimulatedLoggerTransport.PAYLOAD) {
+      const part = t.bytes.subarray(at, Math.min(at + SimulatedLoggerTransport.PAYLOAD, t.windowEnd));
+      const packet = new Uint8Array(4 + part.length);
+      new DataView(packet.buffer).setUint32(0, at, true);
+      packet.set(part, 4);
+      for (const h of [...this.data]) h(packet);
+    }
+  }
+
   private readonly bornAt = Date.now();
   /** The live SAG's 20 Hz stream (firmware V19.0.038), while it is on. */
   private sagTimer: ReturnType<typeof setInterval> | null = null;
@@ -298,8 +332,9 @@ export class SimulatedLoggerTransport implements BikitTransport {
     return () => this.status.delete(handler);
   }
 
-  subscribeData() {
-    return () => {};
+  subscribeData(handler: (p: Uint8Array) => void) {
+    this.data.add(handler);
+    return () => this.data.delete(handler);
   }
 
   subscribeDisconnect(handler: () => void) {
@@ -368,6 +403,37 @@ export class SimulatedLoggerTransport implements BikitTransport {
         return this.send("ERROR UNKNOWN_COMMAND");
       case "SESSIONS":
         return this.send("LIST_BEGIN 0", "LIST_END");
+      case "FILES":
+        return this.send(
+          `FILES_BEGIN ${Object.keys(this.files).length}`,
+          ...Object.entries(this.files).map(([k, f]) => `FILE ${k} ${f.bytes.length} ${f.name}`),
+          "FILES_END",
+        );
+      case "GET": {
+        const k = key.toUpperCase();
+        if (/^\d+$/.test(k)) return this.send("ERROR SESSION_NOT_FOUND");
+        const file = this.files[k];
+        if (!file) return this.send("ERROR FILE_NOT_FOUND");
+        if (this.transfer) return this.send("ERROR TRANSFER_ACTIVE");
+        this.transfer = { key: k, bytes: file.bytes, windowEnd: 0 };
+        this.send(
+          `TRANSFER_BEGIN ${k} ${file.bytes.length} ${SimulatedLoggerTransport.PAYLOAD} ${SimulatedLoggerTransport.WINDOW}`,
+        );
+        return this.sendWindow(0);
+      }
+      case "ACK": {
+        const t = this.transfer;
+        if (!t) return this.send("ERROR NO_TRANSFER");
+        if (Number(key) !== t.windowEnd) return;
+        if (t.windowEnd < t.bytes.length) return this.sendWindow(t.windowEnd);
+        this.transfer = null;
+        return this.send(`TRANSFER_END ${t.key} ${t.bytes.length}`);
+      }
+      case "CANCEL": {
+        const t = this.transfer;
+        this.transfer = null;
+        return this.send(t ? `TRANSFER_CANCELLED ${t.key} 0` : "CANCELLED NONE");
+      }
       case "REMOTE":
         return this.answerRemote(key.toUpperCase(), value);
       case "CONFIG":
