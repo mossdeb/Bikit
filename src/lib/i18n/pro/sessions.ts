@@ -28,7 +28,17 @@ const en = {
     deleteDescription: (name: string): string =>
       `"${name}" has no sessions. The group will no longer exist.`,
     deleteAria: (name: string): string => `Delete the group ${name}`,
+    renameTitle: "Rename group",
+    renameDescription: "The day and the sessions stay as they are.",
+    renameLabel: "Name",
+    renameAria: (name: string): string => `Rename the group ${name}`,
     empty: "No sessions in this group.",
+  },
+  /** Several recordings in one ZIP (Dev info, 2026-12-24). */
+  download: {
+    group: (name: string): string => `Download all of ${name}`,
+    selected: "Download",
+    failed: (reason: string): string => `Nothing was downloaded. ${reason}`,
   },
   /** The list's multi-select (2026-12-15): a switch in the header, a box on
    * every card, and a bar with what can be done to the chosen ones. */
@@ -189,6 +199,7 @@ const en = {
     createBikeFailed: "Could not create the bike.",
     groupNotFound: "Group not found.",
     groupNeedsName: "The group needs a name.",
+    groupNameTaken: "There is already a group with that name on that day.",
     invalidGroupDay: "Invalid group day.",
     createGroupFailed: "Could not create the group.",
     groupHasSessions: "The group still has sessions.",
@@ -224,7 +235,16 @@ const pt: typeof en = {
     deleteDescription: (name) =>
       `"${name}" não tem sessões. O grupo deixa de existir.`,
     deleteAria: (name) => `Apagar o grupo ${name}`,
+    renameTitle: "Mudar nome do grupo",
+    renameDescription: "O dia e as sessões ficam como estão.",
+    renameLabel: "Nome",
+    renameAria: (name) => `Mudar o nome do grupo ${name}`,
     empty: "Sem sessões neste grupo.",
+  },
+  download: {
+    group: (name) => `Descarregar todos de ${name}`,
+    selected: "Descarregar",
+    failed: (reason) => `Nada foi descarregado. ${reason}`,
   },
   select: {
     start: "Selecionar sessões",
@@ -290,7 +310,8 @@ const pt: typeof en = {
       change: "Trocar foto",
       remove: "Remover foto",
       move: "Fotografia de fundo. Arrasta-a ou usa as setas para a enquadrar.",
-      failed: "Não foi possível abrir esta fotografia. Tenta um JPEG ou um PNG.",
+      failed:
+        "Não foi possível abrir esta fotografia. Tenta um JPEG ou um PNG.",
     },
     preparing: "A preparar…",
     shareFailed: "O menu de partilha não abriu. Descarrega a imagem.",
@@ -369,6 +390,7 @@ const pt: typeof en = {
     createBikeFailed: "Não foi possível criar a bicicleta.",
     groupNotFound: "Grupo não encontrado.",
     groupNeedsName: "O grupo precisa de um nome.",
+    groupNameTaken: "Já existe um grupo com esse nome nesse dia.",
     invalidGroupDay: "Dia do grupo inválido.",
     createGroupFailed: "Não foi possível criar o grupo.",
     groupHasSessions: "O grupo ainda tem sessões.",

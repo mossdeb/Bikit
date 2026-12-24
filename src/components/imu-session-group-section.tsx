@@ -2,12 +2,27 @@
 
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronUp, Trash2 } from "lucide-react";
+import { ChevronUp, Pencil, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Collapsible } from "@/components/collapsible";
 import { ConfirmActionButton } from "@/components/delete-confirm-button";
+import { SessionsDownloadButton } from "@/components/imu-sessions-download";
 import { useProDict } from "@/components/pro-locale";
-import { deleteImuSessionGroup } from "@/lib/actions/imu";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  deleteImuSessionGroup,
+  renameImuSessionGroup,
+} from "@/lib/actions/imu";
 
 /**
  * Whether a group is folded, remembered in this browser. Read through
@@ -68,6 +83,87 @@ function FolderIcon({ className }: { className?: string }) {
   );
 }
 
+/** The pencil beside a group's line, and the dialog it opens: the name and
+ * nothing else (by request, 2026-12-24). */
+function RenameGroup({ id, name }: { id: string; name: string }) {
+  const router = useRouter();
+  const t = useProDict();
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState(name);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const unchanged = !draft.trim() || draft.trim() === name;
+
+  async function save() {
+    if (busy || unchanged) return;
+    setBusy(true);
+    setError(null);
+    const result = await renameImuSessionGroup({ groupId: id, name: draft });
+    setBusy(false);
+    if (result.status === "error") {
+      setError(result.message);
+      return;
+    }
+    setOpen(false);
+    router.refresh();
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) {
+          setDraft(name);
+          setError(null);
+        }
+      }}
+    >
+      <DialogTrigger
+        aria-label={t.sessions.group.renameAria(name)}
+        className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      >
+        <Pencil className="size-4" aria-hidden />
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{t.sessions.group.renameTitle}</DialogTitle>
+          <DialogDescription className="mt-1">
+            {t.sessions.group.renameDescription}
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save();
+          }}
+        >
+          <div className="space-y-1.5">
+            <Label htmlFor={`group-rename-${id}`}>
+              {t.sessions.group.renameLabel}
+            </Label>
+            <Input
+              id={`group-rename-${id}`}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+            />
+          </div>
+          {error && <p className="text-sm text-destructive">{error}</p>}
+          <Button
+            type="submit"
+            className="w-full"
+            variant="inverted"
+            disabled={busy || unchanged}
+          >
+            {busy ? t.common.saving : t.common.save}
+          </Button>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /**
  * One group of the sessions list: a header that names the outing — "Group ·
  * Fonte Ferrea · 9/6/26" — with the cards folded under it. The fold is the
@@ -81,8 +177,8 @@ export function ImuSessionGroupSection({
   storageKey,
   title,
   day,
-  count,
-  deletableGroup,
+  sessionIds,
+  group,
   defaultOpen = false,
   children,
 }: {
@@ -94,11 +190,14 @@ export function ImuSessionGroupSection({
   /** The group's day, already formatted — after the name in the regular
    * weight (by request, 2026-12-15). */
   day?: string;
-  count: number;
-  /** Set for a real, empty group: the trash can deletes it. */
-  deletableGroup?: { id: string; name: string };
+  /** The group's sessions, in the list's order. */
+  sessionIds: string[];
+  /** Set for a real group, not "No group": the pencil renames it and, once
+   * empty, the trash can deletes it. */
+  group?: { id: string; name: string };
   children: ReactNode;
 }) {
+  const count = sessionIds.length;
   const key = `bikit_imu_group_open:${storageKey}`;
   const open = useSyncExternalStore(
     subscribe,
@@ -122,9 +221,7 @@ export function ImuSessionGroupSection({
           <span className="flex min-w-0 items-center gap-2.5">
             {/* A real group's mark, in place of the word "Group" (by
                 request, 2026-12-15); "No group" has none. */}
-            {deletableGroup && (
-              <FolderIcon className="h-[19px] w-[22px] shrink-0" />
-            )}
+            {group && <FolderIcon className="h-[19px] w-[22px] shrink-0" />}
             <span className="truncate font-display text-xl font-semibold">
               {title}
               {day && <span className="font-normal"> · {day}</span>}
@@ -148,19 +245,27 @@ export function ImuSessionGroupSection({
             </span>
           )}
         </button>
-        {deletableGroup && count === 0 && (
+        {group && count > 0 && (
+          <SessionsDownloadButton
+            sessionIds={sessionIds}
+            zipName={day ? `${title} ${day}` : title}
+            iconOnly
+            label={t.sessions.download.group(title)}
+            onError={setError}
+          />
+        )}
+        {group && <RenameGroup id={group.id} name={group.name} />}
+        {group && count === 0 && (
           <ConfirmActionButton
             title={t.sessions.group.deleteTitle}
-            description={t.sessions.group.deleteDescription(
-              deletableGroup.name,
-            )}
+            description={t.sessions.group.deleteDescription(group.name)}
             confirmLabel={t.common.delete}
             cancelLabel={t.common.cancel}
-            triggerAriaLabel={t.sessions.group.deleteAria(deletableGroup.name)}
+            triggerAriaLabel={t.sessions.group.deleteAria(group.name)}
             triggerClassName="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
             triggerContent={<Trash2 className="size-4" />}
             action={async () => {
-              const result = await deleteImuSessionGroup(deletableGroup.id);
+              const result = await deleteImuSessionGroup(group.id);
               if (result.status === "error") setError(result.message);
               else router.refresh();
             }}

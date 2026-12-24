@@ -361,6 +361,47 @@ async function resolveGroup(
 }
 
 /**
+ * Renames a group (by request, 2026-12-24). Only the name: the day is the
+ * outing's and stays. Name and day are unique per rider, so a name another
+ * group of that day already has is refused rather than merging the two.
+ */
+export async function renameImuSessionGroup(input: {
+  groupId: string;
+  name: string;
+}): Promise<ImuActionResult> {
+  const caller = await labCaller();
+  if (caller.status === "error") return caller;
+  const { t } = caller;
+  const name = input.name.trim();
+  if (!name)
+    return { status: "error", message: t.sessions.actions.groupNeedsName };
+
+  // Scoped to the owner as well as the id: an update that matched nothing
+  // would otherwise report success.
+  const { data, error } = await caller.supabase
+    .from("imu_session_groups")
+    .update({ name })
+    .eq("id", input.groupId)
+    .eq("user_id", caller.userId)
+    .select("id")
+    .maybeSingle();
+  // 23505: the unique key (user, name, day).
+  if (error)
+    return {
+      status: "error",
+      message:
+        error.code === "23505"
+          ? t.sessions.actions.groupNameTaken
+          : error.message,
+    };
+  if (!data)
+    return { status: "error", message: t.sessions.actions.groupNotFound };
+
+  revalidatePath("/pro");
+  return { status: "ok" };
+}
+
+/**
  * Deletes an EMPTY group. Groups are never swept when their last session
  * goes — the rider decides — and a group with sessions refuses: the
  * sessions would be orphaned silently, and "move them first" is the honest

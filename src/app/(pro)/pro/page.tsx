@@ -321,8 +321,8 @@ export default async function ImuLabPage() {
                     storageKey={group.id}
                     title={group.name}
                     day={formatGroupDay(group.day, locale)}
-                    count={list.length}
-                    deletableGroup={{ id: group.id, name: group.name }}
+                    sessionIds={list.map((s) => s.id)}
+                    group={{ id: group.id, name: group.name }}
                     defaultOpen={gi === 0}
                   >
                     {list.map((session) => (
@@ -339,7 +339,7 @@ export default async function ImuLabPage() {
             <ImuSessionGroupSection
               storageKey="ungrouped"
               title={t.sessions.list.ungrouped}
-              count={ungrouped.length}
+              sessionIds={ungrouped.map((s) => s.id)}
             >
               {ungrouped.map((session) => (
                 <SessionCard key={session.id} session={session} />

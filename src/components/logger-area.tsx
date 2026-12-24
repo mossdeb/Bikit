@@ -69,6 +69,7 @@ import {
   downloadAll,
   type FileBatch,
 } from "@/lib/bikit-ble/download-all";
+import { saveBytes } from "@/lib/save-bytes";
 import { zipStored } from "@/lib/zip";
 import { throttleBleProgress } from "@/lib/bikit-ble/progress";
 
@@ -879,17 +880,6 @@ const LOGGER_FILES: { key: BikitFileKey; name: string; always?: boolean }[] = [
   { key: "CAL_CH0", name: "BIKIT.LCA" },
   { key: "CAL_CH1", name: "BIKIT.LCB" },
 ];
-
-function saveBytes(bytes: BlobPart, name: string, type = "application/octet-stream") {
-  const url = URL.createObjectURL(
-    new Blob([bytes], { type }),
-  );
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = name;
-  anchor.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 /** With no-break spaces, so the unit stays with its number. */
 const zipName = (deviceName: string | null) => {

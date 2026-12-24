@@ -16,6 +16,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { ConfirmActionButton } from "@/components/delete-confirm-button";
+import { SessionsDownloadButton } from "@/components/imu-sessions-download";
+import { useAdminUi } from "@/components/admin-ui";
 import { useProDict, useProLocale } from "@/components/pro-locale";
 import { deleteImuSessions, moveImuSessionsToGroup } from "@/lib/actions/imu";
 import {
@@ -23,6 +25,7 @@ import {
   groupFormValid,
   groupLabel,
   groupRefFromForm,
+  localDay,
   type ImuGroupOption,
 } from "@/lib/imu/groups";
 
@@ -186,12 +189,19 @@ function SelectionBar({
   const [error, setError] = useState<string | null>(null);
   const n = selected.size;
   const ids = [...selected];
+  // Dev info adds a third button, and the bar the room for it.
+  const admin = useAdminUi();
   const everything = n > 0 && n === allIds.length;
 
   return (
     // Above the phone's bottom navigation, the toasts' own offset; at the
     // window's foot from `sm`, where that navigation is a side rail.
-    <div className="fixed inset-x-4 bottom-24 z-40 mx-auto max-w-2xl rounded-2xl bg-card p-3 shadow-[0_0_24px_rgba(0,0,0,0.12)] sm:bottom-6">
+    <div
+      className={cn(
+        "fixed inset-x-4 bottom-24 z-40 mx-auto rounded-2xl bg-card p-3 shadow-[0_0_24px_rgba(0,0,0,0.12)] sm:bottom-6",
+        admin ? "max-w-[860px]" : "max-w-2xl",
+      )}
+    >
       {error && <p className="px-2 pb-2 text-sm text-destructive">{error}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {/* Close: the same as the header's switch, at the bar's own
@@ -215,7 +225,13 @@ function SelectionBar({
         >
           {everything ? t.none : t.all}
         </button>
-        <span className="ml-auto flex items-center gap-2">
+        <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <SessionsDownloadButton
+            sessionIds={allIds.filter((id) => selected.has(id))}
+            zipName={`Bikit ${localDay()}`}
+            label={dict.sessions.download.selected}
+            onError={setError}
+          />
           <Button
             type="button"
             variant="secondary"
