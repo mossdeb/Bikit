@@ -239,11 +239,11 @@ export function LoggerArea({ simulate }: { simulate: boolean }) {
     if (!device) throw new Error(td.deviceDisconnected);
     return serial(() => device.listFiles());
   }, [linkedDevice, td]);
-  async function downloadFile(key: BikitFileKey, onPercent: (n: number) => void) {
+  async function downloadFile(file: BikitFileEntry, onPercent: (n: number) => void) {
     const device = linkedDevice();
     if (!device) throw new Error(td.deviceDisconnected);
     const { bytes } = await serial(() =>
-      device.download(key, {
+      device.download(file, {
         onProgress: throttleBleProgress((p) =>
           onPercent(Math.floor((p.uniqueBytes / p.totalBytes) * 100)),
         ),
@@ -847,7 +847,7 @@ function LoggerSettings({
 /** What the files' card needs from the page (2026-12-24). */
 interface LoggerFiles {
   read: () => Promise<BikitFileEntry[] | null>;
-  download: (key: BikitFileKey, onPercent: (n: number) => void) => Promise<ArrayBuffer>;
+  download: (file: BikitFileEntry, onPercent: (n: number) => void) => Promise<ArrayBuffer>;
 }
 
 /** The card's rows, with the name to save as when the logger gives none.
@@ -855,7 +855,7 @@ interface LoggerFiles {
  * when FILES lists them. */
 const LOGGER_FILES: { key: BikitFileKey; name: string; always?: boolean }[] = [
   { key: "LOG", name: "BIKIT.LOG", always: true },
-  { key: "LOG_OLD", name: "BIKIT_OLD.LOG" },
+  { key: "LOG_OLD", name: "BIKIT.OLD" },
   { key: "CAL", name: "BIKIT.CAL", always: true },
   { key: "CAL_SAG", name: "BIKIT.SAG" },
   { key: "CAL_CH0", name: "BIKIT.LCA" },
@@ -908,12 +908,13 @@ function LoggerFilesCard({ files }: { files: LoggerFiles | null }) {
     };
   }, [read, round]);
 
-  async function download(key: BikitFileKey, name: string) {
+  async function download(file: BikitFileEntry, name: string) {
     if (!files || active) return;
+    const { key } = file;
     setFailed(null);
     setActive({ key, percent: 0 });
     try {
-      const bytes = await files.download(key, (percent) => setActive({ key, percent }));
+      const bytes = await files.download(file, (percent) => setActive({ key, percent }));
       saveBytes(bytes, name);
     } catch (e) {
       setFailed({ key, message: describe(e) });
@@ -988,7 +989,7 @@ function LoggerFilesCard({ files }: { files: LoggerFiles | null }) {
                   aria-label={t.download(label)}
                   title={t.download(label)}
                   disabled={!entry || entry.size === 0 || active !== null}
-                  onClick={() => void download(key, entry?.name ?? name)}
+                  onClick={() => entry && void download(entry, entry.name ?? name)}
                 >
                   {running ? (
                     <Loader2 className="size-5 motion-safe:animate-spin" aria-hidden />

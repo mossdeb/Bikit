@@ -1,3 +1,4 @@
+import { crc32 } from "@/lib/imu/bkt";
 import { REMOTE_PAIR_WINDOWS_MS } from "./protocol";
 import type { BikitTransport } from "./transport";
 
@@ -39,19 +40,20 @@ export class SimulatedLoggerTransport implements BikitTransport {
   /** The logger's own files (2026-12-24), for FILES and GET <key>. The
    * calibrations are filler bytes, not real ones; no LOG_OLD, so a file
    * missing from the card can be seen too. */
-  private readonly files: Record<string, { name: string; bytes: Uint8Array }> = {
+  private readonly files: Record<string, { id: number; name: string; bytes: Uint8Array }> = {
     LOG: {
+      id: 10001,
       name: "BIKIT.LOG",
       bytes: new TextEncoder().encode(
         Array.from({ length: 160 }, (_, i) => `[${i * 1000}] SIMULATED diagnostic line ${i}\n`).join(""),
       ),
     },
-    CAL: { name: "BIKIT.CAL", bytes: new Uint8Array(128).fill(0xca) },
-    CAL_SAG: { name: "BIKIT.SAG", bytes: new Uint8Array(64).fill(0x5a) },
-    CAL_CH0: { name: "BIKIT.LCA", bytes: new Uint8Array(64).fill(0xc0) },
-    CAL_CH1: { name: "BIKIT.LCB", bytes: new Uint8Array(64).fill(0xc1) },
+    CAL: { id: 10003, name: "BIKIT.CAL", bytes: new Uint8Array(128).fill(0xca) },
+    CAL_SAG: { id: 10004, name: "BIKIT.SAG", bytes: new Uint8Array(64).fill(0x5a) },
+    CAL_CH0: { id: 10005, name: "BIKIT.LCA", bytes: new Uint8Array(64).fill(0xc0) },
+    CAL_CH1: { id: 10006, name: "BIKIT.LCB", bytes: new Uint8Array(64).fill(0xc1) },
   };
-  private transfer: { key: string; bytes: Uint8Array; windowEnd: number } | null = null;
+  private transfer: { id: number; bytes: Uint8Array; windowEnd: number } | null = null;
   private static readonly PAYLOAD = 240;
   private static readonly WINDOW = 1440;
 
@@ -405,8 +407,9 @@ export class SimulatedLoggerTransport implements BikitTransport {
         return this.send("LIST_BEGIN 0", "LIST_END");
       case "FILES":
         return this.send(
-          `FILES_BEGIN ${Object.keys(this.files).length}`,
-          ...Object.entries(this.files).map(([k, f]) => `FILE ${k} ${f.bytes.length} ${f.name}`),
+          "FILES_BEGIN",
+          ...Object.entries(this.files).map(([k, f]) => `FILE ${k} ${f.id} ${f.bytes.length} ${f.name}`),
+          "CAL_SOURCE FIELD 1",
           "FILES_END",
         );
       case "GET": {
@@ -415,9 +418,9 @@ export class SimulatedLoggerTransport implements BikitTransport {
         const file = this.files[k];
         if (!file) return this.send("ERROR FILE_NOT_FOUND");
         if (this.transfer) return this.send("ERROR TRANSFER_ACTIVE");
-        this.transfer = { key: k, bytes: file.bytes, windowEnd: 0 };
+        this.transfer = { id: file.id, bytes: file.bytes, windowEnd: 0 };
         this.send(
-          `TRANSFER_BEGIN ${k} ${file.bytes.length} ${SimulatedLoggerTransport.PAYLOAD} ${SimulatedLoggerTransport.WINDOW}`,
+          `TRANSFER_BEGIN ${file.id} ${file.bytes.length} ${SimulatedLoggerTransport.PAYLOAD} ${SimulatedLoggerTransport.WINDOW}`,
         );
         return this.sendWindow(0);
       }
@@ -427,12 +430,15 @@ export class SimulatedLoggerTransport implements BikitTransport {
         if (Number(key) !== t.windowEnd) return;
         if (t.windowEnd < t.bytes.length) return this.sendWindow(t.windowEnd);
         this.transfer = null;
-        return this.send(`TRANSFER_END ${t.key} ${t.bytes.length}`);
+        return this.send(
+          `FILE_CRC ${t.id} ${crc32(t.bytes).toString(16).toUpperCase().padStart(8, "0")}`,
+          `TRANSFER_END ${t.id} ${t.bytes.length}`,
+        );
       }
       case "CANCEL": {
         const t = this.transfer;
         this.transfer = null;
-        return this.send(t ? `TRANSFER_CANCELLED ${t.key} 0` : "CANCELLED NONE");
+        return this.send(t ? `TRANSFER_CANCELLED ${t.id} 0` : "CANCELLED NONE");
       }
       case "REMOTE":
         return this.answerRemote(key.toUpperCase(), value);

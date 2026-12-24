@@ -687,29 +687,57 @@ describe("parseSessionLine (the recording's date, 2026-12-13)", () => {
 });
 
 describe("the logger's own files", () => {
-  it("reads a FILE line, and leaves unknown keys out", () => {
-    expect(parseFileLine("FILE LOG 5120 /BIKIT/BIKIT.LOG")).toEqual({
+  /** The simulated logger, with its STATUS lines altered on the way
+   * (null: lost). */
+  async function altered(alter: (line: string) => string | null) {
+    const logger = new SimulatedLoggerTransport(0);
+    const subscribe = logger.subscribeStatus.bind(logger);
+    logger.subscribeStatus = (handler) =>
+      subscribe((line) => {
+        const out = alter(line);
+        if (out !== null) handler(out);
+      });
+    const device = await BikitDevice.connect(logger);
+    const cal = (await device.listFiles())?.find((f) => f.key === "CAL");
+    if (!cal) throw new Error("no CAL listed");
+    return device.download(cal);
+  }
+
+  it("reads the firmware's FILE line, and leaves unknown keys out", () => {
+    expect(parseFileLine("FILE LOG 10001 5120 BIKIT.LOG")).toEqual({
       key: "LOG",
+      transferId: 10001,
       size: 5120,
       name: "BIKIT.LOG",
     });
-    expect(parseFileLine("FILE CAL_CH0 64")).toEqual({ key: "CAL_CH0", size: 64, name: null });
-    expect(parseFileLine("FILE SECRETS 64")).toBeNull();
-    expect(parseFileLine("FILE LOG")).toBeNull();
-    expect(parseFileLine("FILES_END")).toBeNull();
+    expect(parseFileLine("FILE CAL 10003 128 /BIKIT/BENCH.CAL")?.name).toBe("BENCH.CAL");
+    expect(parseFileLine("FILE SECRETS 10009 64 X")).toBeNull();
+    expect(parseFileLine("FILE LOG 5120 BIKIT.LOG")).toBeNull();
+    expect(parseFileLine("FILES_BEGIN")).toBeNull();
   });
 
-  it("lists the files and downloads each at its announced size", async () => {
+  it("lists the files and downloads each, by the ids FILES sent", async () => {
     const device = await BikitDevice.connect(new SimulatedLoggerTransport(0));
-    const files = await device.listFiles();
-    expect(files?.map((f) => f.key)).toEqual(["LOG", "CAL", "CAL_SAG", "CAL_CH0", "CAL_CH1"]);
-    for (const f of files ?? []) {
-      const { bytes } = await device.download(f.key);
+    const files = (await device.listFiles()) ?? [];
+    expect(files.map((f) => [f.key, f.transferId])).toEqual([
+      ["LOG", 10001],
+      ["CAL", 10003],
+      ["CAL_SAG", 10004],
+      ["CAL_CH0", 10005],
+      ["CAL_CH1", 10006],
+    ]);
+    for (const f of files) {
+      const { bytes } = await device.download(f);
       expect(bytes.byteLength).toBe(f.size);
-      if (f.key === "LOG")
-        expect(new TextDecoder().decode(bytes)).toMatch(/diagnostic line 159\n$/);
     }
-    await expect(device.download("LOG_OLD")).rejects.toMatchObject({ raw: "ERROR FILE_NOT_FOUND" });
+    await expect(
+      device.download({ key: "LOG_OLD", transferId: 10002, size: 1, name: null }),
+    ).rejects.toMatchObject({ raw: "ERROR FILE_NOT_FOUND" });
+  });
+
+  it("takes the id from FILES, not from a table of its own", async () => {
+    const { bytes } = await altered((l) => l.replace("10003", "10042"));
+    expect(bytes.byteLength).toBe(128);
   });
 
   it("says null on firmware without FILES", async () => {
@@ -717,14 +745,13 @@ describe("the logger's own files", () => {
     expect(await device.listFiles()).toBeNull();
   });
 
-  it("refuses a transfer that begins with another file", async () => {
-    const logger = new FakeLogger();
-    const write = logger.writeControl.bind(logger);
-    logger.writeControl = async (command, mode) => {
-      if (command !== "GET CAL") return write(command, mode);
-      for (const h of logger["status"]) h("TRANSFER_BEGIN LOG 128 240 1440");
-    };
-    const device = await BikitDevice.connect(logger);
-    await expect(device.download("CAL")).rejects.toThrow(/LOG em vez de CAL/);
+  it.each([
+    ["TRANSFER_BEGIN of another file", (l: string) => l.replace("TRANSFER_BEGIN 10003", "TRANSFER_BEGIN 10001"), /outro ficheiro/],
+    ["FILE_CRC of another file", (l: string) => l.replace("FILE_CRC 10003", "FILE_CRC 10001"), /CRC recebido/],
+    ["TRANSFER_END of another file", (l: string) => l.replace("TRANSFER_END 10003", "TRANSFER_END 10001"), /fim da transferência/],
+    ["a CRC that does not match", (l: string) => l.replace(/^(FILE_CRC 10003) .*/, "$1 00000000"), /não confere/],
+    ["no FILE_CRC at all", (l: string) => (l.startsWith("FILE_CRC") ? null : l), /não enviou o CRC/],
+  ])("refuses %s", async (_, alter, message) => {
+    await expect(altered(alter)).rejects.toThrow(message);
   });
 });

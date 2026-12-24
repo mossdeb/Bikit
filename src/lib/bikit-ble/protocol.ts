@@ -32,6 +32,7 @@
  * transfer completing and a session being accepted are two different facts.
  */
 
+import { crc32 } from "@/lib/imu/bkt";
 import type { BikitTransport, ControlWriteMode } from "./transport";
 
 export interface BikitDeviceInfo {
@@ -492,20 +493,30 @@ export type BikitFileKey = (typeof BIKIT_FILE_KEYS)[number];
 
 export interface BikitFileEntry {
   key: BikitFileKey;
+  /** The number the logger names this file by in the transfer's lines
+   * (TRANSFER_BEGIN, FILE_CRC, TRANSFER_END): outside the sessions' 1–9999.
+   * Always the one FILES sent, never assumed here. */
+  transferId: number;
   size: number;
   /** The file's name on the card, when the logger says it. */
   name: string | null;
 }
 
-/** `FILE <key> <size> [<name>]`, one line of FILES' answer. Null for any
- * other line, and for a key this build does not know. */
+/** `FILE <key> <transfer_id> <size> <name>`, one line of FILES' answer
+ * (firmware V22 FILE EXPORT). Null for any other line, and for a key this
+ * build does not know. */
 export function parseFileLine(line: string): BikitFileEntry | null {
-  const [head, rawKey = "", rawSize = "", rawName] = line.trim().split(/\s+/);
-  if (head !== "FILE" || !/^\d+$/.test(rawSize)) return null;
+  const [head, rawKey = "", rawId = "", rawSize = "", rawName] = line.trim().split(/\s+/);
+  if (head !== "FILE" || !/^\d+$/.test(rawId) || !/^\d+$/.test(rawSize)) return null;
   const key = BIKIT_FILE_KEYS.find((k) => k === rawKey.toUpperCase());
   if (!key) return null;
-  // A path is cut down to the file's own name.
-  return { key, size: Number(rawSize), name: rawName?.split("/").pop() || null };
+  return {
+    key,
+    transferId: Number(rawId),
+    size: Number(rawSize),
+    // A path is cut down to the file's own name.
+    name: rawName?.split("/").pop() || null,
+  };
 }
 
 export interface TransferProgress {
@@ -566,7 +577,7 @@ export function describeDeviceMessage(raw: string): string {
   if (head === "BUSY") {
     if (code === "RECORDING")
       return "O dispositivo está a gravar. Pára a gravação para transferir sessões.";
-    if (code === "CALIBRATING")
+    if (code === "CALIBRATING" || code === "CALIBRATION")
       return "O dispositivo está a calibrar. Espera que termine.";
     // V18.9: a SET while a GET is streaming — a flash write would stall it.
     if (code === "TRANSFER")
@@ -582,6 +593,17 @@ export function describeDeviceMessage(raw: string): string {
         return "Essa sessão já não está no cartão.";
       case "FILE_NOT_FOUND":
         return "Esse ficheiro não está no cartão do logger.";
+      case "FILE_NOT_AVAILABLE":
+        return "O logger não tem esse ficheiro disponível: falta uma calibração ativa.";
+      case "FILE_EMPTY":
+        return "Esse ficheiro está vazio.";
+      case "INVALID_FILE":
+        return "O ficheiro no cartão não é válido, ou não corresponde à calibração ativa.";
+      case "SD":
+        return "O logger não consegue usar o cartão SD.";
+      case "STATUS_SUBSCRIBE":
+      case "DATA_SUBSCRIBE":
+        return "O logger não recebeu o pedido de notificações. Desliga e volta a ligar.";
       case "INVALID_SESSION":
         return "Número de sessão inválido.";
       case "INVALID_BKT_SIZE":
@@ -1357,11 +1379,10 @@ export class BikitDevice {
   }
 
   /**
-   * `FILES` → `FILES_BEGIN <n>`, one `FILE <key> <size> [<name>]` line per
-   * file on the card, then `FILES_END`. The command names are the
-   * firmware's plan (2026-12-24); the answer's lines are this app's
-   * proposal, in the shape of SESSIONS', and no firmware sends them yet.
-   * Resolves null on firmware without it (`ERROR UNKNOWN_COMMAND`).
+   * `FILES` → `FILES_BEGIN`, one `FILE` line per file the logger can send
+   * now, `CAL_SOURCE …` (not read), then `FILES_END` (firmware V22 FILE
+   * EXPORT, 2026-12-24). Resolves null on firmware without it
+   * (`ERROR UNKNOWN_COMMAND`).
    */
   listFiles(): Promise<BikitFileEntry[] | null> {
     const files: BikitFileEntry[] = [];
@@ -1379,15 +1400,16 @@ export class BikitDevice {
   }
 
   /**
-   * Downloads one session's .BKT, or one of the logger's own files by its
-   * key (`GET LOG`, …: same transfer, with the key where TRANSFER_BEGIN
-   * has the session's number), byte-exact. Resolves with the file and the
+   * Downloads one session's .BKT, or one of the logger's own files as FILES
+   * listed it (`GET LOG`, …), byte-exact. A file goes by its transferId in
+   * the transfer's lines, and brings `FILE_CRC <id> <crc32 hex>` before
+   * TRANSFER_END: it resolves only with that CRC matching the bytes. Resolves with the file and the
    * protocol counters; rejects on the device's refusal, a stall, a dropped
    * link, or the caller's abort. The bytes are NOT validated here — see
    * the file header.
    */
   download(
-    target: number | BikitFileKey,
+    target: number | BikitFileEntry,
     options: {
       onProgress?: (progress: TransferProgress) => void;
       signal?: AbortSignal;
@@ -1395,6 +1417,10 @@ export class BikitDevice {
   ): Promise<TransferResult> {
     return new Promise<TransferResult>((resolve, reject) => {
       // ---- transfer state ------------------------------------------------
+      const file = typeof target === "number" ? null : target;
+      const expectedId = typeof target === "number" ? target : target.transferId;
+      /** FILE_CRC's value, once it came. */
+      let fileCrc: number | null = null;
       let size = 0;
       let windowSize = 0;
       let buffer: Uint8Array | null = null;
@@ -1543,16 +1569,12 @@ export class BikitDevice {
         if (message.startsWith("TRANSFER_BEGIN ")) {
           const [, sent, ...geometry] = message.split(/\s+/);
           const [total, payload, win] = geometry.map(Number);
-          const same =
-            typeof target === "number"
-              ? Number(sent) === target
-              : sent.toUpperCase() === target;
-          if (!same) {
+          if (Number(sent) !== expectedId) {
             fail(
               new Error(
-                typeof target === "number"
-                  ? `O dispositivo começou a enviar a sessão ${sent} em vez da ${target}.`
-                  : `O dispositivo começou a enviar ${sent} em vez de ${target}.`,
+                file
+                  ? `O dispositivo começou a enviar outro ficheiro (${sent}) em vez de ${file.key} (${expectedId}).`
+                  : `O dispositivo começou a enviar a sessão ${sent} em vez da ${expectedId}.`,
               ),
             );
             return;
@@ -1571,13 +1593,37 @@ export class BikitDevice {
           options.onProgress?.({ uniqueBytes: 0, totalBytes: size });
           return;
         }
+        if (file && message.startsWith("FILE_CRC ")) {
+          const [, sent, crc = ""] = message.split(/\s+/);
+          if (Number(sent) !== expectedId || !/^[0-9a-f]{8}$/i.test(crc)) {
+            fail(new Error(`O CRC recebido não é o de ${file.key}: ${message}`));
+            return;
+          }
+          fileCrc = parseInt(crc, 16);
+          return;
+        }
         if (message.startsWith("TRANSFER_END")) {
+          if (file) {
+            const [, sent, total] = message.split(/\s+/);
+            if (Number(sent) !== expectedId || (buffer && Number(total) !== size)) {
+              fail(new Error(`O fim da transferência não é o de ${file.key}: ${message}`));
+              return;
+            }
+          }
           if (!buffer || unique !== size) {
             fail(
               new Error(
                 `O dispositivo deu a transferência por terminada com ${size - unique} bytes em falta.`,
               ),
             );
+            return;
+          }
+          if (file && fileCrc === null) {
+            fail(new Error(`O dispositivo não enviou o CRC de ${file.key}. Tenta outra vez.`));
+            return;
+          }
+          if (file && crc32(buffer) !== fileCrc) {
+            fail(new Error(`${file.key} chegou com erros (o CRC não confere). Tenta outra vez.`));
             return;
           }
           succeed();
@@ -1671,7 +1717,7 @@ export class BikitDevice {
       this.disconnectHandlers.add(onDisconnect);
       armStall();
 
-      this.write(`GET ${target}`, "response").catch((error: unknown) =>
+      this.write(`GET ${file ? file.key : expectedId}`, "response").catch((error: unknown) =>
         fail(error instanceof Error ? error : new Error(String(error))),
       );
     });
