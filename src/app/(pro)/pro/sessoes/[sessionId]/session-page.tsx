@@ -31,7 +31,7 @@ import {
   type ImuSetupPreset,
   type ImuSetupLabels,
 } from "@/components/imu-session-setup";
-import { isSetupValues, type ImuSetupValues } from "@/lib/imu/setup";
+import { isSetupValues, setupKey, type ImuSetupValues } from "@/lib/imu/setup";
 import type { ImuMountOrientation } from "@/lib/imu/format";
 import { groupBikeSetups } from "@/lib/imu/bike-setups";
 import {
@@ -329,6 +329,29 @@ export async function SessionPage({
         )}
         perfectRun={hasPerfectRun(email)}
         layoutEditable={layoutEditable}
+        // What the Suspensão tab reads its suggestions against, and the door
+        // to the same setup dialog as the header's.
+        setup={{
+          values: setupValues,
+          label:
+            setupPresets.find((p) => p.key === setupKey(setupValues))?.label ??
+            null,
+          bikeId: session.bike_id,
+          open: (
+            <ImuSessionSetup
+              sessionId={session.id}
+              values={setupValues}
+              note={setupNote}
+              labels={setupLabels}
+              bikeType={(bike?.type as BikeType | undefined) ?? null}
+              motorbike={session.engine_filter}
+              sagHistory={sagHistory}
+              presets={setupPresets}
+              triggerContent={t.suspension.setup.open}
+              triggerClassName="inline-flex h-10 shrink-0 items-center rounded-[14px] border border-border bg-card px-5 text-[15px] font-semibold"
+            />
+          ),
+        }}
         header={
           // Deep bottom padding on purpose: while the résumé sits underneath,
           // the air below the identity is what stops it reading as one more

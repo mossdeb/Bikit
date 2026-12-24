@@ -1,0 +1,2180 @@
+"use client";
+
+import {
+  useCallback,
+  useId,
+  useMemo,
+  useState,
+  type ComponentType,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
+import { Activity, ChevronRight, Info, Repeat2, Waves } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { useProDict, useProLocale } from "@/components/pro-locale";
+import { createImuBikeSetup } from "@/lib/actions/imu-setups";
+import { DARK_CARD_HAIRLINE } from "@/lib/card-styles";
+import type { Locale } from "@/lib/i18n";
+import { proNumber, type ProDictionary } from "@/lib/i18n/pro";
+import { formatSessionTime, SHOCK_ASSUMED_SCALE } from "@/lib/imu/derive";
+import type { ImuSessionData } from "@/lib/imu/format";
+import {
+  circuitMode,
+  damperSpring,
+  sagPercent,
+  type ImuDamperSetup,
+  type ImuSetupValues,
+} from "@/lib/imu/setup";
+import {
+  barelyMoves,
+  behaviourAdvice,
+  NEAR_FULL_TRAVEL_PCT,
+  recoversLessWhenFast,
+  sagAfter,
+  setupPlans,
+  setupWithChange,
+  type KnobChange,
+  type SetupPlan,
+  type SuspensionKnob,
+} from "@/lib/imu/suspension-advice";
+import {
+  analyseSuspension,
+  FAST_HITS_PER_S,
+  HIGH_CHATTER_G,
+  LOW_SPEED_MPS,
+  SPEED_EDGES,
+  strengthOf,
+  type SuspensionAnalysis,
+  type SuspensionSide,
+} from "@/lib/imu/suspension-analysis";
+import { cn } from "@/lib/utils";
+
+/**
+ * The session's Suspensão tab (2026-12-24, from the Figma design): what the
+ * fork's or the shock's linear sensor says of the run. The figures come from
+ * lib/imu/suspension-analysis, the suggestions from suspension-advice; this
+ * file only draws them.
+ *
+ * The lime marks what deserves a look, never a series of its own but the
+ * rebound's; the ink is everything else.
+ */
+
+type Dict = ProDictionary["suspension"];
+
+/** What the analysis page lays out in its editable rows. */
+export interface SuspensionCards {
+  kpis: ReactNode;
+  behaviour: ReactNode;
+  details: ReactNode;
+  zones: ReactNode;
+  speeds: ReactNode;
+  sequence: ReactNode;
+  largest: ReactNode;
+  frame: ReactNode;
+  setup: ReactNode;
+}
+
+/** The session's setup, as the tab reads it. */
+export interface SuspensionSetup {
+  values: ImuSetupValues;
+  /** "Setup D · V4", when it is one of the bike's. */
+  label: string | null;
+  /** Null without a bike: there is nowhere to save another setup. */
+  bikeId: string | null;
+  /** The door to the setup's dialog. */
+  open: ReactNode;
+}
+
+const SIDE_COLOR: Record<SuspensionSide, string> = {
+  fork: "#DC2626",
+  shock: "#4F46E5",
+};
+const SIDES: SuspensionSide[] = ["fork", "shock"];
+
+/** The tab's mark: a spring between its two eyes. */
+export function SuspensionIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" aria-hidden className={className}>
+      <path
+        d="M8 1V3M8 13V15M4.5 3H11.5M4.5 13H11.5M11.5 3.2L4.5 5.2L11.5 7L4.5 9L11.5 10.8L4.5 12.8"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+const pct = (n: number, locale: Locale) => `${proNumber(n, locale, 0)}%`;
+
+/** "00:21,6": the page's clock with one decimal. */
+function clock(ms: number, locale: Locale): string {
+  const tenths = Math.max(0, Math.round(ms / 100));
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${two(Math.floor(tenths / 600))}:${two(Math.floor(tenths / 10) % 60)}${locale === "pt" ? "," : "."}${tenths % 10}`;
+}
+
+/** A box's width in px, so a chart is drawn at its real size and its words
+ * keep theirs. */
+function useWidth(): [(el: HTMLElement | null) => void, number] {
+  const [width, setWidth] = useState(0);
+  const ref = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    const observer = new ResizeObserver(([entry]) =>
+      setWidth(Math.floor(entry.contentRect.width)),
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width];
+}
+
+/** Round steps up to at least `max`, four of them or so. */
+function ticksTo(max: number, count = 4): number[] {
+  if (!(max > 0)) return [0, 1];
+  const rough = max / count;
+  const mag = 10 ** Math.floor(Math.log10(rough));
+  const step =
+    ([1, 2, 2.5, 3, 4, 5, 10].find((s) => s * mag >= rough - 1e-9) ?? 10) * mag;
+  return Array.from(
+    { length: Math.ceil(max / step - 1e-9) + 1 },
+    (_, i) => i * step,
+  );
+}
+const tickText = (v: number, locale: Locale) =>
+  proNumber(Number(v.toFixed(3)), locale);
+
+const CARD = cn(
+  "flex min-w-0 flex-col rounded-lg bg-card px-5 py-5 sm:px-7 sm:py-6",
+  DARK_CARD_HAIRLINE,
+);
+const WARN_PILL =
+  "bg-[#fef0da] text-[#b45309] dark:bg-warning/15 dark:text-warning";
+const AXIS = "fill-muted-foreground text-xs tabular-nums";
+
+function CardHead({
+  title,
+  subtitle,
+  trailing,
+}: {
+  title: string;
+  subtitle: string;
+  trailing?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+      <div className="min-w-0">
+        <h2 className="font-display text-xl leading-tight font-semibold">
+          {title}
+        </h2>
+        <p className="mt-0.5 text-sm text-muted-foreground">{subtitle}</p>
+      </div>
+      {trailing}
+    </div>
+  );
+}
+
+function Pill({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center rounded-full bg-muted px-3 py-1 text-[13px] font-medium",
+        className,
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+/** "+2" in the lime (or quiet) pill beside the value it leads to. */
+function Change({
+  change,
+  quiet = false,
+  className,
+}: {
+  change: KnobChange;
+  quiet?: boolean;
+  className?: string;
+}) {
+  const t = useProDict().suspension;
+  const locale = useProLocale();
+  const delta = change.to - change.from;
+  return (
+    <span className="flex shrink-0 items-center gap-2">
+      <span
+        className={cn(
+          "rounded-full px-2.5 py-0.5 text-[13px] font-semibold tabular-nums",
+          quiet ? "bg-muted" : "bg-primary text-primary-foreground",
+        )}
+      >
+        {delta > 0 ? "+" : "−"}
+        {proNumber(Math.abs(delta), locale)}
+      </span>
+      <span className={cn("font-semibold tabular-nums", className)}>
+        {t.value(change.knob, proNumber(change.to, locale))}
+      </span>
+    </span>
+  );
+}
+
+/** A small set of choices on one line: the phone's way through what the
+ * desktop shows side by side. */
+function Picker<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+  className,
+}: {
+  label: string;
+  options: { id: T; label: string }[];
+  value: T;
+  onChange: (id: T) => void;
+  className?: string;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className={cn("flex rounded-full bg-muted p-1", className)}
+    >
+      {options.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          aria-pressed={o.id === value}
+          onClick={() => onChange(o.id)}
+          className={cn(
+            "h-9 min-w-0 flex-auto cursor-pointer truncate rounded-full px-2 text-[13px] font-medium transition-colors",
+            o.id === value
+              ? "bg-foreground text-background"
+              : "text-muted-foreground",
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// ---- The indicators ----
+
+function Kpi({
+  label,
+  value,
+  unit,
+  note,
+  badge,
+  bar,
+  hint,
+  className,
+}: {
+  label: string;
+  value: string;
+  unit?: string;
+  note: string;
+  badge?: ReactNode;
+  /** A share, %, drawn under the figure. */
+  bar?: number;
+  hint?: string;
+  className?: string;
+}) {
+  return (
+    <div
+      title={hint}
+      className={cn(
+        "flex min-w-0 flex-col rounded-lg bg-card px-4 py-3.5 sm:px-6 sm:py-4",
+        DARK_CARD_HAIRLINE,
+        className,
+      )}
+    >
+      <div className="flex min-h-6 items-center justify-between gap-2">
+        <p className="min-w-0 text-sm font-medium text-muted-foreground">
+          {label}
+        </p>
+        {badge}
+      </div>
+      <p className="mt-1 flex items-baseline gap-1.5 font-display leading-tight tabular-nums">
+        <span className="text-3xl font-bold sm:text-[34px]">{value}</span>
+        {unit && (
+          <span className="text-base font-medium text-muted-foreground">
+            {unit}
+          </span>
+        )}
+      </p>
+      {bar != null && <Bar share={bar} attention className="mt-1.5" />}
+      <p className="mt-auto pt-2 text-sm text-muted-foreground">{note}</p>
+    </div>
+  );
+}
+
+function Bar({
+  share,
+  attention = false,
+  className,
+}: {
+  share: number;
+  attention?: boolean;
+  className?: string;
+}) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "block h-2 overflow-hidden rounded-full bg-[#ececee] dark:bg-emphasis",
+        className,
+      )}
+    >
+      <span
+        className={cn(
+          "block h-full rounded-full",
+          attention ? "bg-primary" : "bg-foreground",
+        )}
+        style={{ width: `${Math.min(100, Math.max(0, share))}%` }}
+      />
+    </span>
+  );
+}
+
+function Kpis({
+  a,
+  damper,
+  t,
+  locale,
+}: {
+  a: SuspensionAnalysis;
+  damper: ImuDamperSetup | undefined;
+  t: Dict;
+  locale: Locale;
+}) {
+  const mm = (n: number, d = 0) => proNumber(n, locale, d);
+  const sag = sagPercent(damper);
+  const k = t.kpi;
+  return (
+    <div className="@container">
+      {/* On the phone the reading comes first and these open the details. */}
+      <h2 className="mb-3 font-display text-xl font-semibold lg:hidden">
+        {t.details}
+      </h2>
+      <div className="grid grid-cols-2 gap-3 @min-[900px]:grid-cols-5 @min-[900px]:gap-6">
+        <Kpi
+          label={k.used}
+          value={a.usedPct != null ? pct(a.usedPct, locale) : mm(a.maxMm)}
+          unit={a.usedPct != null ? undefined : "mm"}
+          bar={a.usedPct ?? undefined}
+          note={
+            a.travelMm != null
+              ? k.usedOf(mm(a.maxMm), mm(a.travelMm))
+              : k.noTravel
+          }
+        />
+        <Kpi
+          label={k.common}
+          hint={k.commonHint}
+          value={mm(a.medianMm)}
+          unit="mm"
+          note={[
+            a.travelMm != null &&
+              (sag != null
+                ? pct((a.medianMm * 100) / a.travelMm, locale)
+                : k.commonPct(pct((a.medianMm * 100) / a.travelMm, locale))),
+            sag != null && k.setupSag(pct(sag, locale)),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        />
+        <Kpi
+          label={k.compression}
+          value={mm(a.peakCompression.mps, 1)}
+          unit="m/s"
+          note={k.at(clock(a.peakCompression.atMs, locale))}
+        />
+        <Kpi
+          label={k.rebound}
+          value={mm(a.peakRebound.mps, 1)}
+          unit="m/s"
+          note={k.at(clock(a.peakRebound.atMs, locale))}
+        />
+        <Kpi
+          className="max-lg:order-first @max-[899px]:col-span-2"
+          label={k.calibration}
+          value={mm(a.zero.correctionMm, 1)}
+          unit="mm"
+          badge={
+            <Pill
+              className={cn(
+                "font-semibold",
+                a.zero.state === "corrected" && WARN_PILL,
+                a.zero.state === "invalid" &&
+                  "bg-destructive/10 text-destructive",
+              )}
+            >
+              {k.states[a.zero.state]}
+            </Pill>
+          }
+          note={[
+            a.travelMm != null &&
+              k.ofTravel(`${mm((a.zero.correctionMm * 100) / a.travelMm, 1)}%`),
+            k.zero[a.zero.state],
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        />
+      </div>
+    </div>
+  );
+}
+
+// ---- "Como se comportou o garfo?" ----
+
+function Reading({
+  Icon,
+  title,
+  children,
+  note,
+  advice,
+}: {
+  Icon: ComponentType<{ className?: string }>;
+  title: string;
+  children: ReactNode;
+  note: string;
+  advice: ReactNode;
+}) {
+  return (
+    <section className="flex min-w-0 flex-col rounded-[16px] border border-border p-5">
+      <div className="mb-3.5 flex items-center gap-3">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-muted">
+          <Icon className="size-5" />
+        </span>
+        <h3 className="min-w-0 text-[17px] leading-tight font-semibold">
+          {title}
+        </h3>
+      </div>
+      {children}
+      <p className="mt-3 mb-4 text-sm text-muted-foreground">{note}</p>
+      <div className="mt-auto">{advice}</div>
+    </section>
+  );
+}
+
+function BigCount({ value, unit }: { value: string; unit: string }) {
+  return (
+    <p className="flex items-baseline gap-2 font-display leading-tight tabular-nums">
+      <span className="text-4xl font-bold">{value}</span>
+      <span className="text-[15px] text-muted-foreground">{unit}</span>
+    </p>
+  );
+}
+
+function Behaviour({
+  a,
+  damper,
+  t,
+  locale,
+}: {
+  a: SuspensionAnalysis;
+  damper: ImuDamperSetup | undefined;
+  t: Dict;
+  locale: Locale;
+}) {
+  const b = t.behaviour;
+  const advice = behaviourAdvice(a, damper);
+  const impacts = a.impacts.points.length;
+  const still = barelyMoves(a);
+  const share = impacts > 0 ? a.impacts.still / impacts : 0;
+  const drops = recoversLessWhenFast(a);
+  const { slowPct, fastPct, fast } = a.rhythm;
+  // A pattern found with no change to go with it has a reason of its own.
+  const box = (key: "impacts" | "vibrations" | "recovery", found: boolean) => {
+    const change = advice[key];
+    return (
+      <div className="rounded-[12px] bg-muted px-3.5 py-3">
+        {change ? (
+          <>
+            <p className="text-xs font-semibold text-muted-foreground">
+              {advice.first === key ? b.first : b.then}
+            </p>
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <p className="text-[15px] font-semibold">
+                {/* The knob alone on a phone, where the verb takes a line. */}
+                <span className="@min-[820px]:hidden">
+                  {t.knobs[change.knob]}
+                </span>
+                <span className="@max-[819px]:hidden">
+                  {t.turn(change.knob, change.to > change.from)}
+                </span>
+              </p>
+              <Change change={change} />
+            </div>
+          </>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            {found && a.zero.state === "invalid"
+              ? b.nothingInvalid
+              : found && !damper
+                ? b.nothingSetup
+                : b.nothing}
+          </p>
+        )}
+      </div>
+    );
+  };
+  return (
+    <section className={cn(CARD, "@container")}>
+      <CardHead
+        title={b.title(a.side)}
+        subtitle={b.subtitle}
+        trailing={
+          <div className="flex flex-wrap gap-2">
+            <Pill
+              className={cn(
+                "font-semibold",
+                a.zero.state === "corrected" && WARN_PILL,
+                a.zero.state === "invalid" &&
+                  "bg-destructive/10 text-destructive",
+              )}
+            >
+              {b.calibration[a.zero.state]}
+            </Pill>
+            <Pill className="text-muted-foreground">{b.oneSession}</Pill>
+          </div>
+        }
+      />
+      <div className="mt-5 grid gap-3 @min-[820px]:grid-cols-3 @min-[820px]:gap-5">
+        <Reading
+          Icon={Activity}
+          title={b.impacts}
+          note={
+            still
+              ? b.impactsStill(a.side, share)
+              : impacts < 10
+                ? b.impactsFew
+                : b.impactsFine(a.side)
+          }
+          advice={box("impacts", still)}
+        >
+          <BigCount
+            value={proNumber(a.impacts.still, locale)}
+            unit={b.of(proNumber(impacts, locale))}
+          />
+          <p className="mt-1 mb-2.5 text-sm font-medium">
+            {b.impactsLabel(proNumber(a.impacts.stillLimitMm, locale))}
+          </p>
+          <Bar share={share * 100} attention={still} />
+        </Reading>
+        <Reading
+          Icon={Waves}
+          title={b.vibrations}
+          note={
+            a.chatter.still > 0
+              ? b.vibrationsStill
+              : a.chatter.points.some((p) => p.chatterG >= HIGH_CHATTER_G)
+                ? b.vibrationsFine(a.side)
+                : b.vibrationsNone
+          }
+          advice={box("vibrations", a.chatter.still >= 3)}
+        >
+          <BigCount
+            value={proNumber(a.chatter.still, locale)}
+            unit={b.seconds(a.chatter.still)}
+          />
+          <p className="mt-1 text-sm font-medium">
+            {b.vibrationsLabel(a.side)}
+          </p>
+        </Reading>
+        <Reading
+          Icon={Repeat2}
+          title={b.recovery}
+          note={
+            slowPct == null || fastPct == null
+              ? b.recoveryFew
+              : drops
+                ? b.recoveryDrops(a.side, fast)
+                : b.recoveryFine(a.side, fast)
+          }
+          advice={box("recovery", drops)}
+        >
+          {(
+            [
+              [b.slow, slowPct, false],
+              [b.fast, fastPct, drops],
+            ] as const
+          ).map(([label, value, attention]) => (
+            <div key={label} className="mb-3">
+              <p className="mb-1 flex justify-between gap-3 text-sm font-medium">
+                <span>{label}</span>
+                <span className="font-semibold tabular-nums">
+                  {value != null ? pct(value, locale) : "–"}
+                </span>
+              </p>
+              <Bar share={value ?? 0} attention={attention} />
+            </div>
+          ))}
+        </Reading>
+      </div>
+      {a.harshness.r != null && (
+        <p className="mt-4 flex gap-2.5 rounded-[12px] bg-muted px-3.5 py-3 text-sm text-muted-foreground">
+          <Info aria-hidden className="mt-px size-[18px] shrink-0" />
+          <span>
+            <strong className="font-semibold text-foreground">
+              Harshness:
+            </strong>{" "}
+            {b.harshness(a.side, strengthOf(a.harshness.r))}
+          </span>
+        </p>
+      )}
+    </section>
+  );
+}
+
+// ---- Charts ----
+
+/** A bar's outline: rounded at its data end only. */
+function barPath(x: number, y: number, w: number, h: number): string {
+  const r = Math.min(4, w / 2, h);
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+}
+
+/** The horizontal rules and their labels. */
+function Rules({
+  ticks,
+  y,
+  left,
+  right,
+  text,
+}: {
+  ticks: number[];
+  y: (v: number) => number;
+  left: number;
+  right: number;
+  text: (v: number) => string;
+}) {
+  return ticks.map((v) => (
+    <g key={v}>
+      <line
+        x1={left}
+        x2={right}
+        y1={y(v)}
+        y2={y(v)}
+        className="stroke-border"
+      />
+      <text x={left - 8} y={y(v) + 4} textAnchor="end" className={AXIS}>
+        {text(v)}
+      </text>
+    </g>
+  ));
+}
+
+function Zones({
+  a,
+  sagMm,
+  t,
+  locale,
+}: {
+  a: SuspensionAnalysis;
+  sagMm: number | null;
+  t: Dict;
+  locale: Locale;
+}) {
+  const [ref, width] = useWidth();
+  const z = t.zones;
+  const mm = (n: number, d = 0) => proNumber(n, locale, d);
+  const height = width < 480 ? 240 : 310;
+  const left = 40;
+  const top = 34;
+  const bottom = height - 24;
+  const span = a.zones.length * a.binMm;
+  // The travel ends the axis when it is known; the bins may run past it.
+  const end = Math.max(a.travelMm ?? 0, span);
+  const x = (v: number) => left + (v / end) * (width - left - 1);
+  const most = Math.max(...a.zones);
+  const ticks = ticksTo(most);
+  const y = (v: number) =>
+    bottom - (v / ticks[ticks.length - 1]) * (bottom - top);
+  const mode = a.zones.indexOf(most);
+  const every = end / (width < 480 ? 3 : width < 620 ? 6 : 9);
+  const step = Math.max(a.binMm, Math.round(every / a.binMm) * a.binMm);
+  const xTicks = Array.from(
+    { length: Math.floor(end / step) + 1 },
+    (_, i) => i * step,
+  );
+  const unused = a.travelMm != null ? a.travelMm - a.maxMm : 0;
+  const near = a.usedPct != null && a.usedPct >= NEAR_FULL_TRAVEL_PCT;
+  // The two marks' words part ways when they would touch.
+  const close = sagMm != null && Math.abs(x(a.maxMm) - x(sagMm)) < 120;
+  return (
+    <section className={CARD}>
+      <CardHead title={z.title} subtitle={z.subtitle} />
+      <div ref={ref} className="mt-4">
+        {width > 0 && (
+          <svg
+            width={width}
+            height={height}
+            role="img"
+            aria-label={z.title}
+            className="block overflow-visible"
+          >
+            {unused > 0 && (
+              <rect
+                x={x(a.maxMm)}
+                y={top}
+                width={x(a.travelMm!) - x(a.maxMm)}
+                height={bottom - top}
+                className="fill-muted"
+              />
+            )}
+            <Rules
+              ticks={ticks}
+              y={y}
+              left={left}
+              right={width}
+              text={(v) => `${tickText(v, locale)}%`}
+            />
+            {a.zones.map((share, i) => {
+              const from = i * a.binMm;
+              const x0 = x(from) + 1;
+              const w = Math.max(1, x(from + a.binMm) - x(from) - 2);
+              return (
+                <g key={from}>
+                  {share > 0 && (
+                    <path
+                      d={barPath(x0, y(share), w, bottom - y(share))}
+                      className={
+                        i === mode ? "fill-primary" : "fill-foreground"
+                      }
+                    />
+                  )}
+                  {/* The column is the target: a 1 % bar is too short. */}
+                  <rect
+                    x={x0}
+                    y={top}
+                    width={w}
+                    height={bottom - top}
+                    fill="transparent"
+                  >
+                    <title>
+                      {z.bar(mm(from), mm(from + a.binMm), `${mm(share, 1)}%`)}
+                    </title>
+                  </rect>
+                </g>
+              );
+            })}
+            <text
+              x={x((mode + 1) * a.binMm) + 5}
+              y={y(most) + 11}
+              className="fill-foreground text-sm font-semibold"
+            >
+              {pct(most, locale)}
+            </text>
+            {(
+              [
+                sagMm != null && [sagMm, z.sag(mm(sagMm, 1)), close],
+                [a.maxMm, z.max(mm(a.maxMm)), false],
+              ] as (false | [number, string, boolean])[]
+            ).map(
+              (mark) =>
+                mark && (
+                  <g key={mark[1]}>
+                    <line
+                      x1={x(mark[0])}
+                      x2={x(mark[0])}
+                      y1={top - 8}
+                      y2={bottom}
+                      strokeDasharray="4 4"
+                      className="stroke-muted-foreground"
+                    />
+                    <text
+                      x={Math.min(
+                        width - 45,
+                        Math.max(left + 40, x(mark[0])) + (mark[2] ? 6 : 0),
+                      )}
+                      y={top - 16}
+                      textAnchor={mark[2] ? "end" : "middle"}
+                      className="fill-foreground text-sm font-medium"
+                    >
+                      {mark[1]}
+                    </text>
+                  </g>
+                ),
+            )}
+            {unused > 0 && x(a.travelMm!) - x(a.maxMm) > 110 && (
+              <text
+                x={(x(a.maxMm) + x(a.travelMm!)) / 2}
+                y={(top + bottom) / 2}
+                textAnchor="middle"
+                className="fill-muted-foreground text-sm font-medium"
+              >
+                {z.left(mm(unused))}
+              </text>
+            )}
+            {xTicks.map((v, i) => (
+              <text
+                key={v}
+                x={x(v)}
+                y={height - 6}
+                textAnchor={i === xTicks.length - 1 ? "end" : "middle"}
+                className={AXIS}
+              >
+                {mm(v)}
+                {i === xTicks.length - 1 && " mm"}
+              </text>
+            ))}
+          </svg>
+        )}
+      </div>
+      {a.usedPct != null && (
+        <p className="mt-3 text-sm font-semibold">
+          {near ? z.nearBottom : z.notBottomed}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function Speeds({
+  a,
+  t,
+  locale,
+}: {
+  a: SuspensionAnalysis;
+  t: Dict;
+  locale: Locale;
+}) {
+  const [ref, width] = useWidth();
+  const s = t.speeds;
+  const narrow = width < 520;
+  const height = narrow ? 260 : 310;
+  const left = 40;
+  const top = 34;
+  const bottom = height - 24;
+  const series = [
+    {
+      name: s.compression,
+      values: a.compressionSpeeds,
+      fill: "fill-foreground",
+    },
+    { name: s.rebound, values: a.reboundSpeeds, fill: "fill-primary" },
+  ];
+  const ticks = ticksTo(Math.max(1, ...series.flatMap((q) => q.values)));
+  const y = (v: number) =>
+    bottom - (v / ticks[ticks.length - 1]) * (bottom - top);
+  const n = SPEED_EDGES.length;
+  const col = (width - left) / n;
+  const barW = Math.min(26, col * 0.32);
+  const num = (v: number) => proNumber(v, locale);
+  const label = (i: number) =>
+    i === n - 1
+      ? narrow
+        ? `> ${num(SPEED_EDGES[i])}`
+        : s.over(num(SPEED_EDGES[i]))
+      : `${num(SPEED_EDGES[i])}–${num(SPEED_EDGES[i + 1])}`;
+  const lowClasses = (SPEED_EDGES as readonly number[]).indexOf(LOW_SPEED_MPS);
+  const lowShare = (values: number[]) =>
+    values.slice(0, lowClasses).reduce((x, v) => x + v, 0);
+  const [lowC, lowR] = series.map((q) => Math.round(lowShare(q.values)));
+  const split = left + col * lowClasses;
+  return (
+    <section className={CARD}>
+      <CardHead
+        title={s.title}
+        subtitle={s.subtitle}
+        trailing={
+          <div className="flex gap-5 pt-1 text-sm font-medium">
+            {series.map((q, i) => (
+              <span key={q.name} className="flex items-center gap-2">
+                <span
+                  aria-hidden
+                  className={cn(
+                    "size-2.5 rounded-[3px]",
+                    i === 0 ? "bg-foreground" : "bg-primary",
+                  )}
+                />
+                {q.name}
+              </span>
+            ))}
+          </div>
+        }
+      />
+      <div ref={ref} className="mt-4">
+        {width > 0 && (
+          <svg
+            width={width}
+            height={height}
+            role="img"
+            aria-label={s.title}
+            className="block overflow-visible"
+          >
+            <rect
+              x={split}
+              y={top}
+              width={width - split}
+              height={bottom - top}
+              className="fill-muted"
+            />
+            <Rules
+              ticks={ticks}
+              y={y}
+              left={left}
+              right={width}
+              text={(v) => `${tickText(v, locale)}%`}
+            />
+            <line
+              x1={split}
+              x2={split}
+              y1={top - 8}
+              y2={bottom}
+              strokeDasharray="4 4"
+              className="stroke-muted-foreground"
+            />
+            {(
+              [
+                [
+                  (left + split) / 2,
+                  (narrow ? s.lowShort : s.low)(
+                    pct(lowC, locale),
+                    pct(lowR, locale),
+                  ),
+                ],
+                [
+                  (split + width) / 2,
+                  (narrow ? s.highShort : s.high)(
+                    pct(100 - lowC, locale),
+                    pct(100 - lowR, locale),
+                  ),
+                ],
+              ] as const
+            ).map(([at, text]) => (
+              <text
+                key={text}
+                x={at}
+                y={top - 14}
+                textAnchor="middle"
+                className={cn(
+                  "fill-foreground font-medium",
+                  narrow ? "text-xs" : "text-sm",
+                )}
+              >
+                {text}
+              </text>
+            ))}
+            {SPEED_EDGES.map((edge, i) => {
+              const middle = left + col * (i + 0.5);
+              return (
+                <g key={edge}>
+                  {series.map((q, k) => {
+                    const v = q.values[i];
+                    const x0 = k === 0 ? middle - barW - 1 : middle + 1;
+                    return (
+                      <g key={q.name}>
+                        {v > 0 && (
+                          <path
+                            d={barPath(x0, y(v), barW, bottom - y(v))}
+                            className={q.fill}
+                          >
+                            <title>{`${q.name} · ${label(i)} m/s: ${proNumber(v, locale, 1)}%`}</title>
+                          </path>
+                        )}
+                        <text
+                          x={
+                            k === 0
+                              ? middle - Math.max(barW / 2, 12) - 1
+                              : middle + Math.max(barW / 2, 12) + 1
+                          }
+                          y={y(v) - 6}
+                          textAnchor="middle"
+                          className="fill-foreground text-[11px] font-medium tabular-nums sm:text-xs"
+                        >
+                          {pct(v, locale)}
+                        </text>
+                      </g>
+                    );
+                  })}
+                  <text
+                    x={middle}
+                    y={height - 6}
+                    textAnchor="middle"
+                    className={cn(AXIS, narrow && "text-[11px]")}
+                  >
+                    {label(i)}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        )}
+      </div>
+      <p className="mt-3 text-sm text-muted-foreground">{s.note(a.side)}</p>
+    </section>
+  );
+}
+
+const NEEDLE_PILL =
+  "pointer-events-none absolute -translate-x-1/2 rounded-full bg-foreground px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-background tabular-nums";
+
+function SequenceChart({
+  shown,
+  color,
+  label,
+  locale,
+}: {
+  shown: NonNullable<SuspensionAnalysis["shown"]>;
+  color: string;
+  label: string;
+  locale: Locale;
+}) {
+  const [ref, width] = useWidth();
+  // The needle's moment: it follows the pointer, and stays where a finger
+  // left it.
+  const [needleMs, setNeedleMs] = useState<number | null>(null);
+  const height = width < 480 ? 250 : 300;
+  const left = 36;
+  const top = 22;
+  const bottom = height - 26;
+  const ticks = ticksTo(Math.max(...shown.line.map((p) => p.mm)), 3);
+  const { fromMs, toMs } = shown;
+  const x = (ms: number) =>
+    left + ((ms - fromMs) / (toMs - fromMs)) * (width - left - 4);
+  const y = (mm: number) =>
+    bottom - (mm / ticks[ticks.length - 1]) * (bottom - top);
+  const line = shown.line
+    .map((p) => `${x(p.ms).toFixed(1)},${y(p.mm).toFixed(1)}`)
+    .join("L");
+  // Whole fifths of a second, so the labels do not repeat.
+  const every = toMs - fromMs > 900 || width < 480 ? 200 : 100;
+  const first = Math.ceil(fromMs / every) * every;
+  const times = Array.from(
+    { length: Math.floor((toMs - first) / every) + 1 },
+    (_, i) => first + i * every,
+  ).filter((ms) => x(ms) > left + 24 && x(ms) < width - 24);
+  // The three deepest peaks carry a number, and every valley: the valleys
+  // are what the card is about.
+  const top3 = [...shown.peaks].sort((a, b) => b.mm - a.mm).slice(0, 3);
+  const num = (v: number) => proNumber(v, locale, 0);
+  const needle =
+    needleMs == null
+      ? null
+      : shown.line.reduce((best, p) =>
+          Math.abs(p.ms - needleMs) < Math.abs(best.ms - needleMs) ? p : best,
+        );
+  const point = (e: PointerEvent<HTMLDivElement>) => {
+    const px = e.clientX - e.currentTarget.getBoundingClientRect().left;
+    const f = (px - left) / (width - left - 4);
+    setNeedleMs(fromMs + Math.min(1, Math.max(0, f)) * (toMs - fromMs));
+  };
+  // The pills stay inside the card at both ends of the needle's way.
+  const pillX = (ms: number) => Math.min(width - 32, Math.max(32, x(ms)));
+  return (
+    <div
+      ref={ref}
+      className="relative mt-4 cursor-crosshair touch-pan-y select-none"
+      onPointerDown={point}
+      onPointerMove={point}
+      onPointerLeave={(e) => {
+        if (e.pointerType === "mouse") setNeedleMs(null);
+      }}
+    >
+      {width > 0 && (
+        <svg
+          width={width}
+          height={height}
+          role="img"
+          aria-label={label}
+          className="block overflow-visible"
+        >
+          <Rules
+            ticks={ticks}
+            y={y}
+            left={left}
+            right={width}
+            text={(v) => tickText(v, locale)}
+          />
+          <path
+            d={`M${line}L${x(toMs)},${bottom}L${x(fromMs)},${bottom}Z`}
+            fill={color}
+            fillOpacity={0.1}
+          />
+          <path
+            d={`M${line}`}
+            fill="none"
+            stroke={color}
+            strokeWidth={2}
+            strokeLinejoin="round"
+          />
+          {[
+            ...top3.map((p) => ({ ...p, peak: true })),
+            ...shown.valleys.map((p) => ({ ...p, peak: false })),
+          ].map((p) => (
+            <g key={p.ms}>
+              <circle
+                cx={x(p.ms)}
+                cy={y(p.mm)}
+                r={4.5}
+                fill={p.peak ? undefined : color}
+                strokeWidth={2}
+                className={cn("stroke-card", p.peak && "fill-foreground")}
+              />
+              <text
+                x={x(p.ms)}
+                y={
+                  p.peak
+                    ? y(p.mm) - 11
+                    : // No room under a valley at the floor: beside it.
+                      Math.min(y(p.mm) + 19, bottom - 4)
+                }
+                dx={!p.peak && y(p.mm) + 19 > bottom - 1 ? 14 : 0}
+                textAnchor="middle"
+                className="fill-foreground text-sm font-semibold tabular-nums"
+              >
+                {num(p.mm)}
+              </text>
+            </g>
+          ))}
+          {times.map((ms) => (
+            <text
+              key={ms}
+              x={x(ms)}
+              y={height - 6}
+              textAnchor="middle"
+              className={AXIS}
+            >
+              {clock(ms, locale)}
+            </text>
+          ))}
+          {needle && (
+            <g className="pointer-events-none">
+              <line
+                x1={x(needle.ms)}
+                x2={x(needle.ms)}
+                y1={8}
+                y2={bottom}
+                className="stroke-foreground"
+              />
+              <circle
+                cx={x(needle.ms)}
+                cy={y(needle.mm)}
+                r={5}
+                fill={color}
+                strokeWidth={2}
+                className="stroke-foreground"
+              />
+            </g>
+          )}
+        </svg>
+      )}
+      {width > 0 && needle && (
+        // Over and under the plot, clear of the numbers on the line.
+        <>
+          <span
+            className={cn(NEEDLE_PILL, "-top-3.5")}
+            style={{ left: pillX(needle.ms) }}
+          >
+            {num(needle.mm)} mm
+          </span>
+          <span
+            className={cn(NEEDLE_PILL, "bottom-0")}
+            style={{ left: pillX(needle.ms) }}
+          >
+            {formatSessionTime(needle.ms, true)}
+          </span>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Sequence({
+  a,
+  t,
+  locale,
+}: {
+  a: SuspensionAnalysis;
+  t: Dict;
+  locale: Locale;
+}) {
+  const s = t.sequence;
+  const { shown, sequences } = a;
+  const num = (v: number) => proNumber(v, locale, 0);
+  if (!shown || !sequences)
+    return (
+      <section className={CARD}>
+        <CardHead title={s.title} subtitle={s.empty} />
+      </section>
+    );
+  const { climb } = shown;
+  const tiles = [
+    [s.recovery, pct(sequences.recoveryPct, locale), s.recoveryNote],
+    [s.time, `${num(sequences.recoveryMs)} ms`, s.timeNote],
+    [
+      s.residual,
+      `${num(sequences.residualMm)} mm`,
+      a.travelMm != null
+        ? s.residualNote(pct((sequences.residualMm * 100) / a.travelMm, locale))
+        : s.residualNoteNoTravel,
+    ],
+    [s.packing, s.packingOf(sequences.packing, sequences.count), s.packingNote],
+  ];
+  const subtitle = s.subtitle(
+    a.side,
+    clock(shown.fromMs, locale),
+    clock(shown.toMs, locale),
+  );
+  return (
+    <section className={cn(CARD, "@container")}>
+      <CardHead title={s.title} subtitle={subtitle} />
+      <SequenceChart
+        shown={shown}
+        color={SIDE_COLOR[a.side]}
+        label={subtitle}
+        locale={locale}
+      />
+      <p className="mt-3 text-sm font-medium">
+        {climb
+          ? s.climb(
+              num(climb.fromMm),
+              num(climb.toMm),
+              climb.endMm < climb.toMm - 3 ? num(climb.endMm) : null,
+            )
+          : s.flat}
+      </p>
+      <p className="mt-3.5 mb-2.5 text-sm font-semibold">
+        {s.whole} · {s.counts(sequences.count, sequences.recoveries)}
+      </p>
+      <div className="grid grid-cols-2 gap-2 @min-[820px]:grid-cols-4 @min-[820px]:gap-3">
+        {tiles.map(([label, value, note]) => (
+          <div key={label} className="rounded-[12px] bg-muted px-3 py-2.5">
+            <p className="text-[13px] text-muted-foreground">{label}</p>
+            <p className="font-display text-xl leading-snug font-semibold tabular-nums">
+              {value}
+            </p>
+            <p className="text-xs text-muted-foreground">{note}</p>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function Largest({
+  a,
+  t,
+  locale,
+  onOpen,
+}: {
+  a: SuspensionAnalysis;
+  t: Dict;
+  locale: Locale;
+  onOpen: (ms: number) => void;
+}) {
+  const scale = a.travelMm ?? a.maxMm;
+  return (
+    <section className={CARD}>
+      <CardHead title={t.largest.title} subtitle={t.largest.subtitle} />
+      <ul className="mt-4 flex flex-1 flex-col">
+        {a.largest.map((row) => {
+          const time = clock(row.atMs, locale);
+          return (
+            <li
+              key={row.atMs}
+              className="flex min-h-12 flex-1 border-t border-border"
+            >
+              <button
+                type="button"
+                aria-label={t.largest.open(time)}
+                onClick={() => onOpen(row.atMs)}
+                className="flex w-full cursor-pointer items-center gap-3 text-left tabular-nums transition-colors hover:bg-muted/60 sm:gap-4"
+              >
+                <span className="w-[64px] shrink-0 font-semibold">{time}</span>
+                <Bar
+                  share={(row.mm * 100) / scale}
+                  className="min-w-8 flex-1"
+                />
+                <span className="w-[62px] shrink-0 text-right font-semibold">
+                  {proNumber(row.mm, locale, 0)} mm
+                </span>
+                <span className="w-[56px] shrink-0 text-right text-sm text-muted-foreground">
+                  {proNumber(row.mps, locale, 1)} m/s
+                </span>
+                <ChevronRight
+                  aria-hidden
+                  className="size-4 shrink-0 text-muted-foreground"
+                />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+// ---- "Quadro e garfo" ----
+
+interface ScatterPoint {
+  atMs: number;
+  x: number;
+  y: number;
+  attention?: boolean;
+}
+
+function Scatter({
+  title,
+  relation,
+  xLabel,
+  yLabel,
+  points,
+  from = 0,
+  xMax,
+  yMax,
+  zone,
+  notes = [],
+  levels = [],
+  note,
+  locale,
+}: {
+  title: string;
+  relation: string;
+  xLabel: string;
+  yLabel: string;
+  points: ScatterPoint[];
+  /** Where the horizontal axis starts. */
+  from?: number;
+  xMax?: number;
+  yMax?: number;
+  /** The lime ground of the cases worth a look, in the data's units; an
+   * open edge runs to the plot's. */
+  zone?: { x0?: number; x1?: number; y1?: number };
+  /** Words inside the plot: at a corner. */
+  notes?: { text: string; at: "tl" | "tr" | "bl" | "br" }[];
+  /** A median across part of the plot. */
+  levels?: { x0?: number; x1?: number; y: number; text: string }[];
+  note: string;
+  locale: Locale;
+}) {
+  const [ref, width] = useWidth();
+  const height = 230;
+  const left = 36;
+  const top = 8;
+  const bottom = height - 38;
+  const yTicks = ticksTo(yMax ?? Math.max(...points.map((p) => p.y), 0));
+  const xTicks = ticksTo(
+    (xMax ?? Math.max(...points.map((p) => p.x), 0)) - from,
+  ).map((v) => v + from);
+  const xEnd = xTicks[xTicks.length - 1];
+  const yEnd = yTicks[yTicks.length - 1];
+  const right = width - 4;
+  const x = (v: number) => left + ((v - from) / (xEnd - from)) * (right - left);
+  const y = (v: number) => bottom - (v / yEnd) * (bottom - top);
+  const num = (v: number) => proNumber(v, locale, 2);
+  return (
+    <div className="min-w-0">
+      <h3 className="text-base leading-tight font-semibold">{title}</h3>
+      <Pill className="mt-1.5 py-0.5 text-xs font-semibold">{relation}</Pill>
+      <p className="mt-2.5 mb-1 text-xs text-muted-foreground">{yLabel}</p>
+      <div ref={ref}>
+        {width > 0 && (
+          <svg
+            width={width}
+            height={height}
+            role="img"
+            aria-label={`${title}: ${note}`}
+            className="block overflow-visible"
+          >
+            {zone && (
+              <rect
+                x={x(zone.x0 ?? from)}
+                y={y(zone.y1 ?? yEnd)}
+                width={Math.max(0, x(zone.x1 ?? xEnd) - x(zone.x0 ?? from))}
+                height={bottom - y(zone.y1 ?? yEnd)}
+                className="fill-primary/25 dark:fill-primary/12"
+              />
+            )}
+            <Rules
+              ticks={yTicks}
+              y={y}
+              left={left}
+              right={right}
+              text={(v) => tickText(v, locale)}
+            />
+            {points.map((p, i) => (
+              <circle
+                key={i}
+                cx={x(p.x)}
+                cy={y(p.y)}
+                r={4}
+                className={
+                  p.attention
+                    ? "fill-primary stroke-foreground dark:stroke-background"
+                    : "fill-foreground/35"
+                }
+              >
+                <title>{`${clock(p.atMs, locale)} · ${xLabel}: ${num(p.x)} · ${yLabel}: ${num(p.y)}`}</title>
+              </circle>
+            ))}
+            {levels.map((l) => (
+              <g key={l.text + l.y}>
+                <line
+                  x1={x(l.x0 ?? from)}
+                  x2={x(l.x1 ?? xEnd)}
+                  y1={y(l.y)}
+                  y2={y(l.y)}
+                  strokeWidth={2}
+                  strokeDasharray="4 4"
+                  className="stroke-foreground"
+                />
+                <text
+                  x={x(l.x1 ?? xEnd) - 4}
+                  y={y(l.y) - 6}
+                  textAnchor="end"
+                  strokeWidth={3}
+                  paintOrder="stroke"
+                  className="fill-foreground stroke-card text-[13px] font-semibold"
+                >
+                  {l.text}
+                </text>
+              </g>
+            ))}
+            {notes.map((n) => (
+              <text
+                key={n.text}
+                x={n.at.endsWith("l") ? left + 6 : right - 6}
+                y={
+                  n.at.startsWith("t")
+                    ? top + 16
+                    : zone?.y1 != null
+                      ? Math.min(bottom - 6, y(zone.y1) - 5)
+                      : bottom - 7
+                }
+                textAnchor={n.at.endsWith("l") ? "start" : "end"}
+                strokeWidth={3}
+                paintOrder="stroke"
+                className="fill-foreground stroke-card text-xs font-semibold"
+              >
+                {n.text}
+              </text>
+            ))}
+            {xTicks.map((v) => (
+              <text
+                key={v}
+                x={x(v)}
+                y={bottom + 15}
+                textAnchor="middle"
+                className={AXIS}
+              >
+                {tickText(v, locale)}
+              </text>
+            ))}
+            <text
+              x={(left + right) / 2}
+              y={height - 4}
+              textAnchor="middle"
+              className="fill-muted-foreground text-xs"
+            >
+              {xLabel}
+            </text>
+          </svg>
+        )}
+      </div>
+      <p className="mt-2.5 text-sm font-medium">{note}</p>
+    </div>
+  );
+}
+
+/** The top of a scale: the largest value, or the 97th percentile and a bit
+ * when the largest stands far over it; never under `least`, which keeps the
+ * lime zone in the picture. */
+function scaleTop(values: number[], least: number): number {
+  if (values.length === 0) return least;
+  const sorted = [...values].sort((a, b) => a - b);
+  const most = sorted[sorted.length - 1];
+  const usual = sorted[Math.floor(0.97 * (sorted.length - 1))] * 1.15;
+  return Math.max(least, most > usual * 1.4 ? usual : most);
+}
+
+type FrameChart = "impacts" | "chatter" | "harshness" | "recovery";
+
+function Frame({
+  a,
+  t,
+  locale,
+}: {
+  a: SuspensionAnalysis;
+  t: Dict;
+  locale: Locale;
+}) {
+  const [picked, setPicked] = useState<FrameChart>("impacts");
+  const f = t.frame;
+  const relation = (r: number | null) =>
+    r == null
+      ? f.noRelation
+      : f.relation(strengthOf(r), proNumber(r, locale, 2).replace("-", "−"));
+  const { impacts, chatter, harshness, rhythm } = a;
+  // A second or two far over the rest would press the others into a corner:
+  // the scale stops short of them, and the note says how many it left out.
+  const chatterX = scaleTop(
+    chatter.points.map((p) => p.chatterG),
+    HIGH_CHATTER_G + 0.1,
+  );
+  const chatterY = scaleTop(
+    chatter.points.map((p) => p.mps),
+    chatter.motionLimitMps * 2,
+  );
+  const inScale = chatter.points.filter(
+    (p) => p.chatterG <= chatterX && p.mps <= chatterY,
+  );
+  const charts: [FrameChart, ReactNode][] = [
+    [
+      "impacts",
+      <Scatter
+        key="impacts"
+        title={f.impacts.title}
+        relation={relation(impacts.r)}
+        xLabel={f.impacts.x}
+        yLabel={f.impacts.y}
+        points={impacts.points.map((p) => ({
+          atMs: p.atMs,
+          x: p.g,
+          y: p.mm,
+          attention: p.mm < impacts.stillLimitMm,
+        }))}
+        zone={{ y1: impacts.stillLimitMm }}
+        notes={[
+          { text: f.impacts.moved(a.side), at: "tr" },
+          { text: f.impacts.still(a.side), at: "br" },
+        ]}
+        note={f.impacts.note(
+          a.side,
+          impacts.still,
+          impacts.points.length,
+          proNumber(impacts.stillLimitMm, locale),
+        )}
+        locale={locale}
+      />,
+    ],
+    [
+      "chatter",
+      <Scatter
+        key="chatter"
+        title={f.chatter.title(a.side)}
+        relation={relation(chatter.r)}
+        xLabel={f.chatter.x}
+        yLabel={f.chatter.y}
+        points={inScale.map((p) => ({
+          atMs: p.atMs,
+          x: p.chatterG,
+          y: p.mps,
+          attention:
+            p.chatterG >= HIGH_CHATTER_G && p.mps < chatter.motionLimitMps,
+        }))}
+        zone={{ x0: HIGH_CHATTER_G, y1: chatter.motionLimitMps }}
+        notes={[
+          { text: f.chatter.moved(a.side), at: "tl" },
+          { text: f.chatter.still, at: "br" },
+        ]}
+        xMax={chatterX}
+        yMax={chatterY}
+        note={
+          f.chatter.note(a.side, chatter.still) +
+          f.chatter.outside(chatter.points.length - inScale.length)
+        }
+        locale={locale}
+      />,
+    ],
+    [
+      "harshness",
+      <Scatter
+        key="harshness"
+        title={f.harshness.title}
+        relation={relation(harshness.r)}
+        xLabel={f.harshness.x}
+        yLabel={f.harshness.y}
+        from={
+          harshness.points.length
+            ? Math.floor(Math.min(...harshness.points.map((p) => p.ratio)))
+            : 0
+        }
+        points={harshness.points.map((p) => ({
+          atMs: p.atMs,
+          x: p.ratio,
+          y: Math.max(0, p.mps),
+        }))}
+        notes={[
+          { text: f.harshness.fast, at: "tr" },
+          { text: f.harshness.slow, at: "br" },
+        ]}
+        note={
+          harshness.r != null && strengthOf(harshness.r) !== "weak"
+            ? f.harshness.clear(a.side)
+            : f.harshness.weak(a.side)
+        }
+        locale={locale}
+      />,
+    ],
+    [
+      "recovery",
+      <Scatter
+        key="recovery"
+        title={f.recovery.title}
+        relation={relation(rhythm.r)}
+        xLabel={f.recovery.x}
+        yLabel={f.recovery.y}
+        yMax={100}
+        xMax={Math.max(8, ...rhythm.points.map((p) => p.perSecond))}
+        points={rhythm.points.map((p) => ({
+          atMs: p.atMs,
+          x: p.perSecond,
+          y: p.pct,
+          attention: p.perSecond >= FAST_HITS_PER_S,
+        }))}
+        zone={{ x0: FAST_HITS_PER_S }}
+        notes={[
+          { text: f.recovery.slow, at: "bl" },
+          { text: f.recovery.fast, at: "br" },
+        ]}
+        levels={[
+          ...(rhythm.slowPct != null
+            ? [
+                {
+                  x1: FAST_HITS_PER_S,
+                  y: rhythm.slowPct,
+                  text: pct(rhythm.slowPct, locale),
+                },
+              ]
+            : []),
+          ...(rhythm.fastPct != null
+            ? [
+                {
+                  x0: FAST_HITS_PER_S,
+                  y: rhythm.fastPct,
+                  text: pct(rhythm.fastPct, locale),
+                },
+              ]
+            : []),
+        ]}
+        note={
+          rhythm.slowPct != null && rhythm.fastPct != null
+            ? f.recovery.note(
+                pct(rhythm.slowPct, locale),
+                pct(rhythm.fastPct, locale),
+                rhythm.fast,
+              )
+            : f.recovery.few
+        }
+        locale={locale}
+      />,
+    ],
+  ];
+  return (
+    <section className={cn(CARD, "@container")}>
+      <CardHead
+        title={f.title(a.side)}
+        subtitle={f.subtitle(a.side)}
+        trailing={
+          <span className="flex items-center gap-2 pt-1 text-sm font-medium">
+            <span
+              aria-hidden
+              className="size-2.5 rounded-full border border-foreground bg-primary"
+            />
+            {f.attention}
+          </span>
+        }
+      />
+      <Picker
+        label={f.pick}
+        className="mt-4 @min-[640px]:hidden"
+        options={charts.map(([id]) => ({ id, label: f.tabs[id] }))}
+        value={picked}
+        onChange={setPicked}
+      />
+      <div className="mt-5 grid gap-x-7 gap-y-8 @min-[640px]:grid-cols-2 @min-[1200px]:grid-cols-4">
+        {charts.map(([id, chart]) => (
+          <div
+            key={id}
+            className={cn("min-w-0", id !== picked && "@max-[639px]:hidden")}
+          >
+            {chart}
+          </div>
+        ))}
+      </div>
+      <p className="mt-5 text-[13px] text-muted-foreground">
+        {f.foot(a.speedControlled)}
+      </p>
+    </section>
+  );
+}
+
+// ---- "Setup e sugestões" ----
+
+/** The knobs this damper really has, in the form's order. */
+function knobsOf(damper: ImuDamperSetup): SuspensionKnob[] {
+  return [
+    ...(damperSpring(damper) === "air" ? (["pressurePsi"] as const) : []),
+    ...(circuitMode(damper, "compression") === "simple"
+      ? (["compression"] as const)
+      : (["compressionLow", "compressionHigh"] as const)),
+    ...(circuitMode(damper, "rebound") === "simple"
+      ? (["rebound"] as const)
+      : (["reboundLow", "reboundHigh"] as const)),
+  ];
+}
+
+type SetupColumn = "comfortable" | "current" | "aggressive";
+
+function PlanCard({
+  a,
+  plan,
+  comfortable,
+  damper,
+  onSave,
+  t,
+  locale,
+}: {
+  a: SuspensionAnalysis;
+  plan: SetupPlan | null;
+  comfortable: boolean;
+  damper: ImuDamperSetup | undefined;
+  /** Absent without a bike to save to. */
+  onSave?: (change: KnobChange) => void;
+  t: Dict;
+  locale: Locale;
+}) {
+  const s = t.setup;
+  const value = (knob: SuspensionKnob, n: number) =>
+    t.value(knob, proNumber(n, locale));
+  const sag = plan && sagAfter(damper, plan.first);
+  const pressure = plan?.first.knob === "pressurePsi";
+  const used = a.usedPct != null ? pct(a.usedPct, locale) : null;
+  return (
+    <section className="flex h-full min-w-0 flex-col rounded-[18px] border border-border p-4 sm:p-6">
+      <h3 className="text-lg leading-tight font-semibold">
+        {comfortable ? s.comfortable : s.aggressive}
+      </h3>
+      <p className="mt-0.5 text-sm text-muted-foreground">
+        {comfortable ? s.comfortableNote : s.aggressiveNote}
+      </p>
+      {plan ? (
+        <>
+          <div className="mt-4 rounded-[14px] bg-muted px-3.5 py-3">
+            <p className="text-[13px] font-semibold text-muted-foreground">
+              {s.first}
+            </p>
+            <div className="mt-0.5 flex flex-wrap items-center justify-between gap-x-3">
+              <p className="text-[17px] font-semibold">
+                {t.knobs[plan.first.knob]}
+              </p>
+              <Change change={plan.first} className="text-xl" />
+            </div>
+            <p className="mt-1 text-[13px] text-muted-foreground">
+              {s.was(value(plan.first.knob, plan.first.from))}
+              {sag
+                ? s.sagBecomes(
+                    proNumber(sag.mm, locale, 1),
+                    sag.pct != null ? pct(sag.pct, locale) : null,
+                  )
+                : !comfortable && damper?.pressurePsi != null && !pressure
+                  ? s.pressureStays(value("pressurePsi", damper.pressurePsi))
+                  : ""}
+            </p>
+          </div>
+          {plan.optional.length > 0 && (
+            <>
+              <p className="mt-4 mb-1 text-[13px] font-semibold text-muted-foreground">
+                {s.optional}
+              </p>
+              <ul>
+                {plan.optional.map((o) => (
+                  <li
+                    key={o.change.knob}
+                    className="flex items-center justify-between gap-3 border-t border-border py-1.5"
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium">
+                        {t.knobs[o.change.knob]}
+                      </span>
+                      <span className="block text-xs text-muted-foreground">
+                        {s.when[o.when]}
+                      </span>
+                    </span>
+                    <Change change={o.change} quiet className="text-sm" />
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <p className="mt-4 text-sm font-semibold">{s.why}</p>
+          <p className="mt-0.5 mb-5 text-sm text-muted-foreground">
+            {comfortable
+              ? s.whyComfortable(
+                  a.side,
+                  pressure && a.travelMm != null
+                    ? proNumber(a.travelMm - a.maxMm, locale, 0)
+                    : null,
+                  barelyMoves(a),
+                )
+              : s.whyAggressive(used, pressure)}
+          </p>
+          {onSave && (
+            <button
+              type="button"
+              onClick={() => onSave(plan.first)}
+              className="mt-auto h-11 cursor-pointer rounded-[14px] border border-border px-4 text-[15px] font-semibold transition-colors hover:bg-muted"
+            >
+              {s.save}
+            </button>
+          )}
+        </>
+      ) : (
+        <p className="mt-4 text-sm text-muted-foreground">{s.none}</p>
+      )}
+    </section>
+  );
+}
+
+function SetupCard({
+  a,
+  setup,
+  missing,
+  t,
+  locale,
+}: {
+  a: SuspensionAnalysis;
+  setup: SuspensionSetup;
+  /** The end the session did not record. */
+  missing: SuspensionSide | null;
+  t: Dict;
+  locale: Locale;
+}) {
+  const s = t.setup;
+  const damper = setup.values[a.side];
+  const [column, setColumn] = useState<SetupColumn>("comfortable");
+  const [saving, setSaving] = useState<{
+    change: KnobChange;
+    comfortable: boolean;
+  } | null>(null);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(
+    null,
+  );
+  const plans = setupPlans(a, damper);
+  const value = (knob: SuspensionKnob, n: number) =>
+    t.value(knob, proNumber(n, locale));
+  const sag = sagPercent(damper);
+  const rows: [string, string][] = damper
+    ? knobsOf(damper).flatMap((knob) => {
+        const v = damper[knob];
+        return v != null
+          ? [[t.knobs[knob], value(knob, v)] as [string, string]]
+          : [];
+      })
+    : [];
+  if (damper?.sagMm != null)
+    rows.splice(damper.pressurePsi != null ? 1 : 0, 0, [
+      s.sag,
+      `${proNumber(damper.sagMm, locale)} mm${sag != null ? ` (${pct(sag, locale)})` : ""}`,
+    ]);
+  const ask = (comfortable: boolean) => (change: KnobChange) => {
+    setSaving({ change, comfortable });
+    setResult(null);
+    setOpen(true);
+  };
+  async function save() {
+    if (!saving || !setup.bikeId || busy) return;
+    setBusy(true);
+    setResult(null);
+    try {
+      const saved = await createImuBikeSetup({
+        bikeId: setup.bikeId,
+        values: setupWithChange(setup.values, a.side, saving.change),
+        name: s.name(a.side, saving.comfortable),
+      });
+      if (saved.status === "ok") {
+        setResult({ ok: true, text: s.saved });
+        setOpen(false);
+      } else setResult({ ok: false, text: saved.message });
+    } catch {
+      setResult({ ok: false, text: s.failed });
+    }
+    setBusy(false);
+  }
+  const plan = (comfortable: boolean) => (
+    <PlanCard
+      a={a}
+      plan={comfortable ? plans.comfortable : plans.aggressive}
+      comfortable={comfortable}
+      damper={damper}
+      onSave={setup.bikeId ? ask(comfortable) : undefined}
+      t={t}
+      locale={locale}
+    />
+  );
+  const columns: [SetupColumn, ReactNode][] = [
+    ["comfortable", plan(true)],
+    [
+      "current",
+      <section
+        key="current"
+        className="flex h-full min-w-0 flex-col rounded-[18px] bg-muted p-4 sm:p-6"
+      >
+        <h3 className="text-lg leading-tight font-semibold">{s.current}</h3>
+        {setup.label && (
+          <p className="mt-0.5 text-sm text-muted-foreground">{setup.label}</p>
+        )}
+        <dl className="mt-4">
+          {rows.map(([label, v]) => (
+            <div
+              key={label}
+              className="flex justify-between gap-3 border-t border-border py-2"
+            >
+              <dt className="text-sm text-muted-foreground">{label}</dt>
+              <dd className="text-[15px] font-semibold tabular-nums">{v}</dd>
+            </div>
+          ))}
+        </dl>
+        {a.usedPct != null && (
+          <>
+            <p className="mt-2 text-sm font-semibold">{s.seen}</p>
+            <p className="mt-0.5 text-sm text-muted-foreground">
+              {s.seenUsed(
+                pct(a.usedPct, locale),
+                a.usedPct >= NEAR_FULL_TRAVEL_PCT,
+              )}
+              {a.sequences &&
+                s.seenPacking(a.sequences.packing, a.sequences.count)}
+            </p>
+          </>
+        )}
+      </section>,
+    ],
+    ["aggressive", plan(false)],
+  ];
+  const invalid = a.zero.state === "invalid";
+  return (
+    <section className={cn(CARD, "@container")}>
+      <CardHead
+        title={s.title}
+        subtitle={s.subtitle(a.side, missing)}
+        trailing={
+          <div className="flex flex-wrap items-center gap-3">
+            {!invalid && rows.length > 0 && (
+              <Pill className={WARN_PILL}>
+                {s.confidence}
+                {a.zero.state === "corrected" && ` · ${s.zero}`}
+              </Pill>
+            )}
+            <div>{setup.open}</div>
+          </div>
+        }
+      />
+      {invalid || rows.length === 0 ? (
+        <p className="mt-5 rounded-[14px] bg-muted px-4 py-3.5 text-sm">
+          {invalid ? s.invalid : s.empty}
+        </p>
+      ) : (
+        <>
+          <Picker
+            label={s.pick}
+            className="mt-4 @min-[820px]:hidden"
+            options={columns.map(([id]) => ({ id, label: s.tabs[id] }))}
+            value={column}
+            onChange={setColumn}
+          />
+          <div className="mt-4 grid gap-4 @min-[820px]:mt-6 @min-[820px]:grid-cols-3">
+            {columns.map(([id, node]) => (
+              <div
+                key={id}
+                className={cn(
+                  "min-w-0",
+                  id !== column && "@max-[819px]:hidden",
+                )}
+              >
+                {node}
+              </div>
+            ))}
+          </div>
+          {result?.ok && (
+            <p role="status" className="mt-4 text-sm font-semibold">
+              {result.text}
+            </p>
+          )}
+          <p className="mt-5 text-sm text-muted-foreground">{s.foot}</p>
+        </>
+      )}
+      <AlertDialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{s.saveTitle}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {saving &&
+                s.saveBody(
+                  `${t.knobs[saving.change.knob]}, ${value(saving.change.knob, saving.change.from)} → ${value(saving.change.knob, saving.change.to)}`,
+                )}
+              {saving?.change.knob === "pressurePsi" &&
+                damper?.sagMm != null &&
+                s.saveSag}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {result && !result.ok && (
+            <p role="alert" className="text-sm text-destructive">
+              {result.text}
+            </p>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>{s.cancel}</AlertDialogCancel>
+            <AlertDialogAction disabled={busy} onClick={save}>
+              {busy ? s.saving : s.saveConfirm}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </section>
+  );
+}
+
+// ---- The tab ----
+
+export function SuspensionTab({
+  data,
+  setup,
+  onOpenRaw,
+  children,
+}: {
+  data: ImuSessionData;
+  setup: SuspensionSetup;
+  /** Opens the RAW tab at an instant, on this end's trace. */
+  onOpenRaw: (ms: number, side: SuspensionSide) => void;
+  /** Lays the cards out, on the page's own editable rows. */
+  children: (cards: SuspensionCards) => ReactNode;
+}) {
+  const t = useProDict().suspension;
+  const locale = useProLocale();
+  const recorded = data.suspension;
+  const [picked, setPicked] = useState<SuspensionSide | null>(null);
+  const side: SuspensionSide = picked ?? (recorded?.fork ? "fork" : "shock");
+  const hint = useId();
+  const travelMm = setup.values[side]?.travelMm ?? null;
+  const sagMm = setup.values[side]?.sagMm ?? null;
+  const result = useMemo(() => {
+    const trace = data.suspension?.[side];
+    return trace
+      ? analyseSuspension({
+          side,
+          trace,
+          travelMm,
+          sagMm,
+          channels: data.channels,
+          gps: data.gps,
+          assumed: side === "shock" ? SHOCK_ASSUMED_SCALE : undefined,
+        })
+      : null;
+  }, [data, side, travelMm, sagMm]);
+  if (!recorded || !result) return null;
+  const missing = SIDES.find((s) => !recorded[s]) ?? null;
+  const damper = setup.values[side];
+  const common = { t, locale };
+  return (
+    <div className="flex flex-col gap-[18px] sm:gap-6">
+      <div
+        role="group"
+        aria-label={t.pickSide}
+        className={cn(
+          "flex w-fit max-w-full rounded-full bg-card p-1",
+          DARK_CARD_HAIRLINE,
+        )}
+      >
+        {SIDES.map((s) => {
+          const has = recorded[s] != null;
+          const on = s === side;
+          return (
+            <button
+              key={s}
+              type="button"
+              aria-pressed={on}
+              disabled={!has}
+              onClick={() => setPicked(s)}
+              className={cn(
+                "flex h-9 min-w-0 items-center gap-2 rounded-full px-4 text-[15px] font-medium transition-colors",
+                on
+                  ? "bg-foreground text-background"
+                  : "text-muted-foreground enabled:cursor-pointer enabled:hover:text-foreground",
+              )}
+            >
+              <span
+                aria-hidden
+                className="size-2 shrink-0 rounded-full"
+                style={{ backgroundColor: SIDE_COLOR[s] }}
+              />
+              <span className="truncate">
+                {t.sides[s]}
+                {!has && ` · ${t.notRecorded}`}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {result.status === "none" ? (
+        <section className={CARD} aria-describedby={hint}>
+          <h2 className="font-display text-xl font-semibold">
+            {t.none.title(side)}
+          </h2>
+          <p
+            id={hint}
+            className="mt-1 max-w-prose text-sm text-muted-foreground"
+          >
+            {t.none.reasons[result.reason]}
+          </p>
+        </section>
+      ) : (
+        children({
+          kpis: <Kpis a={result.analysis} damper={damper} {...common} />,
+          behaviour: (
+            <Behaviour a={result.analysis} damper={damper} {...common} />
+          ),
+          details: (
+            <h2 className="pt-2 font-display text-xl font-semibold">
+              {t.details}
+            </h2>
+          ),
+          zones: <Zones a={result.analysis} sagMm={sagMm} {...common} />,
+          speeds: <Speeds a={result.analysis} {...common} />,
+          sequence: <Sequence a={result.analysis} {...common} />,
+          largest: (
+            <Largest
+              a={result.analysis}
+              onOpen={(ms) => onOpenRaw(ms, side)}
+              {...common}
+            />
+          ),
+          frame: <Frame a={result.analysis} {...common} />,
+          setup: (
+            <SetupCard
+              // Another end is another set of plans: no save left half asked.
+              key={side}
+              a={result.analysis}
+              setup={setup}
+              missing={missing}
+              {...common}
+            />
+          ),
+        })
+      )}
+    </div>
+  );
+}

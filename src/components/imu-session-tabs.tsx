@@ -717,6 +717,7 @@ export function StackedTelemetry({
         {drawn.map(({ lane, min, max, mean }) => (
           <div
             key={lane.id}
+            data-lane={lane.id}
             style={laneStyle(lane.id)}
             className="flex h-[150px] flex-col justify-center gap-3 overflow-hidden border-t border-border pl-5 sm:h-[285px] sm:pl-8 min-[100rem]:pl-10"
           >

@@ -1,0 +1,645 @@
+import type {
+  SuspensionAnalysisResult,
+  SuspensionSide,
+  Strength,
+} from "@/lib/imu/suspension-analysis";
+import type { OptionalWhen, SuspensionKnob } from "@/lib/imu/suspension-advice";
+
+type NoneReason = Extract<
+  SuspensionAnalysisResult,
+  { status: "none" }
+>["reason"];
+
+/** The session's Suspensão tab (2026-12-24). The end's name is a parameter
+ * wherever a sentence speaks of it: the same card reads a fork or a shock. */
+const en = {
+  sides: { fork: "Fork", shock: "Shock" } as Record<SuspensionSide, string>,
+  pickSide: "Fork or shock",
+  notRecorded: "not recorded",
+  none: {
+    title: (s: SuspensionSide): string =>
+      s === "fork" ? "The fork cannot be read" : "The shock cannot be read",
+    reasons: {
+      "no-signal":
+        "The sensor sat on one end of its range for the whole session. Check the cable and how the rod is attached.",
+      infrared:
+        "This session was recorded with the infrared sensor, which is not calibrated in millimetres of travel yet.",
+      "no-scale": "The file does not say how long the sensor is.",
+      "no-calibration":
+        "The logger was not calibrated for this sensor, so there is no zero to measure the travel from. Calibrate it before the next ride.",
+      short: "The recording is too short to analyse.",
+    } as Record<NoneReason, string>,
+  },
+  details: "Details",
+  kpi: {
+    used: "Travel used",
+    usedOf: (mm: string, travel: string) => `${mm} of ${travel} mm`,
+    noTravel: "Fill in the travel in the Bike setup",
+    common: "Most common position",
+    commonHint: "Half of the time it was above this position, half below",
+    commonPct: (pct: string) => `${pct} of the travel`,
+    setupSag: (pct: string) => `Setup SAG ${pct}`,
+    compression: "Peak compression",
+    rebound: "Peak rebound",
+    at: (time: string) => `at ${time}`,
+    calibration: "Calibration",
+    states: {
+      valid: "Valid",
+      corrected: "Corrected",
+      invalid: "Invalid",
+    },
+    ofTravel: (pct: string) => `${pct} of the travel`,
+    zero: {
+      valid: "no offset detected",
+      corrected: "zero still to confirm",
+      invalid: "calibrate again",
+    },
+  },
+  behaviour: {
+    title: (s: SuspensionSide) => `How did the ${s} behave?`,
+    subtitle: "Response to impacts, vibration and recovery between hits",
+    calibration: {
+      valid: "Calibration valid",
+      corrected: "Calibration corrected",
+      invalid: "Calibration invalid",
+    },
+    oneSession: "1 session",
+    impacts: "Response to impacts",
+    of: (n: string) => `of ${n}`,
+    impactsLabel: (mm: string) => `Impacts with under ${mm} mm of compression`,
+    impactsStill: (s: SuspensionSide, share: number) =>
+      `The ${s} barely moved in ${
+        share >= 0.65
+          ? "most of the"
+          : share >= 0.4
+            ? "about half of the"
+            : "over a third of the"
+      } impacts. Some of them may come from the ${s === "fork" ? "rear" : "front"} wheel.`,
+    impactsFine: (s: SuspensionSide) =>
+      `The ${s} moved in most of the impacts.`,
+    impactsFew: "Too few impacts to see a pattern.",
+    vibrations: "Response to vibration",
+    seconds: (n: number): string => (n === 1 ? "second" : "seconds"),
+    vibrationsLabel: (s: SuspensionSide) =>
+      `High vibration with the ${s} barely moving`,
+    vibrationsStill:
+      "It may be little sensitivity early in the travel. The cause is not confirmed yet.",
+    vibrationsFine: (s: SuspensionSide) =>
+      `When there was vibration, the ${s} moved with it.`,
+    vibrationsNone: "There was hardly any strong vibration in this session.",
+    recovery: "Recovery between impacts",
+    slow: "Spaced impacts",
+    fast: "Fast impacts, over 5 per second",
+    recoveryDrops: (s: SuspensionSide, n: number) =>
+      `The ${s} recovers less travel when the hits come faster. Only ${n} fast cases.`,
+    recoveryFine: (s: SuspensionSide, n: number) =>
+      `The ${s} recovers much the same at both rhythms. ${n} fast cases.`,
+    recoveryFew: "Too few hits in a row to compare the two rhythms.",
+    first: "Try first",
+    then: "Then, if it continues",
+    nothing: "No change suggested",
+    nothingInvalid: "No suggestion: the calibration is invalid",
+    nothingSetup: "Fill in the Bike setup to see a suggestion",
+    harshness: (s: SuspensionSide, strength: Strength) =>
+      ({
+        weak: `no clear relation to the ${s}'s compression speed.`,
+        medium: `a medium relation to the ${s}'s compression speed.`,
+        strong: `a strong relation to the ${s}'s compression speed.`,
+      })[strength],
+  },
+  knobs: {
+    pressurePsi: "Pressure",
+    compression: "Compression",
+    compressionLow: "Low-speed compression",
+    compressionHigh: "High-speed compression",
+    rebound: "Rebound",
+    reboundLow: "Low-speed rebound",
+    reboundHigh: "High-speed rebound",
+  } as Record<SuspensionKnob, string>,
+  turn: (knob: SuspensionKnob, up: boolean) =>
+    ({
+      pressurePsi: up ? "Raise the pressure" : "Lower the pressure",
+      compression: up ? "Open the compression" : "Close the compression",
+      compressionLow: up
+        ? "Open the low-speed compression"
+        : "Close the low-speed compression",
+      compressionHigh: up
+        ? "Open the high-speed compression"
+        : "Close the high-speed compression",
+      rebound: up ? "Open the rebound" : "Close the rebound",
+      reboundLow: up
+        ? "Open the low-speed rebound"
+        : "Close the low-speed rebound",
+      reboundHigh: up
+        ? "Open the high-speed rebound"
+        : "Close the high-speed rebound",
+    })[knob],
+  value: (knob: SuspensionKnob, n: string) =>
+    knob === "pressurePsi" ? `${n} psi` : n === "1" ? "1 click" : `${n} clicks`,
+  zones: {
+    title: "Travel zones",
+    subtitle: "Time spent in each zone of the travel, in %",
+    sag: (mm: string) => `SAG ${mm} mm`,
+    max: (mm: string) => `Max. ${mm} mm`,
+    left: (mm: string) => `${mm} mm unused`,
+    notBottomed: "It did not bottom out",
+    nearBottom: "It used nearly all of the travel",
+    bar: (from: string, to: string, pct: string) =>
+      `${from}–${to} mm: ${pct} of the time`,
+  },
+  speeds: {
+    title: "Speeds",
+    subtitle: "Moving time by speed, in % (m/s)",
+    compression: "Compression",
+    rebound: "Rebound",
+    low: (c: string, r: string) => `Low speed · ${c} and ${r}`,
+    high: (c: string, r: string) => `High speed · ${c} and ${r}`,
+    lowShort: (c: string, r: string) => `Low · ${c} and ${r}`,
+    highShort: (c: string, r: string) => `High · ${c} and ${r}`,
+    over: (v: string) => `over ${v}`,
+    note: (s: SuspensionSide) =>
+      `The 0.5 m/s only classifies the data. It does not separate the ${s}'s LSC and HSC circuits.`,
+  },
+  sequence: {
+    title: "Hits in a row",
+    subtitle: (s: SuspensionSide, from: string, to: string) =>
+      `The ${s}'s position from ${from} to ${to}, in mm`,
+    empty: "There were no hits in a row in this session.",
+    climb: (from: string, to: string, end: string | null) =>
+      end == null
+        ? `In this sequence the residual compression climbs from ${from} to ${to} mm.`
+        : `In this sequence the residual compression climbs from ${from} to ${to} mm up to the largest hits, and only then drops to ${end} mm.`,
+    flat: "In this sequence the residual compression does not keep climbing.",
+    whole: "In the whole session",
+    counts: (n: number, r: number) =>
+      `${n} ${n === 1 ? "sequence" : "sequences"}, ${r} ${r === 1 ? "recovery" : "recoveries"}`,
+    recovery: "Recovery between impacts",
+    recoveryNote: "of the compressed travel",
+    time: "Recovery time",
+    timeNote: "median from peak to extension",
+    residual: "Residual compression",
+    residualNote: (pct: string) => `${pct} of the travel, before the next hit`,
+    residualNoteNoTravel: "before the next hit",
+    packing: "Signs of packing",
+    packingOf: (n: number, of: number) =>
+      `${n} of ${of} ${of === 1 ? "sequence" : "sequences"}`,
+    packingNote: "the residual compression kept climbing",
+  },
+  largest: {
+    title: "Largest compressions",
+    subtitle: "Tap one to open it in the RAW tab",
+    open: (time: string) => `Open ${time} in RAW`,
+  },
+  frame: {
+    title: (s: SuspensionSide) => `Frame and ${s}`,
+    subtitle: (s: SuspensionSide) =>
+      `What the accelerometer felt against what the ${s} did`,
+    attention: "Cases worth a look",
+    pick: "Which comparison",
+    tabs: {
+      impacts: "Impacts",
+      chatter: "Chatter",
+      harshness: "Harshness",
+      recovery: "Recovery",
+    },
+    relation: (strength: Strength, r: string) =>
+      `${{ weak: "Weak", medium: "Medium", strong: "Strong" }[strength]} relation · ${r}`,
+    noRelation: "Too little data",
+    impacts: {
+      title: "Impacts and compression",
+      x: "Impact force (G)",
+      y: "Compression (mm)",
+      moved: (s: SuspensionSide) => `The ${s} absorbed it`,
+      still: (s: SuspensionSide) => `The ${s} barely moved`,
+      note: (s: SuspensionSide, n: number, of: number, mm: string) =>
+        `${n} of ${of} impacts compressed the ${s} less than ${mm} mm. It may be the ${s === "fork" ? "rear" : "front"} wheel or friction.`,
+    },
+    chatter: {
+      title: (s: SuspensionSide) => `Chatter and ${s} movement`,
+      x: "Chatter (G)",
+      y: "Fast movement (m/s)",
+      moved: (s: SuspensionSide) => `The ${s} followed`,
+      still: "Barely moved",
+      note: (s: SuspensionSide, n: number) =>
+        n === 0
+          ? `There was no second with a lot of chatter and the ${s} nearly still.`
+          : `In ${n} ${n === 1 ? "second" : "seconds"} there was a lot of chatter and the ${s} barely moved.`,
+      outside: (n: number): string =>
+        n === 0
+          ? ""
+          : ` ${n} ${n === 1 ? "second is" : "seconds are"} off the scale.`,
+    },
+    harshness: {
+      title: "Harshness and compression",
+      x: "Harshness (×)",
+      y: "Compression speed (m/s)",
+      fast: "Fast compression",
+      slow: "Slow compression",
+      weak: (s: SuspensionSide) =>
+        `No clear pattern: Harshness alone does not say how fast the ${s} compressed.`,
+      clear: (s: SuspensionSide) =>
+        `Harshness and the ${s}'s compression speed tended to change together.`,
+    },
+    recovery: {
+      title: "Recovery and rhythm of the impacts",
+      x: "Impacts per second",
+      y: "Recovery (%)",
+      slow: "Spaced",
+      fast: "Fast",
+      note: (slow: string, fast: string, n: number) =>
+        `It recovers ${slow} between spaced hits and ${fast} over 5 per second. ${n} fast ${n === 1 ? "case" : "cases"}.`,
+      few: "Too few cases to compare the two rhythms.",
+    },
+    foot: (controlled: boolean) =>
+      `0 is no relation and 1 is total.${controlled ? " In Chatter and Harshness, with the effect of the bike's speed already taken out." : ""} A relation does not prove the cause.`,
+  },
+  setup: {
+    title: "Setup and suggestions",
+    subtitle: (s: SuspensionSide, missing: SuspensionSide | null) =>
+      `${s === "fork" ? "Fork" : "Shock"} · based on this session.${missing ? ` No suggestions for the ${missing}, which was not recorded.` : ""}`,
+    confidence: "Low confidence · 1 session",
+    zero: "zero to confirm",
+    open: "Open Bike setup",
+    pick: "Which setup",
+    tabs: {
+      comfortable: "Comfort",
+      current: "Current",
+      aggressive: "Aggressive",
+    },
+    comfortable: "More comfortable",
+    comfortableNote: "More sensitive over small bumps",
+    aggressive: "More aggressive",
+    aggressiveNote: "More support under braking and on hard hits",
+    current: "Current",
+    first: "Change first",
+    was: (value: string) => `It was ${value}.`,
+    sagBecomes: (mm: string, pct: string | null) =>
+      ` The SAG becomes ≈ ${mm} mm${pct ? ` (${pct})` : ""}`,
+    pressureStays: (value: string) => ` The pressure stays at ${value}`,
+    optional: "Optional changes, one at a time",
+    when: {
+      packing: "if the packing continues",
+      vibration: "if a lot of vibration still gets through",
+      "harsh-hits": "if hard hits feel harsh",
+      "full-travel": "if it uses over 90% of the travel",
+      "near-bottom": "if it gets close to bottoming out",
+    } as Record<OptionalWhen, string>,
+    why: "Why",
+    whyComfortable: (s: SuspensionSide, left: string | null, still: boolean) =>
+      left == null
+        ? `It lets the ${s} move more easily over small bumps, without touching the pressure.`
+        : `There were ${left} mm of travel left${still ? ` and the ${s} was nearly still on small impacts` : ""}: there is room to let it move more.`,
+    whyAggressive: (used: string | null, pressure: boolean) =>
+      pressure
+        ? `It used ${used} of the travel: it needs more support before it bottoms out.`
+        : `More support under braking, without touching the pressure${used ? `: it only used ${used} of the travel, so there is no reason to firm it up further` : ""}.`,
+    seen: "What was seen",
+    seenUsed: (pct: string, near: boolean) =>
+      near
+        ? `It used ${pct} of the travel, nearly all of it.`
+        : `It used ${pct} of the travel and did not bottom out.`,
+    seenPacking: (n: number, of: number) =>
+      n === 0
+        ? " No signs of packing."
+        : ` In ${n} of ${of} ${of === 1 ? "sequence" : "sequences"} there were signs of packing.`,
+    sag: "SAG",
+    empty: "This session has no setup filled in for this end.",
+    none: "No suggestion with the values in the Bike setup.",
+    invalid:
+      "No setup suggestions: the zero is off by more than 10 mm. Calibrate the sensor and ride again.",
+    foot: "A starting point to test, not a final tune. Make the priority change first and ride the same track; only then try an optional one. Clicks counted from closed. SAG estimated from the pressure.",
+    save: "Save with this change",
+    saveTitle: "Create a new setup for the bike?",
+    saveBody: (change: string) =>
+      `It is a copy of this session's setup with one change: ${change}. This session keeps the setup it was ridden with, and the bike's next import starts from the new one.`,
+    saveSag:
+      " The SAG is left blank, to be measured again with the new pressure.",
+    saveConfirm: "Create setup",
+    saving: "Saving…",
+    cancel: "Cancel",
+    saved: "New setup created for the bike.",
+    failed: "It could not be saved. Try again.",
+    name: (s: SuspensionSide, comfortable: boolean) =>
+      `${s === "fork" ? "Fork" : "Shock"} ${comfortable ? "more comfortable" : "more aggressive"}`,
+  },
+};
+
+const pt: typeof en = {
+  sides: { fork: "Garfo", shock: "Amortecedor" },
+  pickSide: "Garfo ou amortecedor",
+  notRecorded: "não gravado",
+  none: {
+    title: (s) =>
+      s === "fork"
+        ? "Não é possível ler o garfo"
+        : "Não é possível ler o amortecedor",
+    reasons: {
+      "no-signal":
+        "O sensor ficou encostado a um dos extremos durante toda a sessão. Confirma o cabo e a fixação da haste.",
+      infrared:
+        "Esta sessão foi gravada com o sensor de infravermelhos, que ainda não está calibrado em milímetros de curso.",
+      "no-scale": "O ficheiro não diz qual é o comprimento do sensor.",
+      "no-calibration":
+        "O logger não foi calibrado para este sensor, por isso não há um zero a partir do qual medir o curso. Calibra-o antes da próxima volta.",
+      short: "A gravação é demasiado curta para analisar.",
+    },
+  },
+  details: "Detalhes",
+  kpi: {
+    used: "Curso utilizado",
+    usedOf: (mm, travel) => `${mm} de ${travel} mm`,
+    noTravel: "Preenche o curso no Bike setup",
+    common: "Posição mais comum",
+    commonHint: "Metade do tempo esteve acima desta posição e metade abaixo",
+    commonPct: (pct) => `${pct} do curso`,
+    setupSag: (pct) => `SAG do setup ${pct}`,
+    compression: "Compressão máxima",
+    rebound: "Rebound máximo",
+    at: (time) => `aos ${time}`,
+    calibration: "Calibração",
+    states: {
+      valid: "Válida",
+      corrected: "Corrigida",
+      invalid: "Inválida",
+    },
+    ofTravel: (pct) => `${pct} do curso`,
+    zero: {
+      valid: "sem desvio detetado",
+      corrected: "falta confirmar o zero",
+      invalid: "calibra de novo",
+    },
+  },
+  behaviour: {
+    title: (s) =>
+      `Como se comportou o ${s === "fork" ? "garfo" : "amortecedor"}?`,
+    subtitle: "Resposta aos impactos, vibrações e recuperação entre pancadas",
+    calibration: {
+      valid: "Calibração válida",
+      corrected: "Calibração corrigida",
+      invalid: "Calibração inválida",
+    },
+    oneSession: "1 sessão",
+    impacts: "Resposta aos impactos",
+    of: (n) => `de ${n}`,
+    impactsLabel: (mm) => `Impactos com menos de ${mm} mm de compressão`,
+    impactsStill: (s, share) =>
+      `O ${s === "fork" ? "garfo" : "amortecedor"} mexeu pouco ${
+        share >= 0.65
+          ? "na maior parte dos"
+          : share >= 0.4
+            ? "em cerca de metade dos"
+            : "em mais de um terço dos"
+      } impactos. Parte deles pode vir da roda ${s === "fork" ? "de trás" : "da frente"}.`,
+    impactsFine: (s) =>
+      `O ${s === "fork" ? "garfo" : "amortecedor"} mexeu na maioria dos impactos.`,
+    impactsFew: "Há poucos impactos para ver um padrão.",
+    vibrations: "Resposta às vibrações",
+    seconds: (n) => (n === 1 ? "segundo" : "segundos"),
+    vibrationsLabel: (s) =>
+      `Vibração alta com o ${s === "fork" ? "garfo" : "amortecedor"} quase parado`,
+    vibrationsStill:
+      "Pode ser pouca sensibilidade no início do curso. A causa ainda não está confirmada.",
+    vibrationsFine: (s) =>
+      `Quando houve vibração, o ${s === "fork" ? "garfo" : "amortecedor"} acompanhou-a.`,
+    vibrationsNone: "Quase não houve vibração alta nesta sessão.",
+    recovery: "Recuperação entre impactos",
+    slow: "Impactos espaçados",
+    fast: "Impactos rápidos, mais de 5 por segundo",
+    recoveryDrops: (s, n) =>
+      `O ${s === "fork" ? "garfo" : "amortecedor"} recupera menos curso quando as pancadas são mais frequentes. Só há ${n} casos rápidos.`,
+    recoveryFine: (s, n) =>
+      `O ${s === "fork" ? "garfo" : "amortecedor"} recupera de forma parecida nos dois ritmos. Há ${n} casos rápidos.`,
+    recoveryFew: "Há poucas pancadas seguidas para comparar os dois ritmos.",
+    first: "Experimenta primeiro",
+    then: "Depois, se continuar",
+    nothing: "Sem alteração sugerida",
+    nothingInvalid: "Sem sugestão: a calibração é inválida",
+    nothingSetup: "Preenche o Bike setup para veres uma sugestão",
+    harshness: (s, strength) => {
+      const of = `a velocidade de compressão do ${s === "fork" ? "garfo" : "amortecedor"}.`;
+      return {
+        weak: `sem relação clara com ${of}`,
+        medium: `relação média com ${of}`,
+        strong: `relação forte com ${of}`,
+      }[strength];
+    },
+  },
+  knobs: {
+    pressurePsi: "Pressão",
+    compression: "Compressão",
+    compressionLow: "Compressão baixa",
+    compressionHigh: "Compressão alta",
+    rebound: "Rebound",
+    reboundLow: "Rebound baixo",
+    reboundHigh: "Rebound alto",
+  },
+  turn: (knob, up) =>
+    ({
+      pressurePsi: up ? "Subir a pressão" : "Baixar a pressão",
+      compression: up ? "Abrir a compressão" : "Fechar a compressão",
+      compressionLow: up
+        ? "Abrir a compressão baixa"
+        : "Fechar a compressão baixa",
+      compressionHigh: up
+        ? "Abrir a compressão alta"
+        : "Fechar a compressão alta",
+      rebound: up ? "Abrir o rebound" : "Fechar o rebound",
+      reboundLow: up ? "Abrir o rebound baixo" : "Fechar o rebound baixo",
+      reboundHigh: up ? "Abrir o rebound alto" : "Fechar o rebound alto",
+    })[knob],
+  value: (knob, n) =>
+    knob === "pressurePsi"
+      ? `${n} psi`
+      : n === "1"
+        ? "1 clique"
+        : `${n} cliques`,
+  zones: {
+    title: "Zonas do curso",
+    subtitle: "Tempo passado em cada zona do curso, em %",
+    sag: (mm) => `SAG ${mm} mm`,
+    max: (mm) => `Máx. ${mm} mm`,
+    left: (mm) => `${mm} mm por usar`,
+    notBottomed: "Não chegou ao fundo",
+    nearBottom: "Usou quase todo o curso",
+    bar: (from, to, pct) => `${from}–${to} mm: ${pct} do tempo`,
+  },
+  speeds: {
+    title: "Velocidades",
+    subtitle: "Tempo em movimento por velocidade, em % (m/s)",
+    compression: "Compressão",
+    rebound: "Rebound",
+    low: (c, r) => `Baixa velocidade · ${c} e ${r}`,
+    high: (c, r) => `Alta velocidade · ${c} e ${r}`,
+    lowShort: (c, r) => `Baixa · ${c} e ${r}`,
+    highShort: (c, r) => `Alta · ${c} e ${r}`,
+    over: (v) => `mais de ${v}`,
+    note: (s) =>
+      `Os 0,5 m/s só classificam os dados. Não separam os circuitos LSC e HSC do ${s === "fork" ? "garfo" : "amortecedor"}.`,
+  },
+  sequence: {
+    title: "Pancadas seguidas",
+    subtitle: (s, from, to) =>
+      `Posição do ${s === "fork" ? "garfo" : "amortecedor"} entre ${from} e ${to}, em mm`,
+    empty: "Não houve pancadas seguidas nesta sessão.",
+    climb: (from, to, end) =>
+      end == null
+        ? `Nesta sequência, a compressão residual sobe de ${from} para ${to} mm.`
+        : `Nesta sequência, a compressão residual sobe de ${from} para ${to} mm até às maiores pancadas e só depois desce até ${end} mm.`,
+    flat: "Nesta sequência, a compressão residual não vai subindo.",
+    whole: "Em toda a sessão",
+    counts: (n, r) =>
+      `${n} ${n === 1 ? "sequência" : "sequências"}, ${r} ${r === 1 ? "recuperação" : "recuperações"}`,
+    recovery: "Recuperação entre impactos",
+    recoveryNote: "do curso comprimido",
+    time: "Tempo de recuperação",
+    timeNote: "mediana entre o pico e a extensão",
+    residual: "Compressão residual",
+    residualNote: (pct) => `${pct} do curso, antes do impacto seguinte`,
+    residualNoteNoTravel: "antes do impacto seguinte",
+    packing: "Indícios de packing",
+    packingOf: (n, of) =>
+      `${n} de ${of} ${of === 1 ? "sequência" : "sequências"}`,
+    packingNote: "a compressão residual foi subindo",
+  },
+  largest: {
+    title: "Maiores compressões",
+    subtitle: "Toca numa para a abrir no separador RAW",
+    open: (time) => `Abrir ${time} no RAW`,
+  },
+  frame: {
+    title: (s) => `Quadro e ${s === "fork" ? "garfo" : "amortecedor"}`,
+    subtitle: (s) =>
+      `O que o acelerómetro sentiu contra o que o ${s === "fork" ? "garfo" : "amortecedor"} fez`,
+    attention: "Casos a ver com atenção",
+    pick: "Que comparação",
+    tabs: {
+      impacts: "Impactos",
+      chatter: "Chatter",
+      harshness: "Harshness",
+      recovery: "Recuperação",
+    },
+    relation: (strength, r) =>
+      `Relação ${{ weak: "fraca", medium: "média", strong: "forte" }[strength]} · ${r}`,
+    noRelation: "Poucos dados",
+    impacts: {
+      title: "Impactos e compressão",
+      x: "Força do impacto (G)",
+      y: "Compressão (mm)",
+      moved: (s) => `O ${s === "fork" ? "garfo" : "amortecedor"} absorveu`,
+      still: (s) =>
+        `O ${s === "fork" ? "garfo" : "amortecedor"} quase não mexeu`,
+      note: (s, n, of, mm) =>
+        `${n} de ${of} impactos comprimiram o ${s === "fork" ? "garfo" : "amortecedor"} menos de ${mm} mm. Pode ser a roda ${s === "fork" ? "de trás" : "da frente"} ou atrito.`,
+    },
+    chatter: {
+      title: (s) =>
+        `Chatter e movimento do ${s === "fork" ? "garfo" : "amortecedor"}`,
+      x: "Chatter (G)",
+      y: "Movimento rápido (m/s)",
+      moved: (s) => `O ${s === "fork" ? "garfo" : "amortecedor"} acompanhou`,
+      still: "Quase não mexeu",
+      note: (s, n) =>
+        n === 0
+          ? `Não houve segundos com muito chatter e o ${s === "fork" ? "garfo" : "amortecedor"} quase parado.`
+          : `Em ${n} ${n === 1 ? "segundo" : "segundos"} houve muito chatter e o ${s === "fork" ? "garfo" : "amortecedor"} quase não mexeu.`,
+      outside: (n) =>
+        n === 0
+          ? ""
+          : ` ${n} ${n === 1 ? "segundo fica" : "segundos ficam"} fora da escala.`,
+    },
+    harshness: {
+      title: "Harshness e compressão",
+      x: "Harshness (×)",
+      y: "Velocidade de compressão (m/s)",
+      fast: "Compressão rápida",
+      slow: "Compressão lenta",
+      weak: (s) =>
+        `Sem padrão claro: a Harshness sozinha não diz a que velocidade o ${s === "fork" ? "garfo" : "amortecedor"} comprimiu.`,
+      clear: (s) =>
+        `A Harshness e a velocidade de compressão do ${s === "fork" ? "garfo" : "amortecedor"} tenderam a mudar juntas.`,
+    },
+    recovery: {
+      title: "Recuperação e ritmo dos impactos",
+      x: "Impactos por segundo",
+      y: "Recuperação (%)",
+      slow: "Espaçadas",
+      fast: "Rápidas",
+      note: (slow, fast, n) =>
+        `Recupera ${slow} entre pancadas espaçadas e ${fast} acima de 5 por segundo. ${n === 1 ? "Só 1 caso rápido" : `${n} casos rápidos`}.`,
+      few: "Há poucos casos para comparar os dois ritmos.",
+    },
+    foot: (controlled) =>
+      `0 é nenhuma relação e 1 é total.${controlled ? " No Chatter e na Harshness já sem o efeito da velocidade da bicicleta." : ""} Uma relação não prova a causa.`,
+  },
+  setup: {
+    title: "Setup e sugestões",
+    subtitle: (s, missing) =>
+      `${s === "fork" ? "Garfo" : "Amortecedor"} · com base nesta sessão.${missing ? ` Sem sugestões para o ${missing === "fork" ? "garfo" : "amortecedor"}, porque não foi gravado.` : ""}`,
+    confidence: "Confiança baixa · 1 sessão",
+    zero: "zero por confirmar",
+    open: "Abrir Bike setup",
+    pick: "Que setup",
+    tabs: {
+      comfortable: "Confortável",
+      current: "Atual",
+      aggressive: "Agressivo",
+    },
+    comfortable: "Mais confortável",
+    comfortableNote: "Mais sensível nas irregularidades pequenas",
+    aggressive: "Mais agressivo",
+    aggressiveNote: "Mais apoio a travar e em pancadas fortes",
+    current: "Atual",
+    first: "Muda primeiro",
+    was: (value) => `Antes: ${value}.`,
+    sagBecomes: (mm, pct) =>
+      ` O SAG passa a ≈ ${mm} mm${pct ? ` (${pct})` : ""}`,
+    pressureStays: (value) => ` A pressão fica nos ${value}`,
+    optional: "Ajustes opcionais, um de cada vez",
+    when: {
+      packing: "se o packing continuar",
+      vibration: "se ainda passar muita vibração",
+      "harsh-hits": "se as pancadas fortes forem secas",
+      "full-travel": "se usar mais de 90% do curso",
+      "near-bottom": "se chegar perto do fundo",
+    },
+    why: "Porquê",
+    whyComfortable: (s, left, still) =>
+      left == null
+        ? `Deixa o ${s === "fork" ? "garfo" : "amortecedor"} mexer com mais facilidade nas irregularidades pequenas, sem mexer na pressão.`
+        : `Sobraram ${left} mm de curso${still ? ` e o ${s === "fork" ? "garfo" : "amortecedor"} ficou quase parado em impactos pequenos` : ""}: há margem para o deixar mexer mais.`,
+    whyAggressive: (used, pressure) =>
+      pressure
+        ? `Usou ${used} do curso: precisa de mais apoio antes de chegar ao fundo.`
+        : `Mais apoio a travar, sem mexer na pressão${used ? `: só usou ${used} do curso, por isso não há razão para endurecer mais` : ""}.`,
+    seen: "O que se viu",
+    seenUsed: (pct, near) =>
+      near
+        ? `Usou ${pct} do curso, quase todo.`
+        : `Usou ${pct} do curso e não chegou ao fundo.`,
+    seenPacking: (n, of) =>
+      n === 0
+        ? " Não houve indícios de packing."
+        : ` Em ${n} de ${of} ${of === 1 ? "sequência" : "sequências"} houve indícios de packing.`,
+    sag: "SAG",
+    empty: "Esta sessão não tem o setup preenchido para esta ponta.",
+    none: "Sem sugestão com os valores que estão no Bike setup.",
+    invalid:
+      "Sem sugestões de setup: o zero está desviado mais de 10 mm. Calibra o sensor e volta a andar.",
+    foot: "Ponto de partida para testar, não uma afinação final. Muda primeiro a alteração prioritária e anda na mesma pista; só depois experimenta um ajuste opcional. Cliques contados a partir de fechado. SAG estimado pela pressão.",
+    save: "Guardar com esta alteração",
+    saveTitle: "Criar um setup novo na bicicleta?",
+    saveBody: (change) =>
+      `É uma cópia do setup desta sessão com uma alteração: ${change}. Esta sessão fica com o setup com que foi feita, e a próxima importação desta bicicleta parte do novo.`,
+    saveSag:
+      " O SAG fica por preencher, para o medires de novo com a pressão nova.",
+    saveConfirm: "Criar setup",
+    saving: "A guardar…",
+    cancel: "Cancelar",
+    saved: "Setup novo criado na bicicleta.",
+    failed: "Não foi possível guardar. Tenta de novo.",
+    name: (s, comfortable) =>
+      `${s === "fork" ? "Garfo" : "Amortecedor"} mais ${comfortable ? "confortável" : "agressivo"}`,
+  },
+};
+
+export const suspension = { en, pt };

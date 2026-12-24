@@ -476,6 +476,21 @@ export function bandpassSeries(
   return out;
 }
 
+/** The part of a channel under a frequency, Hz — bandpassSeries' own
+ * zero-phase filter, its upper half alone. */
+export function lowpassSeries(
+  tMs: Float64Array,
+  values: ArrayLike<number>,
+  hz: number,
+): Float64Array {
+  const n = tMs.length;
+  const x = Float64Array.from(values);
+  if (n < 3) return x;
+  const fs = 1000 / ((tMs[n - 1] - tMs[0]) / (n - 1));
+  filtfilt(x, biquad("lp", Math.min(hz, 0.45 * fs), fs));
+  return x;
+}
+
 /** The chassis band, Hz, and the chatter band. */
 export const CHASSIS_BAND_HZ: readonly [number, number] = [2, 12];
 export const CHATTER_BAND_HZ: readonly [number, number] = [12, 60];

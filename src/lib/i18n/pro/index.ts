@@ -9,6 +9,7 @@ import { importing } from "./importing";
 import { report } from "./report";
 import { tracks } from "./tracks";
 import { logger } from "./logger";
+import { suspension } from "./suspension";
 
 /**
  * Bikit Pro's dictionary (2026-09-24), apart from the app's: the Pro
@@ -43,6 +44,7 @@ const pro = {
     report: report.en,
     tracks: tracks.en,
     logger: logger.en,
+    suspension: suspension.en,
   },
   pt: {
     common: common.pt,
@@ -55,6 +57,7 @@ const pro = {
     report: report.pt,
     tracks: tracks.pt,
     logger: logger.pt,
+    suspension: suspension.pt,
   },
 };
 

@@ -245,6 +245,12 @@ import {
   PointSectors,
   SectorLossCard,
 } from "@/components/imu-session-sectors";
+import {
+  SuspensionIcon,
+  SuspensionTab,
+  type SuspensionCards,
+  type SuspensionSetup,
+} from "@/components/imu-session-suspension";
 import { useProDict, useProLocale } from "@/components/pro-locale";
 import { proNumber, type ProDictionary } from "@/lib/i18n/pro";
 import { useAdminUi } from "@/components/admin-ui";
@@ -1559,6 +1565,13 @@ function EventCallout({
  * dependency on every render. */
 const NO_RUNS: TimedRun[] = [];
 
+const NO_SETUP: SuspensionSetup = {
+  values: {},
+  label: null,
+  bikeId: null,
+  open: null,
+};
+
 export function ImuSessionAnalysis({
   sessionId,
   storagePath,
@@ -1577,7 +1590,10 @@ export function ImuSessionAnalysis({
   sessionName = "",
   storedTrack = { id: null, byHand: false },
   indexIsWhole = true,
+  setup = NO_SETUP,
 }: {
+  /** The run's bike setup, for the Suspensão tab (2026-12-24). */
+  setup?: SuspensionSetup;
   /** The run's name, which names its track when it can (pickTrack). */
   sessionName?: string;
   /** The one track the row keeps for this run (migration 00059), and
@@ -1801,6 +1817,7 @@ export function ImuSessionAnalysis({
   // The Eventos' map beside all their rows, as the Sectores' (2026-12-18).
   const eventsSideLayout = useCardLayout(layoutEditable, EVENTS_SIDE_LAYOUT);
   const telemetryLayout = useCardLayout(layoutEditable, TELEMETRY_LAYOUT);
+  const suspensionLayout = useCardLayout(layoutEditable, SUSPENSION_LAYOUT);
   const pointSectorsLayout = useCardLayout(
     layoutEditable,
     POINT_SECTORS_LAYOUT,
@@ -2988,6 +3005,27 @@ export function ImuSessionAnalysis({
     start = Math.max(full[0], Math.min(full[1] - width, start));
     const end = Math.min(full[1], start + width);
     setWindowMs(end - start >= full[1] - full[0] ? null : [start, end]);
+  }
+
+  /** The RAW tab on one compression (2026-12-24): four seconds round it,
+   * the cursor on it and that end's trace switched on. */
+  function openRaw(ms: number, side: "fork" | "shock") {
+    const from = Math.max(full[0], ms - 2000);
+    const to = Math.min(full[1], ms + 2000);
+    if (!telSeries.has(side)) setTelSeries(new Set([...telSeries, side]));
+    setWindowMs([from, to]);
+    setCursorMs(ms);
+    setCursorLocked(false);
+    setTab("telemetry");
+    // Two frames: the lanes are drawn by then. That end's lane is the last
+    // of them, and it is the one the rider asked for.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() =>
+        document
+          .querySelector(`[data-lane="${side}"]`)
+          ?.scrollIntoView({ behavior: "smooth", block: "center" }),
+      ),
+    );
   }
 
   function zoomAround(factor: number) {
@@ -4189,6 +4227,7 @@ export function ImuSessionAnalysis({
             active={tab}
             onChange={setTab}
             sectorsReady={sectorsView != null}
+            suspension={data.suspension != null}
             motorbike={engineFilter}
             trailing={
               layoutEditable && (
@@ -4202,18 +4241,22 @@ export function ImuSessionAnalysis({
                           ? sectorsAreLaps
                             ? () => lapSectorsSideLayout.reset()
                             : () => sectorsSideLayout.reset()
-                          : () => overviewSideLayout.reset()
+                          : tab === "suspension"
+                            ? undefined
+                            : () => overviewSideLayout.reset()
                   }
                   layout={
                     tab === "events"
                       ? eventsLayout
                       : tab === "telemetry"
                         ? telemetryLayout
-                        : tab === "sectors" && sectorsView
-                          ? sectorsAreLaps
-                            ? lapSectorsLayout
-                            : pointSectorsLayout
-                          : layout
+                        : tab === "suspension"
+                          ? suspensionLayout
+                          : tab === "sectors" && sectorsView
+                            ? sectorsAreLaps
+                              ? lapSectorsLayout
+                              : pointSectorsLayout
+                            : layout
                   }
                 />
               )
@@ -4248,7 +4291,20 @@ export function ImuSessionAnalysis({
           )
         }
       >
-        {tab === "telemetry" ? (
+        {tab === "suspension" && data.suspension ? (
+          <SuspensionTab data={data} setup={setup} onOpenRaw={openRaw}>
+            {(cards) => (
+              <TabCards
+                layout={suspensionLayout}
+                cards={SUSPENSION_LAYOUT.ids.map((id) => ({
+                  id,
+                  node: cards[id as keyof SuspensionCards],
+                  ...SUSPENSION_CARD_PROPS[id as keyof SuspensionCards],
+                }))}
+              />
+            )}
+          </SuspensionTab>
+        ) : tab === "telemetry" ? (
           telemetryView
         ) : tab === "sectors" && sectorsView ? (
           sectorsView
@@ -7350,15 +7406,21 @@ function StatDropIcon({ className }: { className?: string }) {
  * yet — it stands disabled and says "coming soon", so the bar keeps its
  * shape while it is made.
  */
-type SessionTabId = "overview" | "sectors" | "events" | "telemetry";
+type SessionTabId =
+  "overview" | "sectors" | "events" | "suspension" | "telemetry";
 
 function SessionTabs({
   active,
   onChange,
   sectorsReady,
+  suspension,
   motorbike,
   trailing,
 }: {
+  /** Whether the file carries the suspension's sensors. Without them the
+   * tab is left out, not disabled, as their lanes are: almost no recording
+   * has any. */
+  suspension: boolean;
   active: SessionTabId;
   onChange: (tab: SessionTabId) => void;
   /** Whether this recording has sectors to show: a track with lines. */
@@ -7383,6 +7445,16 @@ function SessionTabs({
       ready: sectorsReady,
     },
     { id: "events", label: t.tabs.events, Icon: Split, ready: true },
+    ...(suspension
+      ? [
+          {
+            id: "suspension" as const,
+            label: t.tabs.suspension,
+            Icon: SuspensionIcon,
+            ready: true,
+          },
+        ]
+      : []),
     {
       id: "telemetry",
       label: t.tabs.telemetry,
@@ -7792,6 +7864,32 @@ const EVENTS_SIDE_LAYOUT = tabLayout("eventsSide", [["cards", "map"]]);
 // The route in a column on the right (by request, 2026-12-17), in the
 // overview's own map style.
 const TELEMETRY_LAYOUT = tabLayout("telemetry", [["telemetry", "map"]]);
+// The Suspensão tab (2026-12-24): the figures, what they say, then the
+// details, a heading of their own over them, and the setup last.
+const SUSPENSION_LAYOUT: LayoutConfig = {
+  ...tabLayout("suspension", [
+    ["kpis"],
+    ["behaviour"],
+    ["details"],
+    ["zones", "speeds"],
+    ["sequence", "largest"],
+    ["frame"],
+    ["setup"],
+  ]),
+  defaultWidths: { sequence: 1172, largest: 592 },
+};
+/** Stacked, the reading comes first and the figures open the details, under
+ * a heading of their own; the row's heading is the wide page's. */
+const SUSPENSION_CARD_PROPS: Partial<
+  Record<
+    keyof SuspensionCards,
+    { className?: string; rowResize?: boolean; bare?: boolean }
+  >
+> = {
+  kpis: { rowResize: false },
+  behaviour: { className: "max-lg:order-first!" },
+  details: { className: "max-lg:hidden", rowResize: false, bare: true },
+};
 // The time cards and the table side by side (by request, 2026-12-18), the
 // sector's detail under them, the Perfect Run's view last; the map stands
 // apart, a column of its own beside all of them.
@@ -8698,6 +8796,7 @@ function TabCards({
     /** Holds editable cards of its own: nothing laid over it while
      * editing but the width handle, so those stay in reach (2026-12-18). */
     bare?: boolean;
+    className?: string;
   }[];
   /** The widths a card keeps of its own, px; the rest share the row. */
   ownW?: Partial<Record<LayoutId, number>>;
@@ -8740,6 +8839,7 @@ function TabCards({
             // request, 2026-12-20): the cards below it scroll to their
             // event, and the map above is where it is drawn.
             card.id === "map" && "max-lg:order-first!",
+            card.className,
           )}
         >
           {card.node}
