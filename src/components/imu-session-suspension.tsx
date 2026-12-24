@@ -9,7 +9,15 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
-import { Activity, ChevronRight, Info, Repeat2, Waves } from "lucide-react";
+import {
+  Activity,
+  ChevronRight,
+  Gauge,
+  Info,
+  Repeat2,
+  Ruler,
+  Waves,
+} from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -200,6 +208,40 @@ function Pill({
     >
       {children}
     </span>
+  );
+}
+
+/** A setup row's mark: a gauge for the pressure, a ruler for the SAG, and
+ * for the damper an arrow onto the ground line (compression) or off it
+ * (rebound), with one head for the low-speed circuit and two for the high. */
+function KnobIcon({ knob }: { knob: SuspensionKnob | "sag" }) {
+  const cls = "size-[18px] shrink-0";
+  if (knob === "pressurePsi")
+    return <Gauge aria-hidden strokeWidth={1.75} className={cls} />;
+  if (knob === "sag")
+    return <Ruler aria-hidden strokeWidth={1.75} className={cls} />;
+  const heads =
+    knob === "compressionHigh" || knob === "reboundHigh" ? [0, 5] : [0];
+  const down = knob.startsWith("compression");
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={cls}
+      aria-hidden
+    >
+      <path d="M4 21h16M12 3v14" />
+      {heads.map((d) => (
+        <path
+          key={d}
+          d={down ? `M7 ${12 - d}l5 5 5-5` : `M7 ${8 + d}l5-5 5 5`}
+        />
+      ))}
+    </svg>
   );
 }
 
@@ -1877,11 +1919,11 @@ function SetupCard({
   const value = (knob: SuspensionKnob, n: number) =>
     t.value(knob, proNumber(n, locale));
   const sag = sagPercent(damper);
-  const rows: [string, string][] = damper
+  const rows: [string, string, SuspensionKnob | "sag"][] = damper
     ? knobsOf(damper).flatMap((knob) => {
         const v = damper[knob];
         return v != null
-          ? [[t.knobs[knob], value(knob, v)] as [string, string]]
+          ? [[t.knobs[knob], value(knob, v), knob] as (typeof rows)[number]]
           : [];
       })
     : [];
@@ -1889,6 +1931,7 @@ function SetupCard({
     rows.splice(damper.pressurePsi != null ? 1 : 0, 0, [
       s.sag,
       `${proNumber(damper.sagMm, locale)} mm${sag != null ? ` (${pct(sag, locale)})` : ""}`,
+      "sag",
     ]);
   const ask = (comfortable: boolean) => (change: KnobChange) => {
     setSaving({ change, comfortable });
@@ -1938,12 +1981,15 @@ function SetupCard({
           <p className="mt-0.5 text-sm text-muted-foreground">{setup.label}</p>
         )}
         <dl className="mt-4">
-          {rows.map(([label, v]) => (
+          {rows.map(([label, v, knob]) => (
             <div
               key={label}
-              className="flex justify-between gap-3 border-t border-border py-2"
+              className="flex items-center justify-between gap-3 border-t border-border py-2"
             >
-              <dt className="text-sm text-muted-foreground">{label}</dt>
+              <dt className="flex min-w-0 items-center gap-2.5 text-sm text-muted-foreground">
+                <KnobIcon knob={knob} />
+                {label}
+              </dt>
               <dd className="text-[15px] font-semibold tabular-nums">{v}</dd>
             </div>
           ))}
