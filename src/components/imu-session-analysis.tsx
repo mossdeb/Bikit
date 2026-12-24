@@ -8782,7 +8782,7 @@ function LayoutEditButtons({
         aria-pressed={layout.editing}
         onClick={() => layout.setEditing(!layout.editing)}
         className={cn(
-          "flex h-10 cursor-pointer items-center gap-2 rounded-full px-3.5 text-sm font-medium transition-colors",
+          "flex h-10 cursor-pointer items-center gap-2 rounded-full px-3.5 text-sm font-medium whitespace-nowrap transition-colors",
           layout.editing
             ? "bg-foreground text-background"
             : "bg-muted hover:bg-card dark:hover:bg-emphasis",
