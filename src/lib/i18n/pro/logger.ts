@@ -132,6 +132,20 @@ const en = {
       empty: "Empty file",
       refresh: "Read the list again",
       download: (name: string) => `Download: ${name}`,
+      all: {
+        button: "Download all (ZIP)",
+        listing: "Finding the files…",
+        progress: (n: number, total: number, name: string, percent: number) =>
+          `${n} of ${total} · ${name} · ${percent}%`,
+        none: "The logger has no files to download.",
+        done: (n: number) => `ZIP saved with ${n} ${n === 1 ? "file" : "files"}.`,
+        activeOnly:
+          "This firmware can't list every file, so the ZIP has the logs and the active calibration only.",
+        failed: (n: number, total: number) =>
+          `${n} of ${total} files failed. The others are kept, checked.`,
+        retry: "Retry failed",
+        partial: (n: number) => `Save ZIP with ${n}`,
+      },
       items: {
         LOG: { label: "Diagnostic log", hint: "Download logger diagnostic history" },
         LOG_OLD: { label: "Previous diagnostic log", hint: "Download the archived log" },
@@ -370,6 +384,21 @@ const pt: typeof en = {
       empty: "Ficheiro vazio",
       refresh: "Ler a lista outra vez",
       download: (name: string) => `Descarregar: ${name}`,
+      all: {
+        button: "Descarregar todos (ZIP)",
+        listing: "A procurar os ficheiros…",
+        progress: (n: number, total: number, name: string, percent: number) =>
+          `${n} de ${total} · ${name} · ${percent}%`,
+        none: "O logger não tem ficheiros para descarregar.",
+        done: (n: number) =>
+          `ZIP guardado com ${n} ${n === 1 ? "ficheiro" : "ficheiros"}.`,
+        activeOnly:
+          "Este firmware não lista todos os ficheiros: o ZIP só tem os registos e a calibração ativa.",
+        failed: (n: number, total: number) =>
+          `${n === 1 ? "Falhou" : "Falharam"} ${n} de ${total} ficheiros. Os outros ficam guardados aqui, já validados.`,
+        retry: "Repetir em falta",
+        partial: (n: number) => `Guardar ZIP com ${n}`,
+      },
       items: {
         LOG: { label: "Registo de diagnóstico", hint: "Descarrega o histórico de diagnóstico do logger" },
         LOG_OLD: { label: "Registo de diagnóstico anterior", hint: "Descarrega o registo arquivado" },

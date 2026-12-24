@@ -8,6 +8,7 @@ import {
   parseSessionLine,
 } from "./protocol";
 import { SimulatedLoggerTransport } from "./simulated-transport";
+import { batchZipFiles, downloadAll } from "./download-all";
 import type { BikitTransport, ControlWriteMode } from "./transport";
 
 /**
@@ -703,7 +704,7 @@ describe("the logger's own files", () => {
     return device.download(cal);
   }
 
-  it("reads the firmware's FILE line, and leaves unknown keys out", () => {
+  it("reads the firmware's FILE line, and takes keys it does not know", () => {
     expect(parseFileLine("FILE LOG 10001 5120 BIKIT.LOG")).toEqual({
       key: "LOG",
       transferId: 10001,
@@ -711,7 +712,8 @@ describe("the logger's own files", () => {
       name: "BIKIT.LOG",
     });
     expect(parseFileLine("FILE CAL 10003 128 /BIKIT/BENCH.CAL")?.name).toBe("BENCH.CAL");
-    expect(parseFileLine("FILE SECRETS 10009 64 X")).toBeNull();
+    expect(parseFileLine("FILE CAL_BENCH_A 10011 236 BENCH.CAL")?.key).toBe("CAL_BENCH_A");
+    expect(parseFileLine("FILE 7 10011 236 X")).toBeNull();
     expect(parseFileLine("FILE LOG 5120 BIKIT.LOG")).toBeNull();
     expect(parseFileLine("FILES_BEGIN")).toBeNull();
   });
@@ -750,8 +752,51 @@ describe("the logger's own files", () => {
     ["FILE_CRC of another file", (l: string) => l.replace("FILE_CRC 10003", "FILE_CRC 10001"), /CRC recebido/],
     ["TRANSFER_END of another file", (l: string) => l.replace("TRANSFER_END 10003", "TRANSFER_END 10001"), /fim da transferência/],
     ["a CRC that does not match", (l: string) => l.replace(/^(FILE_CRC 10003) .*/, "$1 00000000"), /não confere/],
+    ["a size other than the one listed", (l: string) => l.replace("TRANSFER_BEGIN 10003 128", "TRANSFER_BEGIN 10003 64"), /mudou de tamanho/],
     ["no FILE_CRC at all", (l: string) => (l.startsWith("FILE_CRC") ? null : l), /não enviou o CRC/],
   ])("refuses %s", async (_, alter, message) => {
     await expect(altered(alter)).rejects.toThrow(message);
+  });
+
+  it("lists every file with FILES_ALL and downloads them in turn, an empty one too", async () => {
+    const device = await BikitDevice.connect(new SimulatedLoggerTransport(0));
+    const files = (await device.listFiles({ all: true })) ?? [];
+    expect(files.map((f) => f.key)).toEqual([
+      "LOG", "CAL_FIELD", "CAL_FIELD_SAG", "CAL_FIELD_CH0", "CAL_FIELD_CH1", "CAL_BENCH_A", "CAL_BENCH_B",
+    ]);
+    const batch = await downloadAll(files, async (f) => (await device.download(f)).bytes);
+    expect(batch.failed).toEqual([]);
+    expect(batchZipFiles(batch).map((f) => [f.name, f.bytes.length])).toEqual(
+      files.map((f) => [f.name, f.size]),
+    );
+    expect(batch.done.get("CAL_BENCH_B")?.length).toBe(0);
+  });
+
+  it("keeps what arrived when one fails, and retries only that one", async () => {
+    const file = (key: string, transferId: number) => ({ key, transferId, size: 1, name: key });
+    const files = [file("A", 1), file("B", 2), file("C", 3)];
+    const asked: string[] = [];
+    let broken = true;
+    const get = async (f: { key: string }) => {
+      asked.push(f.key);
+      if (f.key === "B" && broken) throw new Error("falhou");
+      return new Uint8Array([1]).buffer;
+    };
+    const first = await downloadAll(files, get);
+    expect(first.failed.map((f) => f.file.key)).toEqual(["B"]);
+    expect(batchZipFiles(first).map((f) => f.name)).toEqual(["A", "C"]);
+    broken = false;
+    const second = await downloadAll(files, get, { done: first.done });
+    expect(asked).toEqual(["A", "B", "C", "B"]);
+    expect(batchZipFiles(second).map((f) => f.name)).toEqual(["A", "B", "C"]);
+  });
+
+  it("does not take an earlier file's late TRANSFER_CANCELLED for its own", async () => {
+    const logger = new SimulatedLoggerTransport(0);
+    const device = await BikitDevice.connect(logger);
+    const cal = (await device.listFiles())!.find((f) => f.key === "CAL")!;
+    const pending = device.download(cal);
+    logger["send"]("TRANSFER_CANCELLED 10001 0");
+    expect((await pending).bytes.byteLength).toBe(128);
   });
 });

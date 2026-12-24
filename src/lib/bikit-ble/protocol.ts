@@ -478,7 +478,7 @@ export function parseSessionLine(
   return entry;
 }
 
-/** The logger's own files the app can download (2026-12-24): the
+/** The logger's own files the app knows by name (2026-12-24): the
  * diagnostic log and its archive, the active calibration, and the parts the
  * firmware keeps apart from it (the SAG reference, each channel's). */
 export const BIKIT_FILE_KEYS = [
@@ -492,7 +492,9 @@ export const BIKIT_FILE_KEYS = [
 export type BikitFileKey = (typeof BIKIT_FILE_KEYS)[number];
 
 export interface BikitFileEntry {
-  key: BikitFileKey;
+  /** The token GET asks for it by: one of BIKIT_FILE_KEYS, or another the
+   * firmware lists (FILES_ALL's CAL_FIELD, CAL_BENCH_A, …). */
+  key: string;
   /** The number the logger names this file by in the transfer's lines
    * (TRANSFER_BEGIN, FILE_CRC, TRANSFER_END): outside the sessions' 1–9999.
    * Always the one FILES sent, never assumed here. */
@@ -503,13 +505,13 @@ export interface BikitFileEntry {
 }
 
 /** `FILE <key> <transfer_id> <size> <name>`, one line of FILES' answer
- * (firmware V22 FILE EXPORT). Null for any other line, and for a key this
- * build does not know. */
+ * and FILES_ALL's. Null for any other line. Any well-formed key is taken,
+ * so a file a later firmware adds is not left out. */
 export function parseFileLine(line: string): BikitFileEntry | null {
   const [head, rawKey = "", rawId = "", rawSize = "", rawName] = line.trim().split(/\s+/);
   if (head !== "FILE" || !/^\d+$/.test(rawId) || !/^\d+$/.test(rawSize)) return null;
-  const key = BIKIT_FILE_KEYS.find((k) => k === rawKey.toUpperCase());
-  if (!key) return null;
+  const key = rawKey.toUpperCase();
+  if (!/^[A-Z][A-Z0-9_]*$/.test(key)) return null;
   return {
     key,
     transferId: Number(rawId),
@@ -553,6 +555,8 @@ export class BikitDeviceError extends Error {
 }
 
 const COMMAND_TIMEOUT_MS = 5_000;
+/** FILES opens and checks every file before it ends. */
+const FILES_TIMEOUT_MS = 15_000;
 /** The list is timed on silence between lines, not on the whole — see
  * listSessions. 20 s is generous for one SD open; the device pauses 12 ms
  * between lines when it is flowing. */
@@ -1383,16 +1387,20 @@ export class BikitDevice {
    * now, `CAL_SOURCE …` (not read), then `FILES_END` (firmware V22 FILE
    * EXPORT, 2026-12-24). Resolves null on firmware without it
    * (`ERROR UNKNOWN_COMMAND`).
+   *
+   * `all` asks `FILES_ALL` (V22 ALL FILES) instead, same answer: every file
+   * on the card as it is, old, invalid and empty calibrations included,
+   * where FILES lists only what the active calibration uses.
    */
-  listFiles(): Promise<BikitFileEntry[] | null> {
+  listFiles({ all = false }: { all?: boolean } = {}): Promise<BikitFileEntry[] | null> {
     const files: BikitFileEntry[] = [];
-    return this.request("FILES", (m) => {
+    return this.request(all ? "FILES_ALL" : "FILES", (m) => {
       if (m === "ERROR UNKNOWN_COMMAND") return { files: null };
       if (m === "FILES_END") return { files };
       const file = parseFileLine(m);
       if (file) files.push(file);
       return undefined;
-    }).then((r) => r.files);
+    }, FILES_TIMEOUT_MS).then((r) => r.files);
   }
 
   async cancel(): Promise<void> {
@@ -1403,7 +1411,8 @@ export class BikitDevice {
    * Downloads one session's .BKT, or one of the logger's own files as FILES
    * listed it (`GET LOG`, …), byte-exact. A file goes by its transferId in
    * the transfer's lines, and brings `FILE_CRC <id> <crc32 hex>` before
-   * TRANSFER_END: it resolves only with that CRC matching the bytes. Resolves with the file and the
+   * TRANSFER_END: it resolves only with that CRC matching the bytes. An
+   * empty file comes as BEGIN, CRC and END alone, with no DATA and no ACK. Resolves with the file and the
    * protocol counters; rejects on the device's refusal, a stall, a dropped
    * link, or the caller's abort. The bytes are NOT validated here — see
    * the file header.
@@ -1579,8 +1588,17 @@ export class BikitDevice {
             );
             return;
           }
-          if (!(total > 0) || !(payload > 0) || !(win > 0)) {
+          if (!(file ? total >= 0 : total > 0) || !(payload > 0) || !(win > 0)) {
             fail(new Error("TRANSFER_BEGIN sem geometria — firmware antigo?"));
+            return;
+          }
+          // The size FILES said — a log may have grown since, the rest not.
+          if (file && (file.key.startsWith("LOG") ? total < file.size : total !== file.size)) {
+            fail(
+              new Error(
+                `${file.key} mudou de tamanho (${total} bytes em vez de ${file.size}). Lê a lista outra vez.`,
+              ),
+            );
             return;
           }
           size = total;
@@ -1629,6 +1647,13 @@ export class BikitDevice {
           succeed();
           return;
         }
+        // The end of an earlier file's transfer, arriving late: not ours.
+        if (
+          file &&
+          message.startsWith("TRANSFER_CANCELLED") &&
+          Number(message.split(/\s+/)[1]) !== expectedId
+        )
+          return;
         if (isRefusal(message) || message.startsWith("TRANSFER_CANCELLED")) {
           fail(new BikitDeviceError(describeDeviceMessage(message), message));
         }

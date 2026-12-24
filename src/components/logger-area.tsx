@@ -64,6 +64,12 @@ import {
 } from "@/lib/bikit-ble/protocol";
 import { BikitPinForm, useBikitLink } from "@/components/use-bikit-link";
 import { useAdminUi } from "@/components/admin-ui";
+import {
+  batchZipFiles,
+  downloadAll,
+  type FileBatch,
+} from "@/lib/bikit-ble/download-all";
+import { zipStored } from "@/lib/zip";
 import { throttleBleProgress } from "@/lib/bikit-ble/progress";
 
 /**
@@ -234,22 +240,32 @@ export function LoggerArea({ simulate }: { simulate: boolean }) {
 
   /** The logger's own files (2026-12-24). A download keeps its place in
    * the queue to the end, so nothing else is written in the middle of it. */
-  const readFiles = useCallback(async () => {
+  const readFiles = useCallback(async (all = false) => {
     const device = linkedDevice();
     if (!device) throw new Error(td.deviceDisconnected);
-    return serial(() => device.listFiles());
+    return serial(() => device.listFiles({ all }));
   }, [linkedDevice, td]);
   async function downloadFile(file: BikitFileEntry, onPercent: (n: number) => void) {
     const device = linkedDevice();
     if (!device) throw new Error(td.deviceDisconnected);
-    const { bytes } = await serial(() =>
-      device.download(file, {
-        onProgress: throttleBleProgress((p) =>
-          onPercent(Math.floor((p.uniqueBytes / p.totalBytes) * 100)),
-        ),
-      }),
-    );
-    return bytes;
+    return serial(async () => {
+      try {
+        const { bytes } = await device.download(file, {
+          onProgress: throttleBleProgress((p) =>
+            onPercent(p.totalBytes ? Math.floor((p.uniqueBytes / p.totalBytes) * 100) : 100),
+          ),
+        });
+        return bytes;
+      } catch (e) {
+        // Refused on this side, the logger may still be sending: let go of
+        // it, and give it a moment, before the queue's next command.
+        if (device.isConnected) {
+          await device.cancel();
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        }
+        throw e;
+      }
+    });
   }
 
   // The finds come as notifications (V21.4.0), best effort: while the scan
@@ -391,7 +407,7 @@ export function LoggerArea({ simulate }: { simulate: boolean }) {
             files={
               // Past the lock and the first reads: INFO and CONFIG are in.
               phase.kind === "connected" && info && config.kind !== "loading"
-                ? { read: readFiles, download: downloadFile }
+                ? { read: readFiles, download: downloadFile, deviceName }
                 : null
             }
             pairing={
@@ -846,8 +862,10 @@ function LoggerSettings({
 
 /** What the files' card needs from the page (2026-12-24). */
 interface LoggerFiles {
-  read: () => Promise<BikitFileEntry[] | null>;
+  /** FILES, or FILES_ALL. */
+  read: (all?: boolean) => Promise<BikitFileEntry[] | null>;
   download: (file: BikitFileEntry, onPercent: (n: number) => void) => Promise<ArrayBuffer>;
+  deviceName: string | null;
 }
 
 /** The card's rows, with the name to save as when the logger gives none.
@@ -862,9 +880,9 @@ const LOGGER_FILES: { key: BikitFileKey; name: string; always?: boolean }[] = [
   { key: "CAL_CH1", name: "BIKIT.LCB" },
 ];
 
-function saveBytes(bytes: ArrayBuffer, name: string) {
+function saveBytes(bytes: BlobPart, name: string, type = "application/octet-stream") {
   const url = URL.createObjectURL(
-    new Blob([bytes], { type: "application/octet-stream" }),
+    new Blob([bytes], { type }),
   );
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -874,6 +892,13 @@ function saveBytes(bytes: ArrayBuffer, name: string) {
 }
 
 /** With no-break spaces, so the unit stays with its number. */
+const zipName = (deviceName: string | null) => {
+  const d = new Date();
+  const two = (n: number) => String(n).padStart(2, "0");
+  const device = (deviceName ?? "BIKIT").replace(/[^\w-]+/g, "_");
+  return `${device}_${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}_${two(d.getHours())}${two(d.getMinutes())}.zip`;
+};
+
 const fileSize = (bytes: number) =>
   bytes < 1024 ? `${bytes}\u00a0B` : `${(bytes / 1024).toFixed(1)}\u00a0KB`;
 
@@ -881,6 +906,12 @@ const fileSize = (bytes: number) =>
  * Diagnostics & Calibration (by request, 2026-12-24): the logger's log and
  * calibration files, saved to this computer. Dev info only. FILES says what
  * the card holds; a firmware without it says so, with the buttons off.
+ *
+ * "Download all" asks FILES_ALL — every file, not only the active
+ * calibration's — takes them one by one, each checked, and saves one ZIP.
+ * If some fail nothing is saved by itself: the rest is kept to retry only
+ * those, or to save without them. A new link starts afresh, so two loggers
+ * never share a ZIP.
  */
 function LoggerFilesCard({ files }: { files: LoggerFiles | null }) {
   const t = useProDict().logger.settings.files;
@@ -891,14 +922,26 @@ function LoggerFilesCard({ files }: { files: LoggerFiles | null }) {
   const [listing, setListing] = useState<Listing>({ kind: "loading" });
   /** Bumped to read the list again. */
   const [round, setRound] = useState(0);
-  const [active, setActive] = useState<{ key: BikitFileKey; percent: number } | null>(null);
-  const [failed, setFailed] = useState<{ key: BikitFileKey; message: string } | null>(null);
+  const [active, setActive] = useState<{ key: string; percent: number } | null>(null);
+  const [failed, setFailed] = useState<{ key: string; message: string } | null>(null);
+  /** The batch's step while it runs. */
+  const [running, setRunning] = useState<
+    { n: number; total: number; name: string; percent: number } | "listing" | null
+  >(null);
+  const [batch, setBatch] = useState<(FileBatch & { activeOnly: boolean }) | null>(null);
+  const [batchNote, setBatchNote] = useState<{ text: string; bad: boolean } | null>(null);
+  const busy = active !== null || running !== null;
   const read = files?.read;
   useEffect(() => {
     if (!read) return;
     let stopped = false;
     read().then(
-      (entries) => !stopped && setListing({ kind: "ready", entries }),
+      (entries) => {
+        if (stopped) return;
+        setListing({ kind: "ready", entries });
+        setBatch(null);
+        setBatchNote(null);
+      },
       (e) => !stopped && setListing({ kind: "error", message: describe(e) }),
     );
     return () => {
@@ -909,7 +952,7 @@ function LoggerFilesCard({ files }: { files: LoggerFiles | null }) {
   }, [read, round]);
 
   async function download(file: BikitFileEntry, name: string) {
-    if (!files || active) return;
+    if (!files || busy) return;
     const { key } = file;
     setFailed(null);
     setActive({ key, percent: 0 });
@@ -920,6 +963,64 @@ function LoggerFilesCard({ files }: { files: LoggerFiles | null }) {
       setFailed({ key, message: describe(e) });
     } finally {
       setActive(null);
+    }
+  }
+
+  function saveZip(b: FileBatch & { activeOnly: boolean }) {
+    const zipped = batchZipFiles(b);
+    saveBytes(zipStored(zipped), zipName(files?.deviceName ?? null), "application/zip");
+    setBatch(null);
+    setBatchNote({
+      text: [t.all.done(zipped.length), b.activeOnly && t.all.activeOnly]
+        .filter(Boolean)
+        .join(" "),
+      bad: false,
+    });
+  }
+
+  /** From the start, or only what failed in `before`. */
+  async function runAll(before: (FileBatch & { activeOnly: boolean }) | null) {
+    if (!files || busy) return;
+    setBatchNote(null);
+    setFailed(null);
+    try {
+      let list = before?.files ?? null;
+      let activeOnly = before?.activeOnly ?? false;
+      if (!list) {
+        setRunning("listing");
+        list = await files.read(true);
+        if (!list) {
+          activeOnly = true;
+          list = await files.read();
+        }
+        if (!list?.length) {
+          setBatchNote({ text: list ? t.all.none : t.unsupported, bad: true });
+          return;
+        }
+      }
+      const total = list.length;
+      let step = { n: 0, total, name: "", percent: 0 };
+      const result = await downloadAll(
+        list,
+        (file) =>
+          files.download(file, (percent) => {
+            step = { ...step, percent };
+            setRunning(step);
+          }),
+        {
+          done: before?.done,
+          onFile: (file, index) => {
+            step = { n: index + 1, total, name: file.name ?? file.key, percent: 0 };
+            setRunning(step);
+          },
+        },
+      );
+      if (result.failed.length) setBatch({ ...result, activeOnly });
+      else saveZip({ ...result, activeOnly });
+    } catch (e) {
+      setBatchNote({ text: describe(e), bad: true });
+    } finally {
+      setRunning(null);
     }
   }
 
@@ -945,7 +1046,7 @@ function LoggerFilesCard({ files }: { files: LoggerFiles | null }) {
             size="icon"
             aria-label={t.refresh}
             title={t.refresh}
-            disabled={listing.kind === "loading" || active !== null}
+            disabled={listing.kind === "loading" || busy}
             onClick={() => setRound((n) => n + 1)}
           >
             <RefreshCw className="size-4" aria-hidden />
@@ -958,7 +1059,7 @@ function LoggerFilesCard({ files }: { files: LoggerFiles | null }) {
         if (!always && !entry) return null;
         const { label, hint } = t.items[key];
         const Icon = key.startsWith("LOG") ? FileText : SlidersHorizontal;
-        const running = active?.key === key ? active : null;
+        const current = active?.key === key ? active : null;
         const detail = !entries
           ? hint
           : !entry
@@ -977,9 +1078,9 @@ function LoggerFilesCard({ files }: { files: LoggerFiles | null }) {
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                {running && (
+                {current && (
                   <span className="text-sm text-muted-foreground tabular-nums">
-                    {running.percent}%
+                    {current.percent}%
                   </span>
                 )}
                 <Button
@@ -988,10 +1089,10 @@ function LoggerFilesCard({ files }: { files: LoggerFiles | null }) {
                   size="icon"
                   aria-label={t.download(label)}
                   title={t.download(label)}
-                  disabled={!entry || entry.size === 0 || active !== null}
+                  disabled={!entry || entry.size === 0 || busy}
                   onClick={() => entry && void download(entry, entry.name ?? name)}
                 >
-                  {running ? (
+                  {current ? (
                     <Loader2 className="size-5 motion-safe:animate-spin" aria-hidden />
                   ) : (
                     <Download className="size-5" aria-hidden />
@@ -1007,6 +1108,70 @@ function LoggerFilesCard({ files }: { files: LoggerFiles | null }) {
           </div>
         );
       })}
+      <div className="space-y-3 pt-5">
+        <Button
+          type="button"
+          variant="outline"
+          className="w-full tabular-nums"
+          disabled={!entries || busy}
+          onClick={() => void runAll(null)}
+        >
+          {running ? (
+            <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />
+          ) : (
+            <Download className="size-4" aria-hidden />
+          )}
+          {running === null
+            ? t.all.button
+            : running === "listing"
+              ? t.all.listing
+              : t.all.progress(running.n, running.total, running.name, running.percent)}
+        </Button>
+        {batch && !running && (
+          <div role="alert" className="space-y-3 text-sm">
+            <p className="text-destructive">
+              {t.all.failed(batch.failed.length, batch.files.length)}
+            </p>
+            <ul className="space-y-1 text-muted-foreground">
+              {batch.failed.map(({ file, message }) => (
+                <li key={file.key}>
+                  <span className="font-semibold">{file.name ?? file.key}</span>: {message}
+                </li>
+              ))}
+            </ul>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="inverted"
+                size="sm"
+                disabled={!files || busy}
+                onClick={() => void runAll(batch)}
+              >
+                {t.all.retry}
+              </Button>
+              {batch.done.size > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => saveZip(batch)}
+                >
+                  {t.all.partial(batch.done.size)}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+        {batchNote && (
+          <p
+            role={batchNote.bad ? "alert" : "status"}
+            className={cn("text-sm", batchNote.bad ? "text-destructive" : "text-muted-foreground")}
+          >
+            {batchNote.text}
+          </p>
+        )}
+      </div>
     </SettingsCard>
   );
 }

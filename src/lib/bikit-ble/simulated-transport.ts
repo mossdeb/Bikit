@@ -37,7 +37,10 @@ export class SimulatedLoggerTransport implements BikitTransport {
   };
 
   private data = new Set<(p: Uint8Array) => void>();
-  /** The logger's own files (2026-12-24), for FILES and GET <key>. The
+  /** The logger's own files (2026-12-24), for FILES, FILES_ALL and GET
+   * <key>. As in the firmware, FILES lists the active ones (ids to 10006),
+   * FILES_ALL the logs and the card's own files (10007 on), one of them
+   * empty here. The
    * calibrations are filler bytes, not real ones; no LOG_OLD, so a file
    * missing from the card can be seen too. */
   private readonly files: Record<string, { id: number; name: string; bytes: Uint8Array }> = {
@@ -52,6 +55,12 @@ export class SimulatedLoggerTransport implements BikitTransport {
     CAL_SAG: { id: 10004, name: "BIKIT.SAG", bytes: new Uint8Array(64).fill(0x5a) },
     CAL_CH0: { id: 10005, name: "BIKIT.LCA", bytes: new Uint8Array(64).fill(0xc0) },
     CAL_CH1: { id: 10006, name: "BIKIT.LCB", bytes: new Uint8Array(64).fill(0xc1) },
+    CAL_FIELD: { id: 10007, name: "BIKIT.CAL", bytes: new Uint8Array(128).fill(0xca) },
+    CAL_FIELD_SAG: { id: 10008, name: "BIKIT.SAG", bytes: new Uint8Array(40).fill(0x5a) },
+    CAL_FIELD_CH0: { id: 10009, name: "BIKIT.LCA", bytes: new Uint8Array(24).fill(0xc0) },
+    CAL_FIELD_CH1: { id: 10010, name: "BIKIT.LCB", bytes: new Uint8Array(24).fill(0xc1) },
+    CAL_BENCH_A: { id: 10011, name: "BENCH.CAL", bytes: new Uint8Array(236).fill(0xba) },
+    CAL_BENCH_B: { id: 10012, name: "BENCH.CAB", bytes: new Uint8Array(0) },
   };
   private transfer: { id: number; bytes: Uint8Array; windowEnd: number } | null = null;
   private static readonly PAYLOAD = 240;
@@ -406,18 +415,29 @@ export class SimulatedLoggerTransport implements BikitTransport {
       case "SESSIONS":
         return this.send("LIST_BEGIN 0", "LIST_END");
       case "FILES":
+      case "FILES_ALL": {
+        const all = head.toUpperCase() === "FILES_ALL";
         return this.send(
           "FILES_BEGIN",
-          ...Object.entries(this.files).map(([k, f]) => `FILE ${k} ${f.id} ${f.bytes.length} ${f.name}`),
+          ...Object.entries(this.files)
+            .filter(([, f]) => f.id <= 10002 || f.id > 10006 === all)
+            .map(([k, f]) => `FILE ${k} ${f.id} ${f.bytes.length} ${f.name}`),
           "CAL_SOURCE FIELD 1",
           "FILES_END",
         );
+      }
       case "GET": {
         const k = key.toUpperCase();
         if (/^\d+$/.test(k)) return this.send("ERROR SESSION_NOT_FOUND");
         const file = this.files[k];
         if (!file) return this.send("ERROR FILE_NOT_FOUND");
         if (this.transfer) return this.send("ERROR TRANSFER_ACTIVE");
+        if (!file.bytes.length)
+          return this.send(
+            `TRANSFER_BEGIN ${file.id} 0 ${SimulatedLoggerTransport.PAYLOAD} ${SimulatedLoggerTransport.WINDOW}`,
+            `FILE_CRC ${file.id} 00000000`,
+            `TRANSFER_END ${file.id} 0`,
+          );
         this.transfer = { id: file.id, bytes: file.bytes, windowEnd: 0 };
         this.send(
           `TRANSFER_BEGIN ${file.id} ${file.bytes.length} ${SimulatedLoggerTransport.PAYLOAD} ${SimulatedLoggerTransport.WINDOW}`,
