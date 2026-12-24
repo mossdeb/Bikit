@@ -141,6 +141,8 @@ const en = {
         CAL_CH1: { label: "CH1 calibration", hint: "Export the shock sensor's calibration" },
       },
     },
+    /** Above the Dev info cards. */
+    devTitle: "Dev settings",
     calBench: {
       title: "Calibration",
       label: "Bench test mode",
@@ -377,6 +379,7 @@ const pt: typeof en = {
         CAL_CH1: { label: "Calibração do CH1", hint: "Exporta a calibração do sensor do amortecedor" },
       },
     },
+    devTitle: "Dev settings",
     calBench: {
       title: "Calibração",
       label: "Modo de teste de bancada",

@@ -706,22 +706,6 @@ function LoggerSettings({
             />
           </SettingsCard>
         )}
-        {/* Calibration's bench tests (2026-12-07): a temporary flag,
-            CAL_BENCH, kept on the SD card. In the Dev info view only;
-            hidden once a CONFIG without the key says the firmware lacks
-            it. A refused SET (ERROR STORAGE_FAILED) leaves the switch on
-            the value last confirmed. */}
-        {adminUi && (config === null || config.calBench !== null) && (
-          <SettingsCard title={t.calBench.title}>
-            <ToggleRow
-              label={t.calBench.label}
-              hint={(on) => (on === true ? t.calBench.on : t.calBench.off)}
-              value={config ? config.calBench : null}
-              onSave={(on) => save("CAL_BENCH", on ? "1" : "0")}
-            />
-          </SettingsCard>
-        )}
-        {adminUi && <LoggerFilesCard files={files} />}
         </div>
         {/* The right column stacks: the vehicle, then the linear sensors
             (2026-11-22), so the left card's height is not left empty. */}
@@ -823,6 +807,39 @@ function LoggerSettings({
           </SettingsCard>
         </div>
       </div>
+      {/* The owner's tools, apart from the rider's settings: a line and a
+          title across both columns (by request, 2026-12-24). Dev info only. */}
+      {adminUi && (
+        <section aria-labelledby="logger-dev-settings" className="pt-6">
+          <div className="mb-5 flex items-center gap-4">
+            <h2
+              id="logger-dev-settings"
+              className="shrink-0 font-display text-xl font-semibold"
+            >
+              {t.devTitle}
+            </h2>
+            <span aria-hidden className="h-px flex-1 bg-border" />
+          </div>
+          <div className="grid items-start gap-4 lg:grid-cols-2">
+            {/* Calibration's bench tests (2026-12-07): a temporary flag,
+                CAL_BENCH, kept on the SD card. Hidden once a CONFIG without
+                the key says the firmware lacks it. A refused SET (ERROR
+                STORAGE_FAILED) leaves the switch on the value last
+                confirmed. */}
+            {(config === null || config.calBench !== null) && (
+              <SettingsCard title={t.calBench.title}>
+                <ToggleRow
+                  label={t.calBench.label}
+                  hint={(on) => (on === true ? t.calBench.on : t.calBench.off)}
+                  value={config ? config.calBench : null}
+                  onSave={(on) => save("CAL_BENCH", on ? "1" : "0")}
+                />
+              </SettingsCard>
+            )}
+            <LoggerFilesCard files={files} />
+          </div>
+        </section>
+      )}
     </div>
   );
 }
@@ -856,8 +873,9 @@ function saveBytes(bytes: ArrayBuffer, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** With no-break spaces, so the unit stays with its number. */
 const fileSize = (bytes: number) =>
-  bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
+  bytes < 1024 ? `${bytes}\u00a0B` : `${(bytes / 1024).toFixed(1)}\u00a0KB`;
 
 /**
  * Diagnostics & Calibration (by request, 2026-12-24): the logger's log and
