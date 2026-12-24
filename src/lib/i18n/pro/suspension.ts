@@ -267,16 +267,22 @@ const en = {
       aggressive: "Aggressive",
     },
     comfortable: "More comfortable",
-    comfortableNote: "More sensitive over small bumps",
+    comfortableNote: "Sensitivity over small bumps",
     aggressive: "More aggressive",
-    aggressiveNote: "More support under braking and on hard hits",
+    aggressiveNote: "Support under braking and on hard hits",
     current: "Current",
     first: "Change first",
-    was: (value: string) => `It was ${value}.`,
     sagBecomes: (mm: string, pct: string | null) =>
-      ` The SAG becomes ≈ ${mm} mm${pct ? ` (${pct})` : ""}`,
-    pressureStays: (value: string) => ` The pressure stays at ${value}`,
-    optional: "Optional changes, one at a time",
+      `Estimated SAG ≈ ${mm} mm${pct ? ` (${pct})` : ""}`,
+    pressureStays: (value: string) => `The pressure stays at ${value}`,
+    optional: "Optional changes",
+    optionalNote: "One at a time, and only after the first change.",
+    forecast: "Expected behaviour",
+    forecastWay: {
+      more: "Higher",
+      less: "Lower",
+      unknown: "No forecast",
+    } as Record<"more" | "less" | "unknown", string>,
     when: {
       packing: "if the packing continues",
       vibration: "if a lot of vibration still gets through",
@@ -284,11 +290,11 @@ const en = {
       "full-travel": "if it uses over 90% of the travel",
       "near-bottom": "if it gets close to bottoming out",
     } as Record<OptionalWhen, string>,
-    why: "Why",
-    whyComfortable: (s: SuspensionSide, left: string | null, still: boolean) =>
+    why: "Why?",
+    whyComfortable: (s: SuspensionSide, left: string | null) =>
       left == null
         ? `It lets the ${s} move more easily over small bumps, without touching the pressure.`
-        : `There were ${left} mm of travel left${still ? ` and the ${s} was nearly still on small impacts` : ""}: there is room to let it move more.`,
+        : `This session left ${left} mm of travel unused. Try a lower pressure to judge the sensitivity.`,
     whyAggressive: (used: string | null, pressure: boolean) =>
       pressure
         ? `It used ${used} of the travel: it needs more support before it bottoms out.`
@@ -308,7 +314,7 @@ const en = {
     invalid:
       "No setup suggestions: the zero is off by more than 10 mm. Calibrate the sensor and ride again.",
     foot: "A starting point to test, not a final tune. Make the priority change first and ride the same track; only then try an optional one. Clicks counted from closed. SAG estimated from the pressure.",
-    save: "Save with this change",
+    save: "Preview setup",
     saveTitle: "Create a new setup for the bike?",
     saveBody: (change: string) =>
       `It is a copy of this session's setup with one change: ${change}. This session keeps the setup it was ridden with, and the bike's next import starts from the new one.`,
@@ -585,16 +591,21 @@ const pt: typeof en = {
       aggressive: "Agressivo",
     },
     comfortable: "Mais confortável",
-    comfortableNote: "Mais sensível nas irregularidades pequenas",
+    comfortableNote: "Sensibilidade nas pequenas irregularidades",
     aggressive: "Mais agressivo",
-    aggressiveNote: "Mais apoio a travar e em pancadas fortes",
+    aggressiveNote: "Apoio a travar e nas pancadas fortes",
     current: "Atual",
     first: "Muda primeiro",
-    was: (value) => `Antes: ${value}.`,
-    sagBecomes: (mm, pct) =>
-      ` O SAG passa a ≈ ${mm} mm${pct ? ` (${pct})` : ""}`,
-    pressureStays: (value) => ` A pressão fica nos ${value}`,
-    optional: "Ajustes opcionais, um de cada vez",
+    sagBecomes: (mm, pct) => `SAG estimado ≈ ${mm} mm${pct ? ` (${pct})` : ""}`,
+    pressureStays: (value) => `A pressão fica nos ${value}`,
+    optional: "Ajustes opcionais",
+    optionalNote: "Um de cada vez, e só depois da primeira alteração.",
+    forecast: "Comportamento previsto",
+    forecastWay: {
+      more: "Maior",
+      less: "Menor",
+      unknown: "Sem previsão",
+    },
     when: {
       packing: "se o packing continuar",
       vibration: "se ainda passar muita vibração",
@@ -602,11 +613,11 @@ const pt: typeof en = {
       "full-travel": "se usar mais de 90% do curso",
       "near-bottom": "se chegar perto do fundo",
     },
-    why: "Porquê",
-    whyComfortable: (s, left, still) =>
+    why: "Porquê?",
+    whyComfortable: (s, left) =>
       left == null
         ? `Deixa o ${s === "fork" ? "garfo" : "amortecedor"} mexer com mais facilidade nas irregularidades pequenas, sem mexer na pressão.`
-        : `Sobraram ${left} mm de curso${still ? ` e o ${s === "fork" ? "garfo" : "amortecedor"} ficou quase parado em impactos pequenos` : ""}: há margem para o deixar mexer mais.`,
+        : `Nesta sessão sobraram ${left} mm de curso. Experimenta uma pressão menor para avaliar a sensibilidade.`,
     whyAggressive: (used, pressure) =>
       pressure
         ? `Usou ${used} do curso: precisa de mais apoio antes de chegar ao fundo.`
@@ -626,7 +637,7 @@ const pt: typeof en = {
     invalid:
       "Sem sugestões de setup: o zero está desviado mais de 10 mm. Calibra o sensor e volta a andar.",
     foot: "Ponto de partida para testar, não uma afinação final. Muda primeiro a alteração prioritária e anda na mesma pista; só depois experimenta um ajuste opcional. Cliques contados a partir de fechado. SAG estimado pela pressão.",
-    save: "Guardar com esta alteração",
+    save: "Pré-visualizar setup",
     saveTitle: "Criar um setup novo na bicicleta?",
     saveBody: (change) =>
       `É uma cópia do setup desta sessão com uma alteração: ${change}. Esta sessão fica com o setup com que foi feita, e a próxima importação desta bicicleta parte do novo.`,

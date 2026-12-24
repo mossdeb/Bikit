@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ImuSuspensionTrace } from "./format";
 import {
   behaviourAdvice,
+  forecastOf,
   sagAfter,
   setupPlans,
   setupWithChange,
@@ -291,6 +292,24 @@ describe("suspension advice", () => {
     expect(
       behaviourAdvice({ ...r0213, zero: bad.zero }, damper).first,
     ).toBeNull();
+  });
+
+  it("forecasts a direction only where the tuning rules give one", () => {
+    expect(forecastOf({ knob: "pressurePsi", from: 95, to: 90 })).toEqual({
+      absorption: "more",
+      control: null,
+      support: "less",
+      recovery: null,
+    });
+    expect(forecastOf({ knob: "compressionLow", from: 10, to: 8 })).toEqual({
+      absorption: "less",
+      control: "more",
+      support: "more",
+      recovery: null,
+    });
+    expect(
+      Object.values(forecastOf({ knob: "reboundLow", from: 10, to: 11 })),
+    ).toEqual([null, null, null, null]);
   });
 
   it("turns only the dials the damper has", () => {

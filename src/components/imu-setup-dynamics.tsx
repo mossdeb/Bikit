@@ -304,7 +304,9 @@ export function ImuSetupDynamics({
   );
 }
 
-function AxisMark({ axisKey }: { axisKey: DynamicsAxisKey }) {
+/** An axis's mark, alone: it plays inside an `.axis-card` under the mouse.
+ * Shared with the Suspensão tab's forecast. */
+export function AxisMark({ axisKey }: { axisKey: DynamicsAxisKey }) {
   const { Icon, className } = AXIS_ICONS[axisKey];
   return <Icon className={cn("text-foreground", className)} />;
 }

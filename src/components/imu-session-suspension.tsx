@@ -11,12 +11,18 @@ import {
 } from "react";
 import {
   Activity,
+  ArrowDownRight,
+  ArrowRight,
+  ArrowUpRight,
+  ChartNoAxesColumn,
+  ChevronDown,
   ChevronRight,
   Gauge,
   Info,
   Repeat2,
   Ruler,
   Waves,
+  Zap,
 } from "lucide-react";
 import {
   AlertDialog,
@@ -28,6 +34,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { AxisMark } from "@/components/imu-setup-dynamics";
 import { useProDict, useProLocale } from "@/components/pro-locale";
 import { createImuBikeSetup } from "@/lib/actions/imu-setups";
 import { DARK_CARD_HAIRLINE } from "@/lib/card-styles";
@@ -45,15 +52,18 @@ import {
 import {
   barelyMoves,
   behaviourAdvice,
+  forecastOf,
   NEAR_FULL_TRAVEL_PCT,
   recoversLessWhenFast,
   sagAfter,
   setupPlans,
   setupWithChange,
   type KnobChange,
+  type AxisForecast,
   type SetupPlan,
   type SuspensionKnob,
 } from "@/lib/imu/suspension-advice";
+import { DYNAMICS_AXES, type DynamicsAxisKey } from "@/lib/imu/setup-dynamics";
 import {
   analyseSuspension,
   FAST_HITS_PER_S,
@@ -1779,12 +1789,51 @@ function knobsOf(damper: ImuDamperSetup): SuspensionKnob[] {
 
 type SetupColumn = "comfortable" | "current" | "aggressive";
 
+/** One axis of the comparison and the way the change should take it, under
+ * the axis's own mark, which plays while the mouse is over the tile
+ * (`axis-card`, globals.css). The marks have arrows of their own, so the way
+ * is told beside its word, in the violet, up or down alike: neither is good
+ * on its own. */
+function ForecastTile({
+  axis,
+  name,
+  way,
+}: {
+  axis: DynamicsAxisKey;
+  name: string;
+  way: AxisForecast;
+}) {
+  const t = useProDict().suspension.setup;
+  const Icon =
+    way === "more" ? ArrowUpRight : way === "less" ? ArrowDownRight : null;
+  return (
+    <li className="axis-card flex min-w-0 items-center gap-3 rounded-[12px] border border-border px-3 py-1.5 @min-[320px]/forecast:py-2.5">
+      <span className="flex h-9 w-[34px] shrink-0 items-center justify-center">
+        <AxisMark axisKey={axis} />
+      </span>
+      {/* On one line where two tiles would cut the names short. */}
+      <span className="flex min-w-0 flex-1 items-center justify-between gap-2 @min-[320px]/forecast:block">
+        <span className="block text-sm leading-tight font-semibold">
+          {name}
+        </span>
+        <span className="flex items-center gap-1 text-[13px] text-muted-foreground">
+          {Icon && <Icon aria-hidden className="size-4 text-chart-2" />}
+          {t.forecastWay[way ?? "unknown"]}
+        </span>
+      </span>
+    </li>
+  );
+}
+
+/** A setup to try (redrawn 2026-12-24 from a supplied layout): the one
+ * change to make first, large, what it should do to the comparison's four
+ * axes, why, and the optional changes folded away. */
 function PlanCard({
   a,
   plan,
   comfortable,
   damper,
-  onSave,
+  onPreview,
   t,
   locale,
 }: {
@@ -1793,98 +1842,156 @@ function PlanCard({
   comfortable: boolean;
   damper: ImuDamperSetup | undefined;
   /** Absent without a bike to save to. */
-  onSave?: (change: KnobChange) => void;
+  onPreview?: (change: KnobChange) => void;
   t: Dict;
   locale: Locale;
 }) {
   const s = t.setup;
+  const { axes } = useProDict().compare;
+  const Icon = comfortable ? Waves : Zap;
+  const head = (
+    <div className="flex items-center gap-3">
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-muted">
+        <Icon aria-hidden className="size-5" />
+      </span>
+      <div className="min-w-0">
+        <h3 className="text-lg leading-tight font-semibold">
+          {comfortable ? s.comfortable : s.aggressive}
+        </h3>
+        <p className="mt-0.5 text-sm leading-snug text-muted-foreground">
+          {comfortable ? s.comfortableNote : s.aggressiveNote}
+        </p>
+      </div>
+    </div>
+  );
+  const shell =
+    "flex h-full min-w-0 flex-col rounded-[18px] border border-border p-4 @min-[1100px]:p-5";
+  if (!plan)
+    return (
+      <section className={shell}>
+        {head}
+        <p className="mt-4 text-sm text-muted-foreground">{s.none}</p>
+      </section>
+    );
+  const { first } = plan;
   const value = (knob: SuspensionKnob, n: number) =>
     t.value(knob, proNumber(n, locale));
-  const sag = plan && sagAfter(damper, plan.first);
-  const pressure = plan?.first.knob === "pressurePsi";
+  const pressure = first.knob === "pressurePsi";
+  const sag = sagAfter(damper, first);
   const used = a.usedPct != null ? pct(a.usedPct, locale) : null;
+  // "90 psi" with the figure large and its unit small.
+  const [figure, unit] = value(first.knob, first.to).split(" ");
+  const note = sag
+    ? s.sagBecomes(
+        proNumber(sag.mm, locale, 1),
+        sag.pct != null ? pct(sag.pct, locale) : null,
+      )
+    : !comfortable && !pressure && damper?.pressurePsi != null
+      ? s.pressureStays(value("pressurePsi", damper.pressurePsi))
+      : null;
+  const forecast = forecastOf(first);
   return (
-    <section className="flex h-full min-w-0 flex-col rounded-[18px] border border-border p-4 sm:p-6">
-      <h3 className="text-lg leading-tight font-semibold">
-        {comfortable ? s.comfortable : s.aggressive}
-      </h3>
-      <p className="mt-0.5 text-sm text-muted-foreground">
-        {comfortable ? s.comfortableNote : s.aggressiveNote}
-      </p>
-      {plan ? (
-        <>
-          <div className="mt-4 rounded-[14px] bg-muted px-3.5 py-3">
-            <p className="text-[13px] font-semibold text-muted-foreground">
-              {s.first}
-            </p>
-            <div className="mt-0.5 flex flex-wrap items-center justify-between gap-x-3">
-              <p className="text-[17px] font-semibold">
-                {t.knobs[plan.first.knob]}
-              </p>
-              <Change change={plan.first} className="text-xl" />
-            </div>
-            <p className="mt-1 text-[13px] text-muted-foreground">
-              {s.was(value(plan.first.knob, plan.first.from))}
-              {sag
-                ? s.sagBecomes(
-                    proNumber(sag.mm, locale, 1),
-                    sag.pct != null ? pct(sag.pct, locale) : null,
-                  )
-                : !comfortable && damper?.pressurePsi != null && !pressure
-                  ? s.pressureStays(value("pressurePsi", damper.pressurePsi))
-                  : ""}
-            </p>
-          </div>
-          {plan.optional.length > 0 && (
-            <>
-              <p className="mt-4 mb-1 text-[13px] font-semibold text-muted-foreground">
-                {s.optional}
-              </p>
-              <ul>
-                {plan.optional.map((o) => (
-                  <li
-                    key={o.change.knob}
-                    className="flex items-center justify-between gap-3 border-t border-border py-1.5"
-                  >
-                    <span className="min-w-0">
-                      <span className="block text-sm font-medium">
-                        {t.knobs[o.change.knob]}
-                      </span>
-                      <span className="block text-xs text-muted-foreground">
-                        {s.when[o.when]}
-                      </span>
-                    </span>
-                    <Change change={o.change} quiet className="text-sm" />
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          <p className="mt-4 text-sm font-semibold">{s.why}</p>
-          <p className="mt-0.5 mb-5 text-sm text-muted-foreground">
-            {comfortable
-              ? s.whyComfortable(
-                  a.side,
-                  pressure && a.travelMm != null
-                    ? proNumber(a.travelMm - a.maxMm, locale, 0)
-                    : null,
-                  barelyMoves(a),
-                )
-              : s.whyAggressive(used, pressure)}
+    <section className={shell}>
+      {head}
+      <div className="mt-4 rounded-[14px] bg-muted px-4 py-3.5">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+          <p className="text-[15px] font-semibold">{t.knobs[first.knob]}</p>
+          <p className="text-[13px] text-muted-foreground">{s.first}</p>
+        </div>
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <p className="flex items-center gap-2.5 font-display tabular-nums">
+            <span className="text-xl font-semibold text-muted-foreground">
+              {proNumber(first.from, locale)}
+            </span>
+            <ArrowRight
+              aria-hidden
+              className="size-[18px] text-muted-foreground"
+            />
+            <span className="flex items-baseline gap-1.5">
+              <span className="text-4xl leading-tight font-bold">{figure}</span>
+              <span className="text-[17px] font-semibold">{unit}</span>
+            </span>
           </p>
-          {onSave && (
-            <button
-              type="button"
-              onClick={() => onSave(plan.first)}
-              className="mt-auto h-11 cursor-pointer rounded-[14px] border border-border px-4 text-[15px] font-semibold transition-colors hover:bg-muted"
-            >
-              {s.save}
-            </button>
-          )}
-        </>
-      ) : (
-        <p className="mt-4 text-sm text-muted-foreground">{s.none}</p>
-      )}
+          <span className="rounded-full bg-primary px-3 py-1 text-sm leading-tight font-semibold text-primary-foreground tabular-nums">
+            {first.to > first.from ? "+" : "−"}
+            {value(first.knob, Math.abs(first.to - first.from))}
+          </span>
+        </div>
+        {note && (
+          <p className="mt-1 text-[13px] text-muted-foreground">{note}</p>
+        )}
+      </div>
+      <h4 className="mt-4 mb-2.5 flex items-center gap-2 text-sm font-semibold text-muted-foreground">
+        <ChartNoAxesColumn aria-hidden className="size-[18px]" />
+        {s.forecast}
+      </h4>
+      <div className="@container/forecast">
+        <ul className="grid gap-1.5 @min-[320px]/forecast:grid-cols-2 @min-[320px]/forecast:gap-2.5">
+          {DYNAMICS_AXES.map(({ key }) => (
+            <ForecastTile
+              key={key}
+              axis={key}
+              name={axes[key].name}
+              way={forecast[key]}
+            />
+          ))}
+        </ul>
+      </div>
+      <p className="mt-4 mb-4 text-sm text-muted-foreground">
+        <span className="font-semibold text-foreground">{s.why}</span>{" "}
+        {comfortable
+          ? s.whyComfortable(
+              a.side,
+              pressure && a.travelMm != null
+                ? proNumber(a.travelMm - a.maxMm, locale, 0)
+                : null,
+            )
+          : s.whyAggressive(used, pressure)}
+      </p>
+      <div className="mt-auto">
+        {plan.optional.length > 0 && (
+          <details className="group -mx-4 border-t border-border px-4 @min-[1100px]:-mx-5 @min-[1100px]:px-5">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-3.5 text-[15px] font-semibold [&::-webkit-details-marker]:hidden">
+              {s.optional}
+              <ChevronDown
+                aria-hidden
+                className="size-[18px] text-muted-foreground transition-transform group-open:rotate-180"
+              />
+            </summary>
+            <p className="-mt-1.5 mb-2.5 text-[13px] text-muted-foreground">
+              {s.optionalNote}
+            </p>
+            <ul className="pb-3">
+              {plan.optional.map((o) => (
+                <li
+                  key={o.change.knob}
+                  className="flex items-center justify-between gap-3 border-t border-border py-1.5"
+                >
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium">
+                      {t.knobs[o.change.knob]}
+                    </span>
+                    <span className="block text-xs text-muted-foreground">
+                      {s.when[o.when]}
+                    </span>
+                  </span>
+                  <Change change={o.change} quiet className="text-sm" />
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {onPreview && (
+          <button
+            type="button"
+            onClick={() => onPreview(first)}
+            className="flex h-12 w-full cursor-pointer items-center justify-between gap-3 rounded-[12px] bg-foreground px-4 text-[15px] font-semibold text-background transition-opacity hover:opacity-90"
+          >
+            {s.save}
+            <ArrowRight aria-hidden className="size-[18px]" />
+          </button>
+        )}
+      </div>
     </section>
   );
 }
@@ -1963,7 +2070,7 @@ function SetupCard({
       plan={comfortable ? plans.comfortable : plans.aggressive}
       comfortable={comfortable}
       damper={damper}
-      onSave={setup.bikeId ? ask(comfortable) : undefined}
+      onPreview={setup.bikeId ? ask(comfortable) : undefined}
       t={t}
       locale={locale}
     />
@@ -2077,6 +2184,34 @@ function SetupCard({
                 s.saveSag}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {/* The whole setup as it will be, the change picked out. */}
+          {saving && damper && (
+            <dl className="rounded-[14px] bg-muted px-4 py-1">
+              {knobsOf(damper).flatMap((knob) => {
+                const v = damper[knob];
+                if (v == null) return [];
+                const changed = knob === saving.change.knob;
+                return (
+                  <div
+                    key={knob}
+                    className="flex items-center justify-between gap-3 border-b border-border py-2 last:border-b-0"
+                  >
+                    <dt className="flex min-w-0 items-center gap-2.5 text-sm text-muted-foreground">
+                      <KnobIcon knob={knob} />
+                      {t.knobs[knob]}
+                    </dt>
+                    <dd className="text-[15px] font-semibold">
+                      {changed ? (
+                        <Change change={saving.change} />
+                      ) : (
+                        <span className="tabular-nums">{value(knob, v)}</span>
+                      )}
+                    </dd>
+                  </div>
+                );
+              })}
+            </dl>
+          )}
           {result && !result.ok && (
             <p role="alert" className="text-sm text-destructive">
               {result.text}

@@ -17,6 +17,7 @@ import {
   type ImuSetupValues,
 } from "./setup";
 import { SAG_RANGE } from "./setup-balance";
+import type { DynamicsAxisKey } from "./setup-dynamics";
 import type { SuspensionAnalysis, SuspensionSide } from "./suspension-analysis";
 
 export type SuspensionKnob =
@@ -145,6 +146,35 @@ export function behaviourAdvice(
         : recovery
           ? "recovery"
           : null,
+  };
+}
+
+/** Which way an axis is expected to go: more, less, or not known. */
+export type AxisForecast = "more" | "less" | null;
+
+/**
+ * What a change should do to the four axes of the setup comparison, by the
+ * same tuning rules that page states (`compare.axes`): a direction, never an
+ * amount, and null where the rule depends on where the setting already is.
+ * It covers the dials a plan opens with, the spring and the low-speed
+ * compression. Neither says where the recovery goes, and the spring's rule
+ * says nothing of the control, so those stay unknown.
+ */
+export function forecastOf(
+  change: KnobChange,
+): Record<DynamicsAxisKey, AxisForecast> {
+  const up = change.to > change.from;
+  const spring = change.knob === "pressurePsi";
+  const compression =
+    change.knob === "compression" || change.knob === "compressionLow";
+  // Clicks count from closed: fewer is firmer.
+  const firmer = spring ? up : !up;
+  const known = spring || compression;
+  return {
+    absorption: known ? (firmer ? "less" : "more") : null,
+    control: compression ? (firmer ? "more" : "less") : null,
+    support: known ? (firmer ? "more" : "less") : null,
+    recovery: null,
   };
 }
 
