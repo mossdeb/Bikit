@@ -90,8 +90,10 @@ const en = {
     recovery: "Recovery between impacts",
     slow: "Spaced impacts",
     fast: "Fast impacts, over 5 per second",
-    recoveryDrops: (s: SuspensionSide, n: number) =>
-      `The ${s} recovers less travel when the hits come faster. Only ${n} fast cases.`,
+    recoveryDrops: (s: SuspensionSide, n: number, packed: string | null) =>
+      `The ${s} recovers less when the hits come faster${packed ? `, and in ${packed} it stayed more and more compressed` : ""}. Only ${n} fast cases.`,
+    recoveryPacked: (s: SuspensionSide, packed: string) =>
+      ` In ${packed} the ${s} stayed more and more compressed.`,
     recoveryFine: (s: SuspensionSide, n: number) =>
       `The ${s} recovers much the same at both rhythms. ${n} fast cases.`,
     recoveryFew: "Too few hits in a row to compare the two rhythms.",
@@ -411,8 +413,10 @@ const pt: typeof en = {
     recovery: "Recuperação entre impactos",
     slow: "Impactos espaçados",
     fast: "Impactos rápidos, mais de 5 por segundo",
-    recoveryDrops: (s, n) =>
-      `O ${s === "fork" ? "garfo" : "amortecedor"} recupera menos curso quando as pancadas são mais frequentes. Só há ${n} casos rápidos.`,
+    recoveryDrops: (s, n, packed) =>
+      `O ${s === "fork" ? "garfo" : "amortecedor"} recupera menos quando as pancadas são mais frequentes${packed ? `, e em ${packed} foi ficando mais comprimido` : ""}. Só há ${n} casos rápidos.`,
+    recoveryPacked: (s, packed) =>
+      ` Em ${packed} o ${s === "fork" ? "garfo" : "amortecedor"} foi ficando mais comprimido.`,
     recoveryFine: (s, n) =>
       `O ${s === "fork" ? "garfo" : "amortecedor"} recupera de forma parecida nos dois ritmos. Há ${n} casos rápidos.`,
     recoveryFew: "Há poucas pancadas seguidas para comparar os dois ritmos.",

@@ -554,6 +554,10 @@ function Behaviour({
   const share = impacts > 0 ? a.impacts.still / impacts : 0;
   const drops = recoversLessWhenFast(a);
   const { slowPct, fastPct, fast } = a.rhythm;
+  const runs = a.sequences;
+  // "2 de 3 sequências", as the Pancadas seguidas card counts them.
+  const packing = runs ? t.sequence.packingOf(runs.packing, runs.count) : null;
+  const packed = runs != null && runs.packing > 0 ? packing : null;
   // A pattern found with no change to go with it has a reason of its own.
   const box = (key: "impacts" | "vibrations" | "recovery", found: boolean) => {
     const change = advice[key];
@@ -656,11 +660,13 @@ function Behaviour({
           Icon={Repeat2}
           title={b.recovery}
           note={
-            slowPct == null || fastPct == null
-              ? b.recoveryFew
-              : drops
-                ? b.recoveryDrops(a.side, fast)
-                : b.recoveryFine(a.side, fast)
+            drops
+              ? b.recoveryDrops(a.side, fast, packed)
+              : `${
+                  slowPct == null || fastPct == null
+                    ? b.recoveryFew
+                    : b.recoveryFine(a.side, fast)
+                }${packed ? b.recoveryPacked(a.side, packed) : ""}`
           }
           advice={box("recovery", drops)}
         >
@@ -680,6 +686,12 @@ function Behaviour({
               <Bar share={value ?? 0} attention={attention} />
             </div>
           ))}
+          {packing && (
+            <p className="flex flex-wrap justify-between gap-x-3 border-t border-border pt-2.5 text-sm font-medium">
+              <span>{t.sequence.packing}</span>
+              <span className="font-semibold tabular-nums">{packing}</span>
+            </p>
+          )}
         </Reading>
       </div>
       {a.harshness.r != null && (
