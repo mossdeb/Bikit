@@ -18,6 +18,7 @@ import {
 import type {
   GpsChannels,
   ImuChannels,
+  ImuEvent,
   ImuSuspensionSensor,
   ImuSuspensionTrace,
 } from "./format";
@@ -45,6 +46,15 @@ const IMPACT_G = 2;
 const IMPACT_MERGE_MS = 300;
 /** Chatter from here up with the suspension barely moving is worth a look. */
 export const HIGH_CHATTER_G = 0.3;
+/** From this share of the travel up it is at the bottom, %, and it has to come
+ * back under the second before it can touch it again. */
+const BOTTOM_PCT = 95;
+const BOTTOM_LEFT_PCT = 85;
+/** A bounce: back out of a hit this fast, ms, past where it settles, and in
+ * again with the frame feeling no new hit, G. Coming out past it alone says
+ * nothing — on R0213, a slow fork, half of the hits did. */
+const BOUNCE_RETURN_MS = 250;
+const BOUNCE_QUIET_G = 1.5;
 /** The classes of shaft speed, m/s; the last has no top. */
 export const SPEED_EDGES = [0.05, 0.2, 0.5, 1, 1.5] as const;
 /** What the classes call low speed ends here, m/s. */
@@ -104,6 +114,13 @@ export interface SuspensionAnalysis {
     fastPct: number | null;
     fast: number;
   };
+  /** Every time it reached the bottom of its travel, and how fast it was
+   * going in; null without the travel. */
+  bottoms: { atMs: number; mps: number }[] | null;
+  /** Hits it came back out of quickly, and those it bounced after. */
+  bounces: { count: number; of: number };
+  /** How much deeper it sat under each braking than in the second before. */
+  dives: { atMs: number; mm: number }[];
   /** The chatter and the harshness read with the bike's speed taken out:
    * only with a GPS track. */
   speedControlled: boolean;
@@ -260,6 +277,8 @@ export function analyseSuspension(input: {
   sagMm: number | null;
   channels: Pick<ImuChannels, "tMs" | "ax" | "ay" | "az">;
   gps: Pick<GpsChannels, "tMs" | "speedMps"> | null;
+  /** The session's events, for its brakings. */
+  events?: ImuEvent[];
   /** The scale for a file that writes none (SHOCK_ASSUMED_SCALE). */
   assumed?: ImuSuspensionSensor;
 }): SuspensionAnalysisResult {
@@ -357,6 +376,40 @@ export function analyseSuspension(input: {
   for (const s of strokes) {
     if (largest.length === 6) break;
     if (largest.every((o) => Math.abs(o.atMs - s.atMs) > 1000)) largest.push(s);
+  }
+
+  // ---- Touches of the bottom ----
+  let bottoms: SuspensionAnalysis["bottoms"] = null;
+  if (travelMm) {
+    bottoms = [];
+    let touching = false;
+    for (let i = 0; i < m; i++) {
+      const share = (x[i] * 100) / travelMm;
+      if (touching) touching = share > BOTTOM_LEFT_PCT;
+      else if (share >= BOTTOM_PCT) {
+        touching = true;
+        let mps = 0;
+        for (let k = Math.max(0, i - 100 / GRID_MS); k <= i; k++)
+          mps = Math.max(mps, v[k]);
+        bottoms.push({ atMs: grid[i], mps });
+      }
+    }
+  }
+
+  // ---- How much deeper it sat under braking ----
+  const dives: SuspensionAnalysis["dives"] = [];
+  for (const e of input.events ?? []) {
+    if (e.kind !== "braking") continue;
+    const from = Math.round((e.startMs - start) / GRID_MS);
+    const to = Math.min(m, Math.round((e.endMs - start) / GRID_MS));
+    const lead = 1000 / GRID_MS;
+    if (from < lead || to - from < 200 / GRID_MS) continue;
+    dives.push({
+      atMs: e.startMs,
+      mm:
+        quantile(x.subarray(from, to), 0.5) -
+        quantile(x.subarray(from - lead, from), 0.5),
+    });
   }
 
   // ---- Runs of hits, and how each one was recovered from ----
@@ -510,6 +563,25 @@ export function analyseSuspension(input: {
     }
     return a;
   };
+  // ---- Out past where it settles and in again, with no hit to do it ----
+  const bounces = { count: 0, of: 0 };
+  const finer = turningPoints(x, limit.swing / 2);
+  for (let k = 1; k + 2 < finer.length; k++) {
+    if (!finer[k].peak) continue;
+    const [b, p, w, next] = finer.slice(k - 1, k + 3).map((t) => t.i);
+    if (x[p] - x[b] < 2 * limit.swing) continue;
+    if ((w - p) * GRID_MS > BOUNCE_RETURN_MS) continue;
+    const settled = x.subarray(w + 150 / GRID_MS, w + 650 / GRID_MS);
+    if (settled.length < 500 / GRID_MS) continue;
+    bounces.of++;
+    const rest = quantile(settled, 0.5);
+    if (x[w] > rest - limit.swing || x[next] < rest + limit.swing) continue;
+    let felt = 0;
+    for (let i = at(grid[w] - 20); i < at(grid[next]); i++)
+      felt = Math.max(felt, Math.abs(dynamic[i]));
+    if (felt < BOUNCE_QUIET_G) bounces.count++;
+  }
+
   const impacts: SuspensionAnalysis["impacts"]["points"] = [];
   for (let i = 0; i < n;) {
     if (Math.abs(dynamic[i]) < IMPACT_G) {
@@ -651,6 +723,9 @@ export function analyseSuspension(input: {
         fastPct: fast.length ? median(fast.map((p) => p.pct)) : null,
         fast: fast.length,
       },
+      bottoms,
+      bounces,
+      dives,
       speedControlled: speed != null,
     },
   };

@@ -57,7 +57,44 @@ const en = {
   },
   behaviour: {
     title: (s: SuspensionSide) => `How did the ${s} behave?`,
-    subtitle: "Response to impacts, vibration and recovery between hits",
+    subtitle: (s: SuspensionSide): string =>
+      s === "fork"
+        ? "Support, impacts, vibration, recovery and braking"
+        : "Support, impacts, vibration and recovery",
+    byPriority: "In the order to act on: what to try first comes first",
+    support: "Support in the travel",
+    touches: (n: number): string =>
+      n === 1 ? "touch of the bottom" : "touches of the bottom",
+    used: "Travel used",
+    usual: "Usual position",
+    usualSag: (usual: string, sag: string | null) =>
+      sag ? `${usual} · SAG ${sag}` : usual,
+    supportBottoms: (s: SuspensionSide, mps: string) =>
+      `The ${s} reached the bottom several times, at up to ${mps} m/s: it lacks support.`,
+    supportLow: (s: SuspensionSide) =>
+      `The ${s} spent the run much deeper than the SAG: it may lack support.`,
+    supportFew: (mps: string) =>
+      `A touch or two in a session is normal. The fastest came in at ${mps} m/s.`,
+    supportNear:
+      "It used nearly all of the travel without reaching the bottom.",
+    supportFine: (s: SuspensionSide) =>
+      `The ${s} did not reach the bottom and sat close to the SAG. No sign of too little support.`,
+    supportNoSag:
+      "It did not reach the bottom. Fill in the SAG in the Bike setup to compare the position.",
+    supportNoTravel:
+      "Fill in the travel in the Bike setup to read the support.",
+    braking: "Dive under braking",
+    diveUnit: "mm deeper",
+    diveIn: (n: number, pct: string | null) =>
+      `Median of ${n} ${n === 1 ? "braking" : "brakings"}${pct ? ` · ${pct} of the travel` : ""}`,
+    diveNone: "The app found no braking it could read in this session.",
+    diveFew: (n: number) =>
+      `${n === 1 ? "One braking is" : `${n} brakings are`} too few to conclude. The slope counts too.`,
+    diveDeep: (s: SuspensionSide) =>
+      `The ${s} sinks a lot under braking. The slope counts too.`,
+    diveClash:
+      "It sinks a lot under braking, but firming up the compression would make the vibration worse. Sort that out first.",
+    diveFine: (s: SuspensionSide) => `The ${s} held up well under braking.`,
     calibration: {
       valid: "Calibration valid",
       corrected: "Calibration corrected",
@@ -90,13 +127,16 @@ const en = {
     recovery: "Recovery between impacts",
     slow: "Spaced impacts",
     fast: "Fast impacts, over 5 per second",
-    recoveryDrops: (s: SuspensionSide, n: number, packed: string | null) =>
-      `The ${s} recovers less when the hits come faster${packed ? `, and in ${packed} it stayed more and more compressed` : ""}. Only ${n} fast cases.`,
-    recoveryPacked: (s: SuspensionSide, packed: string) =>
-      ` In ${packed} the ${s} stayed more and more compressed.`,
-    recoveryFine: (s: SuspensionSide, n: number) =>
-      `The ${s} recovers much the same at both rhythms. ${n} fast cases.`,
-    recoveryFew: "Too few hits in a row to compare the two rhythms.",
+    /** Short (by request, 2026-12-25): the rows above it already give the
+     * figures, the packing's too. */
+    recoveryDrops: (n: number) =>
+      `It recovers less on the fast hits (${n} ${n === 1 ? "case" : "cases"}).`,
+    recoveryFine: (n: number) =>
+      `It recovers much the same at both rhythms (${n} fast ${n === 1 ? "case" : "cases"}).`,
+    bounces: "Bounce after the hit",
+    bouncesOf: (n: number, of: number) => `${n} of ${of}`,
+    recoveryBounces: "It bounces after the hit: the rebound may be too fast.",
+    recoveryFew: "Too few hits in a row to compare.",
     first: "Try first",
     then: "Then, if it continues",
     nothing: "No change suggested",
@@ -297,10 +337,18 @@ const en = {
       left == null
         ? `It lets the ${s} move more easily over small bumps, without touching the pressure.`
         : `This session left ${left} mm of travel unused. Try a lower pressure to judge the sensitivity.`,
-    whyAggressive: (used: string | null, pressure: boolean) =>
-      pressure
-        ? `It used ${used} of the travel: it needs more support before it bottoms out.`
-        : `More support under braking, without touching the pressure${used ? `: it only used ${used} of the travel, so there is no reason to firm it up further` : ""}.`,
+    whyAggressive: (
+      used: string | null,
+      pressure: boolean,
+      lacking: "bottoms" | "low" | null,
+    ) =>
+      pressure && lacking === "bottoms"
+        ? "It reached the bottom several times: it needs more support."
+        : pressure && lacking === "low"
+          ? "It sat much deeper than the SAG: more pressure brings it back up."
+          : pressure
+            ? `It used ${used} of the travel: it needs more support before it bottoms out.`
+            : `More support under braking, without touching the pressure${used && !lacking ? `: it only used ${used} of the travel, so there is no reason to firm it up further` : ""}.`,
     seen: "What was seen",
     seenUsed: (pct: string, near: boolean) =>
       near
@@ -380,7 +428,41 @@ const pt: typeof en = {
   behaviour: {
     title: (s) =>
       `Como se comportou o ${s === "fork" ? "garfo" : "amortecedor"}?`,
-    subtitle: "Resposta aos impactos, vibrações e recuperação entre pancadas",
+    subtitle: (s) =>
+      s === "fork"
+        ? "Apoio, impactos, vibrações, recuperação e travagem"
+        : "Apoio, impactos, vibrações e recuperação",
+    byPriority: "Por ordem de intervenção: primeiro o que deves experimentar",
+    support: "Apoio no curso",
+    touches: (n) => (n === 1 ? "toque no fundo" : "toques no fundo"),
+    used: "Curso usado",
+    usual: "Posição habitual",
+    usualSag: (usual, sag) => (sag ? `${usual} · SAG ${sag}` : usual),
+    supportBottoms: (s, mps) =>
+      `O ${s === "fork" ? "garfo" : "amortecedor"} chegou ao fundo várias vezes, até ${mps} m/s: falta-lhe apoio.`,
+    supportLow: (s) =>
+      `O ${s === "fork" ? "garfo" : "amortecedor"} andou muito mais fundo do que o SAG: pode faltar-lhe apoio.`,
+    supportFew: (mps) =>
+      `Um ou dois toques numa sessão são normais. O mais rápido chegou a ${mps} m/s.`,
+    supportNear: "Usou quase todo o curso, sem chegar ao fundo.",
+    supportFine: (s) =>
+      `O ${s === "fork" ? "garfo" : "amortecedor"} não chegou ao fundo e andou perto do SAG. Não há sinais de falta de apoio.`,
+    supportNoSag:
+      "Não chegou ao fundo. Preenche o SAG no Bike setup para comparar a posição.",
+    supportNoTravel: "Preenche o curso no Bike setup para ler o apoio.",
+    braking: "Mergulho a travar",
+    diveUnit: "mm mais fundo",
+    diveIn: (n, pct) =>
+      `Mediana de ${n} ${n === 1 ? "travagem" : "travagens"}${pct ? ` · ${pct} do curso` : ""}`,
+    diveNone: "A app não encontrou travagens que pudesse ler nesta sessão.",
+    diveFew: (n) =>
+      `${n === 1 ? "Uma travagem é pouco" : `${n} travagens são poucas`} para tirar conclusões. A inclinação também conta.`,
+    diveDeep: (s) =>
+      `O ${s === "fork" ? "garfo" : "amortecedor"} afunda muito a travar. A inclinação também conta.`,
+    diveClash:
+      "Afunda muito a travar, mas fechar a compressão piorava as vibrações. Resolve primeiro essas.",
+    diveFine: (s) =>
+      `O ${s === "fork" ? "garfo" : "amortecedor"} aguentou-se bem a travar.`,
     calibration: {
       valid: "Calibração válida",
       corrected: "Calibração corrigida",
@@ -413,13 +495,15 @@ const pt: typeof en = {
     recovery: "Recuperação entre impactos",
     slow: "Impactos espaçados",
     fast: "Impactos rápidos, mais de 5 por segundo",
-    recoveryDrops: (s, n, packed) =>
-      `O ${s === "fork" ? "garfo" : "amortecedor"} recupera menos quando as pancadas são mais frequentes${packed ? `, e em ${packed} foi ficando mais comprimido` : ""}. Só há ${n} casos rápidos.`,
-    recoveryPacked: (s, packed) =>
-      ` Em ${packed} o ${s === "fork" ? "garfo" : "amortecedor"} foi ficando mais comprimido.`,
-    recoveryFine: (s, n) =>
-      `O ${s === "fork" ? "garfo" : "amortecedor"} recupera de forma parecida nos dois ritmos. Há ${n} casos rápidos.`,
-    recoveryFew: "Há poucas pancadas seguidas para comparar os dois ritmos.",
+    recoveryDrops: (n) =>
+      `Recupera menos nas pancadas rápidas (${n} ${n === 1 ? "caso" : "casos"}).`,
+    recoveryFine: (n) =>
+      `Recupera de forma parecida nos dois ritmos (${n} ${n === 1 ? "caso rápido" : "casos rápidos"}).`,
+    bounces: "Ressalto após a pancada",
+    bouncesOf: (n, of) => `${n} de ${of}`,
+    recoveryBounces:
+      "Ressalta depois da pancada: o rebound pode estar demasiado rápido.",
+    recoveryFew: "Há poucas pancadas seguidas para comparar.",
     first: "Experimenta primeiro",
     then: "Depois, se continuar",
     nothing: "Sem alteração sugerida",
@@ -622,10 +706,14 @@ const pt: typeof en = {
       left == null
         ? `Deixa o ${s === "fork" ? "garfo" : "amortecedor"} mexer com mais facilidade nas irregularidades pequenas, sem mexer na pressão.`
         : `Nesta sessão sobraram ${left} mm de curso. Experimenta uma pressão menor para avaliar a sensibilidade.`,
-    whyAggressive: (used, pressure) =>
-      pressure
-        ? `Usou ${used} do curso: precisa de mais apoio antes de chegar ao fundo.`
-        : `Mais apoio a travar, sem mexer na pressão${used ? `: só usou ${used} do curso, por isso não há razão para endurecer mais` : ""}.`,
+    whyAggressive: (used, pressure, lacking) =>
+      pressure && lacking === "bottoms"
+        ? "Chegou ao fundo várias vezes: precisa de mais apoio."
+        : pressure && lacking === "low"
+          ? "Andou muito mais fundo do que o SAG: mais pressão volta a levantá-lo."
+          : pressure
+            ? `Usou ${used} do curso: precisa de mais apoio antes de chegar ao fundo.`
+            : `Mais apoio a travar, sem mexer na pressão${used && !lacking ? `: só usou ${used} do curso, por isso não há razão para endurecer mais` : ""}.`,
     seen: "O que se viu",
     seenUsed: (pct, near) =>
       near

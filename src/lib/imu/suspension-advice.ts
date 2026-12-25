@@ -6,7 +6,8 @@
  *
  * The rules, as agreed with the rider: a high shaft speed alone never moves
  * the high-speed compression; pressure only goes up when the travel is
- * nearly all used; nothing is suggested on a calibration that cannot be
+ * nearly all used or the suspension lacks support, and never down then; no
+ * dial is asked to turn both ways at once; nothing is suggested on a calibration that cannot be
  * trusted. Clicks count from closed, so opening adds.
  */
 import {
@@ -103,24 +104,110 @@ export const recoversLessWhenFast = (a: SuspensionAnalysis) =>
   a.rhythm.fastPct != null &&
   a.rhythm.slowPct - a.rhythm.fastPct >= RECOVERY_DROP_PCT;
 
+/** This much deeper in the travel than the SAG, points of %, and it sits
+ * low. Like every limit of the support, the bounce and the dive: a first
+ * guess, no run has tested them (R0213 used 62 % of the travel). */
+const LOW_RIDE_PCT = 10;
+/** A touch or two of the bottom in a run is what the travel is for. */
+export const MANY_BOTTOMS = 3;
+const MIN_BOUNCES = 5;
+const BOUNCE_SHARE = 0.3;
+export const MIN_BRAKINGS = 3;
+/** A dive from this share of the travel up is deep, %. */
+const DEEP_DIVE_PCT = 15;
+
+/** Where it usually sat and the setup's SAG, as shares of the travel, %. */
+export function rideHeight(
+  a: SuspensionAnalysis,
+  damper: ImuDamperSetup | undefined,
+): { usualPct: number | null; sagPct: number | null } {
+  return {
+    usualPct: a.travelMm ? (a.medianMm * 100) / a.travelMm : null,
+    sagPct: sagPercent(damper),
+  };
+}
+
+/** Why it needs more support, the plainest sign first; null when it does
+ * not. */
+export function lacksSupport(
+  a: SuspensionAnalysis,
+  damper: ImuDamperSetup | undefined,
+): "bottoms" | "low" | null {
+  if ((a.bottoms?.length ?? 0) >= MANY_BOTTOMS) return "bottoms";
+  const { usualPct, sagPct } = rideHeight(a, damper);
+  return usualPct != null && sagPct != null && usualPct - sagPct >= LOW_RIDE_PCT
+    ? "low"
+    : null;
+}
+
+/** Coming back too fast. Packing and a slow recovery ask for the opposite,
+ * and they are the surer reading. */
+export const bouncesBack = (a: SuspensionAnalysis) =>
+  a.bounces.count >= MIN_BOUNCES &&
+  a.bounces.count >= BOUNCE_SHARE * a.bounces.of &&
+  !recoversLessWhenFast(a) &&
+  !a.sequences?.packing;
+
+/** The middle dive under braking, mm; null without one. */
+export function usualDive(a: SuspensionAnalysis): number | null {
+  const s = a.dives.map((d) => d.mm).sort((p, q) => p - q);
+  const half = s.length >> 1;
+  return s.length === 0
+    ? null
+    : s.length % 2
+      ? s[half]
+      : (s[half - 1] + s[half]) / 2;
+}
+
+export const divesDeep = (a: SuspensionAnalysis) =>
+  a.side === "fork" &&
+  a.dives.length >= MIN_BRAKINGS &&
+  a.travelMm != null &&
+  (usualDive(a)! * 100) / a.travelMm >= DEEP_DIVE_PCT;
+
+/** More air, unless it takes the SAG under its range. */
+function firmerSpring(
+  a: SuspensionAnalysis,
+  damper: ImuDamperSetup | undefined,
+): KnobChange | null {
+  const change = turnDial(damper, "pressure", 1);
+  if (!change) return null;
+  const pct = sagAfter(damper, change)?.pct;
+  return pct != null && pct < SAG_RANGE[a.side][0] ? null : change;
+}
+
 /** Room to let air out: travel left over, and a SAG that stays in range. */
 function softer(
   a: SuspensionAnalysis,
   damper: ImuDamperSetup | undefined,
 ): KnobChange | null {
-  if (a.usedPct == null || nearFull(a)) return null;
+  if (a.usedPct == null || nearFull(a) || lacksSupport(a, damper)) return null;
   const change = turnDial(damper, "pressure", -1);
   if (!change) return null;
   const pct = sagAfter(damper, change)?.pct;
   return pct != null && pct > SAG_RANGE[a.side][1] ? null : change;
 }
 
+export type BehaviourKey =
+  "support" | "impacts" | "vibrations" | "recovery" | "braking";
+
+/** Which change to try before which. */
+export const BEHAVIOUR_ORDER: readonly BehaviourKey[] = [
+  "support",
+  "impacts",
+  "vibrations",
+  "recovery",
+  "braking",
+];
+
 export interface BehaviourAdvice {
+  support: KnobChange | null;
   impacts: KnobChange | null;
   vibrations: KnobChange | null;
   recovery: KnobChange | null;
+  braking: KnobChange | null;
   /** The one to try before the others. */
-  first: "impacts" | "vibrations" | "recovery" | null;
+  first: BehaviourKey | null;
 }
 
 export function behaviourAdvice(
@@ -128,25 +215,29 @@ export function behaviourAdvice(
   damper: ImuDamperSetup | undefined,
 ): BehaviourAdvice {
   const usable = a.zero.state !== "invalid";
+  const lacking = usable ? lacksSupport(a, damper) : null;
+  // No more air to give: the bottom is then the high-speed circuit's to hold.
+  const support = lacking
+    ? (firmerSpring(a, damper) ??
+      (lacking === "bottoms" ? turnDial(damper, "hsc", -1) : null))
+    : null;
   const impacts = usable && barelyMoves(a) ? softer(a, damper) : null;
   const vibrations =
     usable && a.chatter.still >= MIN_STILL_SECONDS
       ? turnDial(damper, "lsc", 2)
       : null;
-  const recovery =
-    usable && recoversLessWhenFast(a) ? turnDial(damper, "rebound", 1) : null;
-  return {
-    impacts,
-    vibrations,
-    recovery,
-    first: impacts
-      ? "impacts"
-      : vibrations
-        ? "vibrations"
-        : recovery
-          ? "recovery"
-          : null,
-  };
+  const recovery = !usable
+    ? null
+    : recoversLessWhenFast(a)
+      ? turnDial(damper, "rebound", 1)
+      : bouncesBack(a)
+        ? turnDial(damper, "rebound", -1)
+        : null;
+  // The same dial as the vibrations', the other way: never both.
+  const braking =
+    usable && !vibrations && divesDeep(a) ? turnDial(damper, "lsc", -2) : null;
+  const all = { support, impacts, vibrations, recovery, braking };
+  return { ...all, first: BEHAVIOUR_ORDER.find((key) => all[key]) ?? null };
 }
 
 /** Which way an axis is expected to go: more, less, or not known. */
@@ -209,7 +300,8 @@ export function setupPlans(
   };
   const open = turnDial(damper, "lsc", 2);
   const close = turnDial(damper, "lsc", -2);
-  const rebound = turnDial(damper, "rebound", 1);
+  // Not faster still when it already bounces back.
+  const rebound = bouncesBack(a) ? null : turnDial(damper, "rebound", 1);
   const firmer = turnDial(damper, "pressure", 1);
   return {
     comfortable: plan(
@@ -220,11 +312,18 @@ export function setupPlans(
         [turnDial(damper, "hsc", 1), "harsh-hits"],
       ],
     ),
-    aggressive: plan(nearFull(a) ? [firmer, close] : [close], [
-      [rebound, "packing"],
-      [firmer, "full-travel"],
-      [turnDial(damper, "hsc", -1), "near-bottom"],
-    ]),
+    aggressive: plan(
+      nearFull(a)
+        ? [firmer, close]
+        : lacksSupport(a, damper)
+          ? [firmerSpring(a, damper), close]
+          : [close],
+      [
+        [rebound, "packing"],
+        [firmer, "full-travel"],
+        [turnDial(damper, "hsc", -1), "near-bottom"],
+      ],
+    ),
   };
 }
 

@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
-import type { ImuSuspensionTrace } from "./format";
+import type { ImuEvent, ImuSuspensionTrace } from "./format";
 import {
   behaviourAdvice,
+  bouncesBack,
   forecastOf,
+  lacksSupport,
   sagAfter,
   setupPlans,
   setupWithChange,
   turnDial,
+  usualDive,
 } from "./suspension-advice";
 import {
   analyseSuspension,
@@ -66,6 +69,7 @@ const read = (
   trace: ImuSuspensionTrace,
   g: (ms: number) => number = () => 0,
   sagMm: number | null = 30,
+  events: ImuEvent[] = [],
 ) =>
   analyseSuspension({
     side: "fork",
@@ -74,6 +78,7 @@ const read = (
     sagMm,
     channels: channelsOf(g),
     gps: null,
+    events,
   });
 const ok = (...args: Parameters<typeof read>): SuspensionAnalysis => {
   const r = read(...args);
@@ -158,6 +163,53 @@ describe("analyseSuspension", () => {
     expect(a.impacts.points).toHaveLength(4);
     expect(a.impacts.still).toBe(2);
     expect(a.impacts.r).toBeNull();
+  });
+
+  it("counts each touch of the bottom once, with its speed", () => {
+    const at = [4000, 9000, 14000];
+    const a = ok(
+      traceOf((t) => 30 + at.reduce((d, s) => d + bump(t, s, 400, 145), 0)),
+    );
+    expect(a.bottoms?.map((b) => Math.round(b.atMs / 1000))).toEqual([
+      4, 9, 14,
+    ]);
+    // A half sine of 145 mm in 400 ms goes in at 1.14 m/s.
+    expect(a.bottoms![0].mps).toBeGreaterThan(0.8);
+    expect(a.bottoms![0].mps).toBeLessThan(1.3);
+    expect(ok(traceOf((t) => 30 + bump(t, 4000, 400, 120))).bottoms).toEqual(
+      [],
+    );
+  });
+
+  it("tells a bounce from a hit that follows and from a clean return", () => {
+    // In 50 mm, out to 18 mm under where it settles, and in again.
+    const bouncing = (t: number) =>
+      40 +
+      bump(t, 5000, 200, 50) -
+      bump(t, 5200, 160, 18) +
+      bump(t, 5360, 200, 18);
+    expect(ok(traceOf(bouncing)).bounces).toEqual({ count: 1, of: 1 });
+    expect(
+      ok(traceOf(bouncing), (t) => bump(t, 5360, 20, 4)).bounces.count,
+    ).toBe(0);
+    expect(
+      ok(traceOf((t) => 40 + bump(t, 5000, 200, 50) + bump(t, 8000, 200, 50)))
+        .bounces.count,
+    ).toBe(0);
+  });
+
+  it("measures the dive of each braking against the second before", () => {
+    const braking = (startMs: number, endMs: number) =>
+      ({ kind: "braking", startMs, endMs }) as ImuEvent;
+    const a = ok(
+      traceOf((t) => (t >= 8000 && t < 9000 ? 60 : 35) + bump(t, 500, 300, 20)),
+      undefined,
+      undefined,
+      // The first has no second before it to compare with.
+      [braking(300, 900), braking(8000, 9000)],
+    );
+    expect(a.dives).toHaveLength(1);
+    expect(a.dives[0].mm).toBeCloseTo(25, 0);
   });
 
   it("says why there is nothing to read", () => {
@@ -281,6 +333,83 @@ describe("suspension advice", () => {
     const p = setupPlans(like({ usedPct: 95 }), damper);
     expect(p.aggressive?.first.to).toBe(100);
     expect(p.comfortable?.first.knob).toBe("compressionLow");
+  });
+
+  const touches = (n: number) =>
+    Array.from({ length: n }, () => ({ atMs: 0, mps: 1 }));
+  const dives = (...mm: number[]) => mm.map((v) => ({ atMs: 0, mm: v }));
+
+  it("raises the pressure for the third touch of the bottom, not the second", () => {
+    const two = like({ ...r0213, bottoms: touches(2) });
+    expect(behaviourAdvice(two, damper).support).toBeNull();
+    const three = behaviourAdvice(
+      like({ ...r0213, bottoms: touches(3) }),
+      damper,
+    );
+    expect(three.support?.to).toBe(100);
+    expect(three.first).toBe("support");
+  });
+
+  it("never asks for more and less pressure at once", () => {
+    const low = like({ ...r0213, medianMm: 60 });
+    expect(lacksSupport(low, damper)).toBe("low");
+    const b = behaviourAdvice(low, damper);
+    expect(b.support?.to).toBe(100);
+    expect(b.impacts).toBeNull();
+    const p = setupPlans(low, damper);
+    expect(p.aggressive?.first.to).toBe(100);
+    expect(p.comfortable?.first.knob).toBe("compressionLow");
+  });
+
+  it("does not call it low without a SAG to compare with", () => {
+    const low = like({ medianMm: 60 });
+    expect(lacksSupport(low, { ...damper, sagMm: undefined })).toBeNull();
+  });
+
+  it("closes the rebound for bounces, but not over packing or a slow one", () => {
+    const quick = {
+      bounces: { count: 6, of: 15 },
+      sequences: null,
+      rhythm: { ...base.rhythm, slowPct: 80, fastPct: 78, fast: 10 },
+    };
+    expect(behaviourAdvice(like(quick), damper).recovery?.to).toBe(9);
+    for (const bounces of [
+      { count: 4, of: 8 },
+      { count: 6, of: 39 },
+    ])
+      expect(bouncesBack(like({ ...quick, bounces }))).toBe(false);
+    const slow = like({ ...quick, rhythm: r0213.rhythm });
+    expect(behaviourAdvice(slow, damper).recovery?.to).toBe(11);
+    const packing = like({
+      ...quick,
+      sequences: { count: 3, recoveries: 9, packing: 2 } as NonNullable<
+        SuspensionAnalysis["sequences"]
+      >,
+    });
+    expect(behaviourAdvice(packing, damper).recovery).toBeNull();
+  });
+
+  it("closes the low-speed compression only for three deep dives", () => {
+    const calm = { chatter: { ...base.chatter, still: 0 } };
+    const deep = like({ ...calm, dives: dives(26, 40, 30) });
+    expect(usualDive(deep)).toBe(30);
+    expect(behaviourAdvice(deep, damper).braking?.to).toBe(8);
+    const few = like({ ...calm, dives: dives(30, 40) });
+    expect(behaviourAdvice(few, damper).braking).toBeNull();
+    const shallow = like({ ...calm, dives: dives(10, 12, 40) });
+    expect(behaviourAdvice(shallow, damper).braking).toBeNull();
+    const shock = like({ ...deep, side: "shock" });
+    expect(behaviourAdvice(shock, damper).braking).toBeNull();
+  });
+
+  it("never opens and closes the same compression", () => {
+    const both = like({
+      chatter: { ...base.chatter, still: 5 },
+      dives: dives(30, 40, 35),
+    });
+    const b = behaviourAdvice(both, damper);
+    expect(b.vibrations?.to).toBe(12);
+    expect(b.braking).toBeNull();
   });
 
   it("suggests nothing on a calibration that cannot be trusted", () => {

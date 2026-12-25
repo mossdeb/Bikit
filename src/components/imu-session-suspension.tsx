@@ -2,8 +2,10 @@
 
 import {
   useCallback,
+  useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type ComponentType,
   type PointerEvent,
@@ -12,12 +14,14 @@ import {
 import {
   Activity,
   ArrowDownRight,
+  ArrowDownToLine,
   ArrowRight,
   ArrowUpRight,
   ChartNoAxesColumn,
   ChevronDown,
   ChevronRight,
   Gauge,
+  ChevronsDown,
   Info,
   Repeat2,
   Ruler,
@@ -51,13 +55,22 @@ import {
 } from "@/lib/imu/setup";
 import {
   barelyMoves,
+  BEHAVIOUR_ORDER,
   behaviourAdvice,
+  bouncesBack,
+  divesDeep,
   forecastOf,
+  lacksSupport,
+  MANY_BOTTOMS,
+  MIN_BRAKINGS,
   NEAR_FULL_TRAVEL_PCT,
   recoversLessWhenFast,
+  rideHeight,
   sagAfter,
   setupPlans,
   setupWithChange,
+  usualDive,
+  type BehaviourKey,
   type KnobChange,
   type AxisForecast,
   type SetupPlan,
@@ -511,7 +524,7 @@ function Reading({
   advice: ReactNode;
 }) {
   return (
-    <section className="flex min-w-0 flex-col rounded-[16px] border border-border p-5">
+    <section className="flex w-full min-w-0 flex-col rounded-[16px] border border-border p-5">
       <div className="mb-3.5 flex items-center gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-muted">
           <Icon className="size-5" />
@@ -524,6 +537,81 @@ function Reading({
       <p className="mt-3 mb-4 text-sm text-muted-foreground">{note}</p>
       <div className="mt-auto">{advice}</div>
     </section>
+  );
+}
+
+/** Cards side by side, with a bar under them that never hides: the system's
+ * own fades away on a Mac and on phones, and the cards past the edge with it.
+ * The keyboard scrolls the row itself, so the bar is only for the pointer. */
+function CardRow({ label, children }: { label: string; children: ReactNode }) {
+  const row = useRef<HTMLDivElement>(null);
+  const track = useRef<HTMLDivElement>(null);
+  const thumb = useRef<HTMLDivElement>(null);
+  /** Where on the thumb it was taken, px; null while it is not. */
+  const held = useRef<number | null>(null);
+
+  const place = useCallback(() => {
+    const [r, b, h] = [row.current, track.current, thumb.current];
+    if (!r || !b || !h) return;
+    const fits = r.scrollWidth <= r.clientWidth + 1;
+    b.style.visibility = fits ? "hidden" : "visible";
+    h.style.width = `${(r.clientWidth * 100) / r.scrollWidth}%`;
+    h.style.left = `${(r.scrollLeft * 100) / r.scrollWidth}%`;
+  }, []);
+  useEffect(() => {
+    const r = row.current;
+    if (!r) return;
+    const seen = new ResizeObserver(place);
+    seen.observe(r);
+    place();
+    return () => seen.disconnect();
+  }, [place]);
+
+  const drag = (e: PointerEvent) => {
+    const [r, b] = [row.current, track.current];
+    if (!r || !b || held.current == null) return;
+    const box = b.getBoundingClientRect();
+    r.scrollLeft =
+      ((e.clientX - box.left - held.current) * r.scrollWidth) / box.width;
+  };
+  return (
+    <>
+      {/* The padding keeps the cards' borders and focus rings uncut. */}
+      <div
+        ref={row}
+        role="region"
+        aria-label={label}
+        tabIndex={0}
+        onScroll={place}
+        className="scrollbar-none -mx-1 mt-4 flex gap-3 overflow-x-auto overscroll-x-contain rounded-[4px] p-1 outline-none focus-visible:ring-2 focus-visible:ring-ring @min-[820px]:gap-5"
+      >
+        {children}
+      </div>
+      <div
+        ref={track}
+        aria-hidden
+        className="mt-2 flex h-5 cursor-pointer touch-none items-center"
+        onPointerDown={(e) => {
+          const box = thumb.current?.getBoundingClientRect();
+          if (!box || e.button !== 0) return;
+          const on = e.clientX >= box.left && e.clientX <= box.right;
+          held.current = on ? e.clientX - box.left : box.width / 2;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          drag(e);
+        }}
+        onPointerMove={drag}
+        onLostPointerCapture={() => {
+          held.current = null;
+        }}
+      >
+        <div className="relative h-1.5 w-full rounded-full bg-muted">
+          <div
+            ref={thumb}
+            className="absolute inset-y-0 rounded-full bg-muted-foreground/60"
+          />
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -555,11 +643,24 @@ function Behaviour({
   const drops = recoversLessWhenFast(a);
   const { slowPct, fastPct, fast } = a.rhythm;
   const runs = a.sequences;
-  // "2 de 3 sequências", as the Pancadas seguidas card counts them.
-  const packing = runs ? t.sequence.packingOf(runs.packing, runs.count) : null;
-  const packed = runs != null && runs.packing > 0 ? packing : null;
+  // "2 de 3" alone, so the row holds one line (by request, 2026-12-25);
+  // the Pancadas seguidas card says of what.
+  const packing = runs ? b.bouncesOf(runs.packing, runs.count) : null;
+  const bounce = bouncesBack(a);
+  const lacking = lacksSupport(a, damper);
+  const ride = rideHeight(a, damper);
+  const near = a.usedPct != null && a.usedPct >= NEAR_FULL_TRAVEL_PCT;
+  const bottoms = a.bottoms?.length ?? 0;
+  const hardest = proNumber(
+    Math.max(0, ...(a.bottoms ?? []).map((p) => p.mps)),
+    locale,
+    1,
+  );
+  const dive = usualDive(a);
+  const deep = divesDeep(a);
+  const fork = a.side === "fork";
   // A pattern found with no change to go with it has a reason of its own.
-  const box = (key: "impacts" | "vibrations" | "recovery", found: boolean) => {
+  const box = (key: BehaviourKey, found: boolean) => {
     const change = advice[key];
     return (
       <div className="rounded-[12px] bg-muted px-3.5 py-3">
@@ -593,11 +694,193 @@ function Behaviour({
       </div>
     );
   };
+  const cards: Record<BehaviourKey, ReactNode> = {
+    support: (
+      <Reading
+        Icon={ArrowDownToLine}
+        title={b.support}
+        note={
+          a.bottoms == null
+            ? b.supportNoTravel
+            : lacking === "bottoms"
+              ? b.supportBottoms(a.side, hardest)
+              : lacking === "low"
+                ? b.supportLow(a.side)
+                : bottoms > 0
+                  ? b.supportFew(hardest)
+                  : near
+                    ? b.supportNear
+                    : ride.sagPct == null
+                      ? b.supportNoSag
+                      : b.supportFine(a.side)
+        }
+        advice={box("support", lacking != null)}
+      >
+        <BigCount
+          value={a.bottoms ? proNumber(bottoms, locale) : "–"}
+          unit={b.touches(bottoms)}
+        />
+        <p className="mt-1 mb-1 flex justify-between gap-3 text-sm font-medium">
+          <span>{b.used}</span>
+          <span className="font-semibold tabular-nums">
+            {a.usedPct != null ? pct(a.usedPct, locale) : "–"}
+          </span>
+        </p>
+        <Bar share={a.usedPct ?? 0} attention={bottoms >= MANY_BOTTOMS} />
+        {ride.usualPct != null && (
+          <p className="mt-3 flex flex-wrap justify-between gap-x-3 border-t border-border pt-2.5 text-sm font-medium">
+            <span>{b.usual}</span>
+            <span className="font-semibold tabular-nums">
+              {b.usualSag(
+                pct(ride.usualPct, locale),
+                ride.sagPct != null ? pct(ride.sagPct, locale) : null,
+              )}
+            </span>
+          </p>
+        )}
+      </Reading>
+    ),
+    impacts: (
+      <Reading
+        Icon={Activity}
+        title={b.impacts}
+        note={
+          still
+            ? b.impactsStill(a.side, share)
+            : impacts < 10
+              ? b.impactsFew
+              : b.impactsFine(a.side)
+        }
+        advice={box("impacts", still)}
+      >
+        <BigCount
+          value={proNumber(a.impacts.still, locale)}
+          unit={b.of(proNumber(impacts, locale))}
+        />
+        <p className="mt-1 mb-2.5 text-sm font-medium">
+          {b.impactsLabel(proNumber(a.impacts.stillLimitMm, locale))}
+        </p>
+        <Bar share={share * 100} attention={still} />
+      </Reading>
+    ),
+    vibrations: (
+      <Reading
+        Icon={Waves}
+        title={b.vibrations}
+        note={
+          a.chatter.still > 0
+            ? b.vibrationsStill
+            : a.chatter.points.some((p) => p.chatterG >= HIGH_CHATTER_G)
+              ? b.vibrationsFine(a.side)
+              : b.vibrationsNone
+        }
+        advice={box("vibrations", a.chatter.still >= 3)}
+      >
+        <BigCount
+          value={proNumber(a.chatter.still, locale)}
+          unit={b.seconds(a.chatter.still)}
+        />
+        <p className="mt-1 text-sm font-medium">{b.vibrationsLabel(a.side)}</p>
+      </Reading>
+    ),
+    recovery: (
+      <Reading
+        Icon={Repeat2}
+        title={b.recovery}
+        note={
+          drops
+            ? b.recoveryDrops(fast)
+            : bounce
+              ? b.recoveryBounces
+              : slowPct == null || fastPct == null
+                ? b.recoveryFew
+                : b.recoveryFine(fast)
+        }
+        advice={box("recovery", drops || bounce)}
+      >
+        {(
+          [
+            [b.slow, slowPct, false],
+            [b.fast, fastPct, drops],
+          ] as const
+        ).map(([label, value, attention]) => (
+          <div key={label} className="mb-3">
+            <p className="mb-1 flex justify-between gap-3 text-sm font-medium">
+              <span>{label}</span>
+              <span className="font-semibold tabular-nums">
+                {value != null ? pct(value, locale) : "–"}
+              </span>
+            </p>
+            <Bar share={value ?? 0} attention={attention} />
+          </div>
+        ))}
+        {packing && (
+          <p className="flex flex-wrap justify-between gap-x-3 border-t border-border pt-2.5 text-sm font-medium">
+            <span>{t.sequence.packing}</span>
+            <span className="font-semibold tabular-nums">{packing}</span>
+          </p>
+        )}
+        {a.bounces.of > 0 && (
+          <p className="mt-2 flex flex-wrap justify-between gap-x-3 text-sm font-medium">
+            <span>{b.bounces}</span>
+            <span className="font-semibold tabular-nums">
+              {b.bouncesOf(a.bounces.count, a.bounces.of)}
+            </span>
+          </p>
+        )}
+      </Reading>
+    ),
+    braking: (
+      <Reading
+        Icon={ChevronsDown}
+        title={b.braking}
+        note={
+          dive == null
+            ? b.diveNone
+            : a.dives.length < MIN_BRAKINGS
+              ? b.diveFew(a.dives.length)
+              : deep
+                ? advice.vibrations
+                  ? b.diveClash
+                  : b.diveDeep(a.side)
+                : b.diveFine(a.side)
+        }
+        advice={box("braking", deep)}
+      >
+        <BigCount
+          value={
+            dive != null
+              ? `${dive < 0 ? "−" : ""}${proNumber(Math.abs(dive), locale, 0)}`
+              : "–"
+          }
+          unit={b.diveUnit}
+        />
+        {dive != null && (
+          <p className="mt-1 text-sm font-medium">
+            {b.diveIn(
+              a.dives.length,
+              a.travelMm && dive > 0
+                ? pct((dive * 100) / a.travelMm, locale)
+                : null,
+            )}
+          </p>
+        )}
+      </Reading>
+    ),
+  };
+  // In the order to act on: what to try first, what comes after, then the
+  // cards with nothing to change. The advice ranks its changes in this same
+  // order, so the first change is the one it puts first.
+  const shown = BEHAVIOUR_ORDER.filter((key) => fork || key !== "braking");
+  const order = [
+    ...shown.filter((key) => advice[key]),
+    ...shown.filter((key) => !advice[key]),
+  ];
   return (
     <section className={cn(CARD, "@container")}>
       <CardHead
         title={b.title(a.side)}
-        subtitle={b.subtitle}
+        subtitle={advice.first ? b.byPriority : b.subtitle(a.side)}
         trailing={
           <div className="flex flex-wrap gap-2">
             <Pill
@@ -614,88 +897,18 @@ function Behaviour({
           </div>
         }
       />
-      <div className="mt-5 grid gap-3 @min-[820px]:grid-cols-3 @min-[820px]:gap-5">
-        <Reading
-          Icon={Activity}
-          title={b.impacts}
-          note={
-            still
-              ? b.impactsStill(a.side, share)
-              : impacts < 10
-                ? b.impactsFew
-                : b.impactsFine(a.side)
-          }
-          advice={box("impacts", still)}
-        >
-          <BigCount
-            value={proNumber(a.impacts.still, locale)}
-            unit={b.of(proNumber(impacts, locale))}
-          />
-          <p className="mt-1 mb-2.5 text-sm font-medium">
-            {b.impactsLabel(proNumber(a.impacts.stillLimitMm, locale))}
-          </p>
-          <Bar share={share * 100} attention={still} />
-        </Reading>
-        <Reading
-          Icon={Waves}
-          title={b.vibrations}
-          note={
-            a.chatter.still > 0
-              ? b.vibrationsStill
-              : a.chatter.points.some((p) => p.chatterG >= HIGH_CHATTER_G)
-                ? b.vibrationsFine(a.side)
-                : b.vibrationsNone
-          }
-          advice={box("vibrations", a.chatter.still >= 3)}
-        >
-          <BigCount
-            value={proNumber(a.chatter.still, locale)}
-            unit={b.seconds(a.chatter.still)}
-          />
-          <p className="mt-1 text-sm font-medium">
-            {b.vibrationsLabel(a.side)}
-          </p>
-        </Reading>
-        <Reading
-          Icon={Repeat2}
-          title={b.recovery}
-          note={
-            drops
-              ? b.recoveryDrops(a.side, fast, packed)
-              : `${
-                  slowPct == null || fastPct == null
-                    ? b.recoveryFew
-                    : b.recoveryFine(a.side, fast)
-                }${packed ? b.recoveryPacked(a.side, packed) : ""}`
-          }
-          advice={box("recovery", drops)}
-        >
-          {(
-            [
-              [b.slow, slowPct, false],
-              [b.fast, fastPct, drops],
-            ] as const
-          ).map(([label, value, attention]) => (
-            <div key={label} className="mb-3">
-              <p className="mb-1 flex justify-between gap-3 text-sm font-medium">
-                <span>{label}</span>
-                <span className="font-semibold tabular-nums">
-                  {value != null ? pct(value, locale) : "–"}
-                </span>
-              </p>
-              <Bar share={value ?? 0} attention={attention} />
-            </div>
-          ))}
-          {packing && (
-            <p className="flex flex-wrap justify-between gap-x-3 border-t border-border pt-2.5 text-sm font-medium">
-              <span>{t.sequence.packing}</span>
-              <span className="font-semibold tabular-nums">{packing}</span>
-            </p>
-          )}
-        </Reading>
-      </div>
+      <CardRow key={a.side} label={b.title(a.side)}>
+        {order.map((key) => (
+          <div
+            key={key}
+            className="flex w-[84%] shrink-0 @min-[560px]:w-[calc((100%-1.5rem)/2.2)] @min-[820px]:w-[calc((100%-3.75rem)/3.2)]"
+          >
+            {cards[key]}
+          </div>
+        ))}
+      </CardRow>
       {a.harshness.r != null && (
-        <p className="mt-4 flex gap-2.5 rounded-[12px] bg-muted px-3.5 py-3 text-sm text-muted-foreground">
+        <p className="mt-2 flex gap-2.5 rounded-[12px] bg-muted px-3.5 py-3 text-sm text-muted-foreground">
           <Info aria-hidden className="mt-px size-[18px] shrink-0" />
           <span>
             <strong className="font-semibold text-foreground">
@@ -1958,7 +2171,7 @@ function PlanCard({
                 ? proNumber(a.travelMm - a.maxMm, locale, 0)
                 : null,
             )
-          : s.whyAggressive(used, pressure)}
+          : s.whyAggressive(used, pressure, lacksSupport(a, damper))}
       </p>
       <div className="mt-auto">
         {plan.optional.length > 0 && (
@@ -2274,6 +2487,7 @@ export function SuspensionTab({
           sagMm,
           channels: data.channels,
           gps: data.gps,
+          events: data.events,
           assumed: side === "shock" ? SHOCK_ASSUMED_SCALE : undefined,
         })
       : null;
