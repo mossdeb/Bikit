@@ -79,6 +79,7 @@ import {
 import { DYNAMICS_AXES, type DynamicsAxisKey } from "@/lib/imu/setup-dynamics";
 import {
   analyseSuspension,
+  type ZeroState,
   FAST_HITS_PER_S,
   HIGH_CHATTER_G,
   LOW_SPEED_MPS,
@@ -466,7 +467,7 @@ function Kpis({
         <Kpi
           className="max-lg:order-first @max-[899px]:col-span-2"
           label={k.calibration}
-          value={mm(a.zero.correctionMm, 1)}
+          value={mm(a.zero.infrared?.distanceMm ?? a.zero.correctionMm, 1)}
           unit="mm"
           badge={
             // Five narrow cards leave no room for the pill beside the label:
@@ -475,7 +476,7 @@ function Kpis({
               <Pill
                 className={cn(
                   "font-semibold @min-[900px]:@max-[1199px]:hidden",
-                  a.zero.state === "corrected" && WARN_PILL,
+                  UNSURE_ZERO.has(a.zero.state) && WARN_PILL,
                   a.zero.state === "invalid" &&
                     "bg-destructive/10 text-destructive",
                 )}
@@ -488,16 +489,19 @@ function Kpis({
                 title={k.states[a.zero.state]}
                 className={cn(
                   "hidden size-2.5 shrink-0 rounded-full bg-muted-foreground @min-[900px]:@max-[1199px]:block",
-                  a.zero.state === "corrected" && "bg-amber-500",
+                  UNSURE_ZERO.has(a.zero.state) && "bg-amber-500",
                   a.zero.state === "invalid" && "bg-destructive",
                 )}
               />
             </>
           }
           note={[
-            a.travelMm != null &&
+            !a.zero.infrared &&
+              a.travelMm != null &&
               k.ofTravel(`${mm((a.zero.correctionMm * 100) / a.travelMm, 1)}%`),
-            k.zero[a.zero.state],
+            a.zero.infrared && a.zero.state === "estimated"
+              ? k.zeroFrom(a.zero.infrared.flights)
+              : k.zero[a.zero.state],
           ]
             .filter(Boolean)
             .join(" · ")}
@@ -506,6 +510,9 @@ function Kpis({
     </div>
   );
 }
+
+/** The zeros to read with a grain of salt. */
+const UNSURE_ZERO: ReadonlySet<ZeroState> = new Set(["corrected", "estimated"]);
 
 // ---- "Como se comportou o garfo?" ----
 
@@ -885,7 +892,7 @@ function Behaviour({
             <Pill
               className={cn(
                 "font-semibold",
-                a.zero.state === "corrected" && WARN_PILL,
+                UNSURE_ZERO.has(a.zero.state) && WARN_PILL,
                 a.zero.state === "invalid" &&
                   "bg-destructive/10 text-destructive",
               )}
@@ -2355,7 +2362,7 @@ function SetupCard({
             {!invalid && rows.length > 0 && (
               <Pill className={WARN_PILL}>
                 {s.confidence}
-                {a.zero.state === "corrected" && ` · ${s.zero}`}
+                {UNSURE_ZERO.has(a.zero.state) && ` · ${s.zero}`}
               </Pill>
             )}
             <div>{setup.open}</div>
@@ -2490,6 +2497,7 @@ export function SuspensionTab({
           gps: data.gps,
           events: data.events,
           assumed: side === "shock" ? SHOCK_ASSUMED_SCALE : undefined,
+          startedAtMs: data.startedAtMs,
         })
       : null;
   }, [data, side, travelMm, sagMm]);

@@ -4,6 +4,7 @@ import {
   medianFilter,
   sharpMedianRaw,
   sharpRawToMm,
+  sharpTableFor,
 } from "./sharp-median";
 
 describe("medianFilter", () => {
@@ -33,13 +34,21 @@ describe("medianFilter", () => {
 
 describe("sharpRawToMm", () => {
   it("reads the table's points and interpolates between them", () => {
-    expect(sharpRawToMm(1633)).toBe(100);
-    expect(sharpRawToMm((1633 + 1373) / 2)).toBeCloseTo(110);
+    expect(sharpRawToMm(2717)).toBe(40);
+    expect(sharpRawToMm(2450)).toBe(100);
+    expect(sharpRawToMm((2450 + 2372) / 2)).toBeCloseTo(110);
+    expect(sharpRawToMm(1504)).toBe(310);
   });
 
   it("is NaN outside the table, never clamped", () => {
-    expect(sharpRawToMm(3996)).toBeNaN();
-    expect(sharpRawToMm(400)).toBeNaN();
+    expect(sharpRawToMm(2718)).toBeNaN();
+    expect(sharpRawToMm(1503)).toBeNaN();
+  });
+
+  it("keeps the November table for what was recorded with it", () => {
+    const old = sharpTableFor(Date.UTC(2026, 10, 25));
+    expect(sharpRawToMm(1633, old)).toBe(100);
+    expect(sharpTableFor(Date.UTC(2026, 11, 25))).toBe(sharpTableFor());
   });
 });
 

@@ -8,9 +8,8 @@
  * control, and only on a side whose LIN1 says infrared. Nothing here touches
  * the file, the timestamps or the linear sensors' path.
  *
- * The 3.3 V LUT to millimetres is here too (2026-11-25): the distance to
- * the target, not travel — that needs the zero at full extension and the
- * mounting. Not done yet: travel, velocity and the RAW/filtered overlay.
+ * The tables to millimetres are here too: the distance to the target, not
+ * travel — that is infrared-travel.ts (2026-12-25).
  */
 
 import type { ImuSuspensionTrace } from "./format";
@@ -56,8 +55,7 @@ export function medianFilter(
       if (Number.isFinite(samples[j])) values.push(samples[j]);
     values.sort((a, b) => a - b);
     const m = Math.floor(values.length / 2);
-    output[i] =
-      values.length % 2 ? values[m] : (values[m - 1] + values[m]) / 2;
+    output[i] = values.length % 2 ? values[m] : (values[m - 1] + values[m]) / 2;
   }
   return output;
 }
@@ -78,10 +76,37 @@ export function contiguousSegments(tMs: ArrayLike<number>): [number, number][] {
   return out;
 }
 
-/** The provisional 3.3 V table, mm ↔ RAW (the spec's section 06, measured
- * on the bench). To redo at 5 V. */
-export const SHARP_LUT_VERSION = "3v3-1";
-const SHARP_LUT_3V3: readonly { mm: number; raw: number }[] = [
+/** Distance to the target, mm, against the RAW reading, falling. */
+export type SharpTable = readonly { mm: number; raw: number }[];
+
+/** The GP2Y0E02A's table, "LUT V1", 40–310 mm: the owner's bench test of
+ * 2026-12-11, 12 bits at 3.3 V, the same the firmware V22 carries. Still
+ * provisional: it depends on the target, the mounting and the light. */
+const GP2Y0E02A_LUT_V1: SharpTable = [
+  { mm: 40, raw: 2717 },
+  { mm: 50, raw: 2654 },
+  { mm: 60, raw: 2628 },
+  { mm: 70, raw: 2587 },
+  { mm: 80, raw: 2536 },
+  { mm: 90, raw: 2471 },
+  { mm: 100, raw: 2450 },
+  { mm: 120, raw: 2372 },
+  { mm: 140, raw: 2264 },
+  { mm: 160, raw: 2169 },
+  { mm: 180, raw: 2148 },
+  { mm: 200, raw: 1986 },
+  { mm: 220, raw: 1881 },
+  { mm: 240, raw: 1787 },
+  { mm: 260, raw: 1741 },
+  { mm: 280, raw: 1650 },
+  { mm: 290, raw: 1622 },
+  { mm: 300, raw: 1580 },
+  { mm: 310, raw: 1504 },
+];
+
+/** The table before it (the spec's section 06, November 2026), for the
+ * recordings made until then: another curve altogether. */
+const SHARP_LUT_3V3: SharpTable = [
   { mm: 40, raw: 3701 },
   { mm: 50, raw: 3136 },
   { mm: 60, raw: 2695 },
@@ -99,14 +124,28 @@ const SHARP_LUT_3V3: readonly { mm: number; raw: number }[] = [
   { mm: 300, raw: 466 },
 ];
 
+/** The day of the GP2Y0E02A's bench test: from here on its table holds. */
+const GP2Y0E02A_SINCE_MS = Date.UTC(2026, 11, 11);
+
+/** The table for a recording, by when it was made; the current one when the
+ * file does not say. */
+export function sharpTableFor(startedAtMs?: number): SharpTable {
+  return startedAtMs != null && startedAtMs < GP2Y0E02A_SINCE_MS
+    ? SHARP_LUT_3V3
+    : GP2Y0E02A_LUT_V1;
+}
+
 /** Distance to the target, mm, by straight lines between the table's
- * points. Outside the table (RAW above 3701 — nearer than 40 mm — or below
- * 466) it is NaN: no extrapolation and no clamping, as the spec says. */
-export function sharpRawToMm(raw: number): number {
+ * points. Outside the table it is NaN: no extrapolation and no clamping, as
+ * the spec says. */
+export function sharpRawToMm(
+  raw: number,
+  table: SharpTable = GP2Y0E02A_LUT_V1,
+): number {
   if (!Number.isFinite(raw)) return NaN;
-  for (let i = 0; i < SHARP_LUT_3V3.length - 1; i++) {
-    const a = SHARP_LUT_3V3[i];
-    const b = SHARP_LUT_3V3[i + 1];
+  for (let i = 0; i < table.length - 1; i++) {
+    const a = table[i];
+    const b = table[i + 1];
     if (raw <= a.raw && raw >= b.raw)
       return a.mm + ((a.raw - raw) / (a.raw - b.raw)) * (b.mm - a.mm);
   }

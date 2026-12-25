@@ -15,6 +15,7 @@ import {
   lowpassSeries,
   suspensionStuckAtEnd,
 } from "./derive";
+import { infraredTravel } from "./infrared-travel";
 import type {
   GpsChannels,
   ImuChannels,
@@ -64,7 +65,8 @@ export const LOW_SPEED_MPS = 0.5;
 export const ZERO_VALID_MM = 2;
 export const ZERO_INVALID_MM = 10;
 
-export type ZeroState = "valid" | "corrected" | "invalid";
+/** "estimated": an infrared sensor's, read from the ride itself. */
+export type ZeroState = "valid" | "corrected" | "estimated" | "invalid";
 
 export interface Correlated<P> {
   /** Spearman's rank correlation, −1…1; null with too few points. */
@@ -75,7 +77,13 @@ export interface Correlated<P> {
 export interface SuspensionAnalysis {
   side: SuspensionSide;
   travelMm: number | null;
-  zero: { state: ZeroState; correctionMm: number };
+  zero: {
+    state: ZeroState;
+    correctionMm: number;
+    /** An infrared sensor's: the distance taken as full extension, and the
+     * jumps it was read from (0: too few, the furthest readings instead). */
+    infrared?: { distanceMm: number; flights: number };
+  };
   maxMm: number;
   /** Deepest point as a share of the travel, %; null without the travel. */
   usedPct: number | null;
@@ -281,19 +289,33 @@ export function analyseSuspension(input: {
   events?: ImuEvent[];
   /** The scale for a file that writes none (SHOCK_ASSUMED_SCALE). */
   assumed?: ImuSuspensionSensor;
+  /** When the recording began, for the infrared sensor's table. */
+  startedAtMs?: number;
 }): SuspensionAnalysisResult {
-  const { side, trace, travelMm, channels, gps } = input;
-  const limit = LIMITS[side];
+  const { trace, travelMm, channels } = input;
   if (suspensionStuckAtEnd(trace)) return none("no-signal");
-  if (trace.sensor?.infrared) return none("infrared");
+  const nRaw = trace.tMs.length;
+  const short = nRaw < 100 || trace.tMs[nRaw - 1] - trace.tMs[0] < 5000;
+  if (trace.sensor?.infrared) {
+    if (short) return none("short");
+    const ir = infraredTravel(trace, channels, input.startedAtMs);
+    if (!ir) return none("infrared");
+    // Deeper than the travel by this much, the distance is not the shaft's.
+    const invalid =
+      travelMm != null &&
+      ir.mm.reduce((a, b) => Math.max(a, b), 0) > travelMm + ZERO_INVALID_MM;
+    return analysePosition(input, ir.tMs, ir.mm, {
+      state: invalid ? "invalid" : "estimated",
+      correctionMm: 0,
+      infrared: { distanceMm: ir.zeroMm, flights: ir.flights },
+    });
+  }
   const sensor = trace.sensor?.strokeMm ? trace.sensor : input.assumed;
   const counts = sensor ? sensor.rawMax - sensor.rawMin : 0;
   if (!sensor?.strokeMm || counts <= 0) return none("no-scale");
   const cal = trace.calibration;
   if (!cal) return none("no-calibration");
-  const nRaw = trace.tMs.length;
-  if (nRaw < 100 || trace.tMs[nRaw - 1] - trace.tMs[0] < 5000)
-    return none("short");
+  if (short) return none("short");
 
   // ---- Position, from a zero that holds ----
   const perCount = (sensor.strokeMm / counts) * cal.compressionDirection;
@@ -308,11 +330,24 @@ export function analyseSuspension(input: {
       : correctionMm <= ZERO_INVALID_MM
         ? "corrected"
         : "invalid";
-  const start = trace.tMs[0];
-  const m = Math.floor((trace.tMs[nRaw - 1] - start) / GRID_MS) + 1;
+  for (let i = 0; i < nRaw; i++)
+    rawMm[i] = Math.max(0, rawMm[i] + correctionMm);
+  return analysePosition(input, trace.tMs, rawMm, { state, correctionMm });
+}
+
+/** The reading of a position, whichever sensor it came from. */
+function analysePosition(
+  input: Parameters<typeof analyseSuspension>[0],
+  tMs: Float64Array,
+  mm: Float64Array,
+  zero: SuspensionAnalysis["zero"],
+): SuspensionAnalysisResult {
+  const { side, travelMm, channels, gps } = input;
+  const limit = LIMITS[side];
+  const start = tMs[0];
+  const m = Math.floor((tMs[tMs.length - 1] - start) / GRID_MS) + 1;
   const grid = Float64Array.from({ length: m }, (_, i) => start + i * GRID_MS);
-  const x = interpolate(grid, trace.tMs, rawMm);
-  for (let i = 0; i < m; i++) x[i] = Math.max(0, x[i] + correctionMm);
+  const x = interpolate(grid, tMs, mm);
 
   // ---- Shaft speed, m/s (mm per ms), over a 7-sample mean ----
   const smooth = new Float64Array(m);
@@ -669,7 +704,7 @@ export function analyseSuspension(input: {
     analysis: {
       side,
       travelMm,
-      zero: { state, correctionMm },
+      zero,
       maxMm,
       usedPct: travelMm ? Math.min(100, (maxMm * 100) / travelMm) : null,
       medianMm: quantile(x, 0.5),

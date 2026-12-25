@@ -154,12 +154,14 @@ import {
   formatDurationMillis,
 } from "@/lib/imu/derive";
 import { splinePositionAt } from "@/lib/imu/track-spline";
+import { infraredTravel } from "@/lib/imu/infrared-travel";
 import {
   SHARP_MEDIAN_DEFAULT,
   SHARP_MEDIAN_WINDOWS,
   type SharpMedianWindow,
   sharpMedianRaw,
   sharpRawToMm,
+  sharpTableFor,
 } from "@/lib/imu/sharp-median";
 
 /** The Sharp's dev choices in this browser — a dev's way of looking, like
@@ -2163,17 +2165,40 @@ export function ImuSessionAnalysis({
       s.fork && sharpWindow > 0
         ? sharpMedianRaw(s.fork, sharpWindow)
         : undefined;
-    if (s.fork && sharpMm)
+    if (s.fork && sharpMm) {
+      const table = sharpTableFor(data.startedAtMs);
       forkReadings = Float64Array.from(
         forkReadings ?? s.fork.medianRaw,
-        sharpRawToMm,
+        (raw) => sharpRawToMm(raw, table),
       );
+    }
+    // An infrared shock as travel (2026-12-25), as the Suspensão tab reads
+    // it; its raw reading when that cannot be told — never on the linear
+    // sensor's assumed scale.
+    const shockTravel = s.shock?.sensor?.infrared
+      ? infraredTravel(s.shock, data.channels, data.startedAtMs)
+      : null;
     return {
       fork: s.fork
         ? suspensionSeries(tMs, s.fork, undefined, forkReadings, sharpMm)
         : null,
       shock: s.shock
-        ? suspensionSeries(tMs, s.shock, SHOCK_ASSUMED_SCALE)
+        ? shockTravel
+          ? {
+              ...suspensionSeries(
+                tMs,
+                { ...s.shock, tMs: shockTravel.tMs },
+                undefined,
+                shockTravel.mm,
+                true,
+              ),
+              travel: true,
+            }
+          : suspensionSeries(
+              tMs,
+              s.shock,
+              s.shock.sensor?.infrared ? undefined : SHOCK_ASSUMED_SCALE,
+            )
         : null,
     };
   }, [data, sharpWindow, sharpMm]);

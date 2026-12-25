@@ -43,7 +43,7 @@ const en = {
       "no-signal":
         "The sensor sat on one end of its range for the whole session. Check the cable and how the rod is attached.",
       infrared:
-        "This session was recorded with the infrared sensor, which is not calibrated in millimetres of travel yet.",
+        "Too many of the infrared sensor's readings fell outside the distances it can measure (40 to 310 mm). Check how the sensor and its target are mounted.",
       "no-scale": "The file does not say how long the sensor is.",
       "no-calibration":
         "The logger was not calibrated for this sensor, so there is no zero to measure the travel from. Calibrate it before the next ride.",
@@ -66,14 +66,21 @@ const en = {
     states: {
       valid: "Valid",
       corrected: "Corrected",
+      estimated: "Estimated",
       invalid: "Invalid",
     },
     ofTravel: (pct: string) => `${pct} of the travel`,
     zero: {
       valid: "no offset detected",
       corrected: "zero still to confirm",
+      estimated: "zero still to confirm",
       invalid: "calibrate again",
     },
+    /** An infrared sensor's zero: where it came from. */
+    zeroFrom: (flights: number): string =>
+      flights > 0
+        ? `to the target when extended, read from ${flights} jumps`
+        : "to the target when extended, from the furthest readings",
   },
   /** The tab's "Documentação" (by request, 2026-12-25): what each card
    * reads and how. The limits come from the code that applies them. */
@@ -124,7 +131,7 @@ const en = {
         },
         {
           title: "Calibration",
-          text: `How far the zero is from full extension. Up to ${l.zeroValidMm} mm it is valid; up to ${l.zeroInvalidMm} mm the app corrects it; past that there are no suggestions.`,
+          text: `How far the zero is from full extension. Up to ${l.zeroValidMm} mm it is valid; up to ${l.zeroInvalidMm} mm the app corrects it; past that there are no suggestions. The infrared sensor has no zero in the file: it is estimated from the jumps, and its speeds are approximate.`,
         },
       ],
     },
@@ -203,6 +210,7 @@ const en = {
     calibration: {
       valid: "Calibration valid",
       corrected: "Calibration corrected",
+      estimated: "Calibration estimated",
       invalid: "Calibration invalid",
     },
     oneSession: "1 session",
@@ -498,7 +506,7 @@ const pt: typeof en = {
       "no-signal":
         "O sensor ficou encostado a um dos extremos durante toda a sessão. Confirma o cabo e a fixação da haste.",
       infrared:
-        "Esta sessão foi gravada com o sensor de infravermelhos, que ainda não está calibrado em milímetros de curso.",
+        "Demasiadas leituras do sensor de infravermelhos ficaram fora das distâncias que ele mede (40 a 310 mm). Confirma a montagem do sensor e do alvo.",
       "no-scale": "O ficheiro não diz qual é o comprimento do sensor.",
       "no-calibration":
         "O logger não foi calibrado para este sensor, por isso não há um zero a partir do qual medir o curso. Calibra-o antes da próxima volta.",
@@ -521,14 +529,20 @@ const pt: typeof en = {
     states: {
       valid: "Válida",
       corrected: "Corrigida",
+      estimated: "Estimada",
       invalid: "Inválida",
     },
     ofTravel: (pct) => `${pct} do curso`,
     zero: {
       valid: "sem desvio detetado",
       corrected: "falta confirmar o zero",
+      estimated: "falta confirmar o zero",
       invalid: "calibra de novo",
     },
+    zeroFrom: (flights) =>
+      flights > 0
+        ? `até ao alvo com a suspensão estendida, lida em ${flights} saltos`
+        : "até ao alvo com a suspensão estendida, pelas leituras mais longas",
   },
   docs: {
     button: "Documentação",
@@ -577,7 +591,7 @@ const pt: typeof en = {
         },
         {
           title: "Calibração",
-          text: `A que distância o zero está da extensão total. Até ${l.zeroValidMm} mm é válida; até ${l.zeroInvalidMm} mm a app corrige-a; acima disso não há sugestões.`,
+          text: `A que distância o zero está da extensão total. Até ${l.zeroValidMm} mm é válida; até ${l.zeroInvalidMm} mm a app corrige-a; acima disso não há sugestões. Com o sensor de infravermelhos, o ficheiro não traz o zero: é estimado pelos saltos, e as velocidades são aproximadas.`,
         },
       ],
     },
@@ -654,6 +668,7 @@ const pt: typeof en = {
     calibration: {
       valid: "Calibração válida",
       corrected: "Calibração corrigida",
+      estimated: "Calibração estimada",
       invalid: "Calibração inválida",
     },
     oneSession: "1 sessão",
