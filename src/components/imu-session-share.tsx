@@ -15,10 +15,11 @@ import {
 } from "@/components/ui/dialog";
 import {
   useLoadedSession,
+  useSessionPerfectRun,
   useSessionTrackFigures,
 } from "@/components/imu-session-data";
 import { useProDict, useProLocale } from "@/components/pro-locale";
-import { buildShareData } from "@/lib/imu/share-figures";
+import { buildShareData, sharePerfect } from "@/lib/imu/share-figures";
 import {
   coverPhoto,
   drawShareOverlay,
@@ -36,7 +37,8 @@ import {
  * white of the overlay reads as it would on a photo, in both themes. */
 const CHECKERBOARD = {
   backgroundColor: "#7c8087",
-  backgroundImage: "repeating-conic-gradient(#6f737a 0% 25%, transparent 0% 50%)",
+  backgroundImage:
+    "repeating-conic-gradient(#6f737a 0% 25%, transparent 0% 50%)",
   backgroundSize: "24px 24px",
 };
 
@@ -167,7 +169,7 @@ const PHOTO_SETTLE_MS = 250;
 
 /** The dialog's body, mounted while it is open: reading the figures takes
  * the report's own pass over the recording. */
-function ShareBody({ name, title, date, ...options }: ShareProps) {
+function ShareBody({ sessionId, name, title, date, ...options }: ShareProps) {
   const session = useLoadedSession();
   const locale = useProLocale();
   const t = useProDict().sessions.share;
@@ -199,6 +201,27 @@ function ShareBody({ name, title, date, ...options }: ShareProps) {
       trackDropM,
     ],
   );
+  // The other runs' files may still be on their way when the dialog opens.
+  const perfectState = useSessionPerfectRun();
+  const perfect = useMemo(
+    () =>
+      perfectState?.status === "ready"
+        ? sharePerfect(perfectState, sessionId, locale)
+        : null,
+    [perfectState, sessionId, locale],
+  );
+  /** Why the Perfect Run filter cannot be chosen, or null when it can. */
+  const perfectMissing = perfect
+    ? null
+    : !perfectState
+      ? t.perfect.noTrack
+      : perfectState.status === "loading"
+        ? t.perfect.loading
+        : perfectState.status === "unavailable" &&
+            perfectState.reason === "needsTwo"
+          ? t.perfect.needsTwo
+          : t.perfect.noSectors;
+
   const overlay = useMemo<ShareOverlay | null>(
     () =>
       data && fontFamily
@@ -209,10 +232,12 @@ function ShareBody({ name, title, date, ...options }: ShareProps) {
             date,
             labels: t.figures,
             traceLabels: t.traces,
+            perfect,
+            perfectLabels: t.perfect,
             fontFamily,
           }
         : null,
-    [data, fontFamily, style, title, date, t],
+    [data, fontFamily, style, title, date, t, perfect],
   );
 
   const [photo, setPhoto] = useState<SharePhoto | null>(null);
@@ -356,34 +381,49 @@ function ShareBody({ name, title, date, ...options }: ShareProps) {
         <div
           role="radiogroup"
           aria-label={t.pick}
-          className="grid grid-cols-3 gap-2 sm:grid-cols-1"
+          className="grid grid-cols-2 gap-2 sm:grid-cols-1"
         >
-          {SHARE_STYLES.map((id) => (
-            <label
-              key={id}
-              className={cn(
-                "flex min-h-11 cursor-pointer flex-col justify-center rounded-[14px] border px-2 py-2.5 text-center has-focus-visible:ring-3 has-focus-visible:ring-ring/50 sm:px-4 sm:py-3.5 sm:text-left",
-                style === id
-                  ? "border-foreground ring-1 ring-foreground"
-                  : cn("border-border", CLICKABLE_CARD_HOVER),
-              )}
-            >
-              <input
-                type="radio"
-                name="share-style"
-                value={id}
-                checked={style === id}
-                onChange={() => setStyle(id)}
-                className="sr-only"
-              />
-              <span className="text-sm font-semibold sm:text-base">
-                {t.styles[id].name}
-              </span>
-              <span className="mt-0.5 hidden text-sm text-muted-foreground sm:block">
-                {t.styles[id].description}
-              </span>
-            </label>
-          ))}
+          {SHARE_STYLES.map((id) => {
+            const missing = id === "perfect" ? perfectMissing : null;
+            return (
+              <label
+                key={id}
+                className={cn(
+                  "flex min-h-11 flex-col justify-center rounded-[14px] border px-2 py-2.5 text-center has-focus-visible:ring-3 has-focus-visible:ring-ring/50 sm:px-4 sm:py-3.5 sm:text-left",
+                  missing
+                    ? "border-border text-muted-foreground"
+                    : style === id
+                      ? "cursor-pointer border-foreground ring-1 ring-foreground"
+                      : cn(
+                          "cursor-pointer border-border",
+                          CLICKABLE_CARD_HOVER,
+                        ),
+                )}
+              >
+                <input
+                  type="radio"
+                  name="share-style"
+                  value={id}
+                  checked={style === id}
+                  disabled={missing != null}
+                  onChange={() => setStyle(id)}
+                  className="sr-only"
+                />
+                <span className="text-sm font-semibold sm:text-base">
+                  {t.styles[id].name}
+                </span>
+                {/* On a phone the names alone, but for why one is off. */}
+                <span
+                  className={cn(
+                    "mt-0.5 text-muted-foreground sm:block sm:text-sm",
+                    missing ? "text-xs" : "hidden",
+                  )}
+                >
+                  {missing ?? t.styles[id].description}
+                </span>
+              </label>
+            );
+          })}
         </div>
 
         <div className="flex flex-col gap-2 sm:mt-auto">
@@ -418,6 +458,8 @@ function ShareBody({ name, title, date, ...options }: ShareProps) {
 }
 
 interface ShareProps {
+  /** Which of the Perfect Run's sectors are this session's. */
+  sessionId: string;
   /** The session's name, for the file's. */
   name: string;
   /** What the overlay is headed with: the track, the bike or the session. */
@@ -433,7 +475,7 @@ interface ShareProps {
 
 /**
  * "Share", among the session's doors (2026-12-23): the recording's figures
- * as a transparent picture to lay over a photo or a video — three filters,
+ * as a transparent picture to lay over a photo or a video — four filters,
  * a preview, and the PNG handed to the device's share sheet or downloaded.
  * Waits for the recording: every figure is read from it.
  */

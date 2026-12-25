@@ -3,6 +3,7 @@
 import { AnimatedNumber } from "@/components/animated-number";
 import {
   SessionDataContext,
+  SessionPerfectRunContext,
   SessionTrackFiguresContext,
 } from "@/components/imu-session-data";
 import {
@@ -4184,7 +4185,9 @@ export function ImuSessionAnalysis({
               isOwnPass ? { lengthM: trackLengthM, dropM: trackDropM } : null
             }
           >
-            {header}
+            <SessionPerfectRunContext.Provider value={perfect}>
+              {header}
+            </SessionPerfectRunContext.Provider>
           </SessionTrackFiguresContext.Provider>
         }
         corner={

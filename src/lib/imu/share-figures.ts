@@ -19,7 +19,9 @@ import {
   suspensionStuckAtEnd,
 } from "./derive";
 import type { ImuSessionData, ImuSuspensionTrace } from "./format";
+import type { PerfectRun, SectorRun } from "./perfect-run";
 import { buildSessionReport } from "./report";
+import { formatRunTime, formatSeconds, RUN_TIE_MS } from "./timed-track";
 
 /** The main IMU's ceiling as the file's G column carries it: the
  * LSM6DS3 reads ±16 g and the column stops at 16.00 (R0173), so a peak
@@ -136,7 +138,8 @@ export function thinTrace(
   }
   const out: number[] = [];
   for (let k = 0; k < slices; k++) {
-    if (counts[k] > 0) out.push(pick === "mean" ? best[k] / counts[k] : best[k]);
+    if (counts[k] > 0)
+      out.push(pick === "mean" ? best[k] / counts[k] : best[k]);
     else if (out.length > 0) out.push(out[out.length - 1]);
   }
   if (out.length < 2) return null;
@@ -172,6 +175,77 @@ export function shareRoute(
     Math.max(...ys) - Math.min(...ys),
   );
   return points.length > 1 && span >= ROUTE_MIN_SPAN_M ? { points } : null;
+}
+
+/** The track's Perfect Run beside this session's run (by request,
+ * 2026-12-25). */
+export interface SharePerfect {
+  /** The best sectors added up, "01:32.410". */
+  time: string;
+  /** What it is set against: this session's run, its fastest lap when it
+   * has several, or the rider's best run when this one misses a line. */
+  run: { kind: "thisRun" | "bestLap" | "bestRun"; time: string };
+  /** What the run gave away, "+1,70"; null within the lines' error. */
+  gap: string | null;
+  /** Each sector's best time, its share of the whole, and whether it was
+   * ridden in this session. */
+  sectors: { time: string; share: number; own: boolean }[];
+  route: ShareRoute | null;
+  /** The point of the route each sector starts at. */
+  cuts: number[];
+}
+
+export function sharePerfect(
+  state: {
+    result: PerfectRun;
+    runs: SectorRun[];
+    /** The track sector by sector, [lat, lon]. */
+    paths: [number, number][][];
+  },
+  sessionId: string,
+  locale: Locale,
+): SharePerfect {
+  const { result, runs } = state;
+  const sessionOf = new Map(runs.map((r) => [r.id, r.sessionId]));
+  const own = runs.filter((r) => r.sessionId === sessionId);
+  const run = own.length
+    ? own.reduce((a, b) => (b.durationMs < a.durationMs ? b : a))
+    : result.bestActual;
+  const gapMs = run.durationMs - result.perfectMs;
+
+  const pieces = state.paths.map((piece) =>
+    piece.filter((p) => p.every(Number.isFinite)),
+  );
+  const fixes = pieces.flat();
+  const route = shareRoute(
+    fixes.map((p) => p[0]),
+    fixes.map((p) => p[1]),
+  );
+  // The route keeps one fix in `step`: the cuts follow it.
+  const step = Math.max(1, fixes.length / ROUTE_POINTS);
+  let before = 0;
+  const cuts = pieces.map((piece) => {
+    const at = Math.ceil(before / step);
+    before += piece.length;
+    return at;
+  });
+
+  return {
+    time: formatRunTime(result.perfectMs),
+    run: {
+      kind:
+        own.length === 0 ? "bestRun" : own.length > 1 ? "bestLap" : "thisRun",
+      time: formatRunTime(run.durationMs),
+    },
+    gap: gapMs > RUN_TIE_MS ? `+${formatSeconds(gapMs, 2, locale)}` : null,
+    sectors: result.sectors.map((s) => ({
+      time: formatSeconds(s.bestMs, 2, locale),
+      share: s.bestMs / result.perfectMs,
+      own: sessionOf.get(s.bestRunId) === sessionId,
+    })),
+    route: cuts.length === result.sectors.length ? route : null,
+    cuts,
+  };
 }
 
 /**

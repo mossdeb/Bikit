@@ -3,11 +3,18 @@ import type { ImuSessionData, ImuSuspensionTrace } from "./format";
 import {
   buildShareData,
   sessionPeakGText,
+  sharePerfect,
   shareRoute,
   suspensionUse,
   thinTrace,
 } from "./share-figures";
-import { coverPhoto, performanceCells, turnToFit } from "./share-overlay";
+import { perfectRun, type SectorRun } from "./perfect-run";
+import {
+  coverPhoto,
+  performanceCells,
+  sectorColumns,
+  turnToFit,
+} from "./share-overlay";
 
 /** 40 s at 100 Hz, and 8 m/s heading north with a fix a second. */
 function ride(over: Partial<ImuSessionData> = {}): ImuSessionData {
@@ -171,6 +178,81 @@ describe("the route", () => {
     const east = [0, 50, 100].map((x) => ({ x, y: 0 }));
     const turned = turnToFit(east, { w: 100, h: 400 });
     expect(turned[2].y - turned[0].y).toBeGreaterThan(95);
+  });
+});
+
+describe("sharePerfect", () => {
+  const run = (sessionId: string, k: number, sectorsMs: number[]) =>
+    ({
+      id: `${sessionId}:${k}`,
+      sessionId,
+      riderName: null,
+      motorbike: false,
+      durationMs: sectorsMs.reduce((a, b) => a + b, 0),
+      sectorsMs,
+      distancesM: sectorsMs.map(() => 100),
+      fixGapsMs: sectorsMs.map(() => 100),
+      stoppedMs: sectorsMs.map(() => 0),
+    }) satisfies SectorRun;
+  /** Two sectors of `n` fixes each, heading north. */
+  const paths = (n: number) =>
+    [0, 1].map((s) =>
+      Array.from({ length: n }, (_, i): [number, number] => [
+        37 + (s * n + i) * 1e-5,
+        -7,
+      ]),
+    );
+  const read = (runs: SectorRun[], sessionId: string, n = 50) =>
+    sharePerfect(
+      { result: perfectRun(runs)!, runs, paths: paths(n) },
+      sessionId,
+      "pt",
+    );
+
+  it("sets this session's run against the sum, its own sectors marked", () => {
+    const p = read(
+      [run("a", 0, [10_000, 21_700]), run("b", 0, [11_000, 20_000])],
+      "a",
+    );
+    expect(p.time).toBe("00:30.000");
+    expect(p.run).toEqual({ kind: "thisRun", time: "00:31.700" });
+    expect(p.gap).toBe("+1,70");
+    expect(p.sectors.map((s) => s.own)).toEqual([true, false]);
+    expect(p.sectors[1].time).toBe("20,00");
+    expect(p.sectors[0].share + p.sectors[1].share).toBeCloseTo(1);
+  });
+  it("takes the fastest of the session's laps, and no gap under the lines' error", () => {
+    const p = read(
+      [
+        run("a", 0, [12_000, 22_000]),
+        run("a", 1, [10_000, 20_100]),
+        run("b", 0, [11_000, 20_000]),
+      ],
+      "a",
+    );
+    expect(p.run).toEqual({ kind: "bestLap", time: "00:30.100" });
+    expect(p.gap).toBeNull();
+  });
+  it("falls back to the best run when this one misses a line", () => {
+    const p = read(
+      [run("b", 0, [10_000, 20_000]), run("c", 0, [11_000, 21_000])],
+      "a",
+    );
+    expect(p.run.kind).toBe("bestRun");
+    expect(p.sectors.some((s) => s.own)).toBe(false);
+  });
+  it("keeps the cuts on a thinned route", () => {
+    const p = read(
+      [run("a", 0, [10_000, 20_000]), run("b", 0, [11_000, 21_000])],
+      "a",
+      900,
+    );
+    expect(p.cuts).toEqual([0, 300]);
+    expect(p.route!.points.length).toBe(600);
+  });
+  it("never needs more than three rows", () => {
+    for (let n = 2; n <= 12; n++)
+      expect(Math.ceil(n / sectorColumns(n))).toBeLessThanOrEqual(3);
   });
 });
 

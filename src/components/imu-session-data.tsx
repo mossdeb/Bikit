@@ -2,6 +2,7 @@
 
 import { createContext, useContext } from "react";
 import type { ImuSessionData } from "@/lib/imu/format";
+import type { PerfectRunState } from "@/components/imu-perfect-run";
 
 /** The loaded recording, for what the page's header shows of it: the
  * header is the server page's, handed in as a prop, but it renders inside
@@ -25,6 +26,16 @@ export const SessionTrackFiguresContext =
 
 export function useSessionTrackFigures(): SessionTrackFigures | null {
   return useContext(SessionTrackFiguresContext);
+}
+
+/** The Perfect Run of the session's track, for the share dialog's filter
+ * (2026-12-25). Null when the session passes no track. */
+export const SessionPerfectRunContext = createContext<PerfectRunState | null>(
+  null,
+);
+
+export function useSessionPerfectRun(): PerfectRunState | null {
+  return useContext(SessionPerfectRunContext);
 }
 
 /** The recording once it is read; null before that, and on pages with no

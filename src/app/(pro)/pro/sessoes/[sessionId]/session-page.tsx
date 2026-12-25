@@ -519,6 +519,7 @@ export async function SessionPage({
                 {/* The figures as a picture to lay over a photo: headed by
                     the track, or by the bike without one. */}
                 <ImuSessionShare
+                  sessionId={session.id}
                   name={session.name}
                   title={
                     timedTracks.find((track) => track.id === session.track_id)

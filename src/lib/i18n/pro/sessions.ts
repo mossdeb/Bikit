@@ -96,6 +96,10 @@ const en = {
         name: "Telemetry",
         description: "The route and the ride's curves",
       },
+      perfect: {
+        name: "Perfect Run",
+        description: "The best sectors added up, against this run",
+      },
     },
     preview: (style: string): string => `Preview of the ${style} filter`,
     share: "Share",
@@ -127,6 +131,17 @@ const en = {
       shockUse: "Shock travel used",
     },
     traces: { speed: "Speed", altitude: "Elevation", gForce: "G force" },
+    perfect: {
+      perfectRun: "Perfect Run",
+      run: { thisRun: "This run", bestLap: "Best lap", bestRun: "Best run" },
+      gap: "Difference",
+      own: (n: number, total: number): string =>
+        `${n} of ${total} sectors from this session`,
+      loading: "Reading the runs on this track…",
+      noTrack: "This session is not on a track.",
+      needsTwo: "Needs two runs that cross every sector of this track.",
+      noSectors: "This track is not split into sectors.",
+    },
   },
   /** The instant dashboard's three instruments. "Rider" is the lab's word
    * in both languages. */
@@ -300,6 +315,10 @@ const pt: typeof en = {
         name: "Telemetry",
         description: "O percurso e as curvas da sessão",
       },
+      perfect: {
+        name: "Perfect Run",
+        description: "Os melhores sectores somados, face a esta run",
+      },
     },
     preview: (style) => `Pré-visualização do filtro ${style}`,
     share: "Partilhar",
@@ -333,6 +352,21 @@ const pt: typeof en = {
       shockUse: "Curso do amortecedor",
     },
     traces: { speed: "Velocidade", altitude: "Desnível", gForce: "Força G" },
+    perfect: {
+      perfectRun: "Perfect Run",
+      run: {
+        thisRun: "Esta run",
+        bestLap: "Melhor volta",
+        bestRun: "Melhor run",
+      },
+      gap: "Diferença",
+      own: (n, total) => `${n} de ${total} sectores desta sessão`,
+      loading: "A ler as runs desta pista…",
+      noTrack: "Esta sessão não está numa pista.",
+      needsTwo:
+        "Precisa de duas runs que passem em todos os sectores desta pista.",
+      noSectors: "Esta pista não está dividida em sectores.",
+    },
   },
   dashboard: {
     rider: "Rider",

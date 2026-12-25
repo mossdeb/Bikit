@@ -23,11 +23,17 @@ import type {
   ShareData,
   ShareFigure,
   ShareFigureKey,
+  SharePerfect,
   ShareRoute,
   ShareTrace,
 } from "./share-figures";
 
-export const SHARE_STYLES = ["minimal", "performance", "telemetry"] as const;
+export const SHARE_STYLES = [
+  "minimal",
+  "performance",
+  "telemetry",
+  "perfect",
+] as const;
 export type ShareStyle = (typeof SHARE_STYLES)[number];
 
 /** 9:16, Stories and Reels, in the overlay's own units. */
@@ -107,6 +113,16 @@ export interface ShareOverlay {
   labels: Record<ShareFigureKey, string>;
   /** The names over the curves. */
   traceLabels: { speed: string; altitude: string; gForce: string };
+  /** The track's Perfect Run, once its runs are read; the "perfect" filter
+   * draws nothing but the heading without it. */
+  perfect: SharePerfect | null;
+  perfectLabels: {
+    perfectRun: string;
+    run: Record<SharePerfect["run"]["kind"], string>;
+    gap: string;
+    /** How many of the sectors were ridden in this session. */
+    own: (n: number, total: number) => string;
+  };
   /** The page's loaded font family, as CSS writes it. */
   fontFamily: string;
 }
@@ -123,7 +139,8 @@ export function drawShareOverlay(ctx: Ctx, overlay: ShareOverlay): void {
   const pen = new Pen(ctx, scale, overlay.fontFamily);
   if (overlay.style === "minimal") drawMinimal(pen, overlay);
   else if (overlay.style === "performance") drawPerformance(pen, overlay);
-  else drawTelemetry(pen, overlay);
+  else if (overlay.style === "telemetry") drawTelemetry(pen, overlay);
+  else drawPerfect(pen, overlay);
 }
 
 interface TextStyle {
@@ -174,7 +191,8 @@ class Pen {
     let shown = text;
     if (maxWidth != null) {
       const full = this.width(text, size, weight);
-      if (full > maxWidth) size = Math.max(size * 0.6, (size * maxWidth) / full);
+      if (full > maxWidth)
+        size = Math.max(size * 0.6, (size * maxWidth) / full);
       while (shown.length > 1 && this.width(shown, size, weight) > maxWidth + 1)
         shown = `${shown.replace(/…$/, "").slice(0, -1).trimEnd()}…`;
     }
@@ -192,9 +210,7 @@ class Pen {
   figureWidth(figure: ShareFigure, size: number): number {
     return (
       this.width(figure.value, size) +
-      (figure.unit
-        ? size * 0.12 + this.width(figure.unit, size * 0.56)
-        : 0)
+      (figure.unit ? size * 0.12 + this.width(figure.unit, size * 0.56) : 0)
     );
   }
 
@@ -460,7 +476,14 @@ export function turnToFit(
     : best;
 }
 
-function drawRoute(pen: Pen, route: ShareRoute, box: Box) {
+/** `stretches` paints parts of the line in their own colours, each from its
+ * first point to the next one's. */
+function drawRoute(
+  pen: Pen,
+  route: ShareRoute,
+  box: Box,
+  stretches: { from: number; color: string }[] = [],
+) {
   const points = turnToFit(route.points, box);
   const xs = points.map((p) => p.x);
   const ys = points.map((p) => p.y);
@@ -484,6 +507,16 @@ function drawRoute(pen: Pen, route: ShareRoute, box: Box) {
     else path.lineTo(x, y);
   });
   pen.line(path, WHITE, 9);
+  stretches.forEach(({ from, color }, i) => {
+    const to = stretches[i + 1]?.from ?? points.length - 1;
+    if (color === WHITE || to <= from) return;
+    const { ctx } = pen;
+    ctx.beginPath();
+    for (let k = from; k <= to; k++) ctx.lineTo(...at(points[k]));
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 9;
+    ctx.stroke();
+  });
   pen.dot(...at(points[0]), 12, LIME);
   pen.dot(...at(points[points.length - 1]), 12, WHITE);
 }
@@ -595,6 +628,112 @@ function drawTelemetry(pen: Pen, overlay: ShareOverlay) {
     });
     heading(curve, box, 56, 34);
   });
+}
+
+// ── Perfect Run: the best sectors added up, and this run against them ──
+
+/** The sectors' grid: three rows at most, so it clears the brand. */
+export function sectorColumns(count: number): number {
+  return count <= 4 ? count : count <= 9 ? 3 : 4;
+}
+
+function drawPerfect(pen: Pen, overlay: ShareOverlay) {
+  const { ctx } = pen;
+  const { perfect, perfectLabels: labels } = overlay;
+  drawTitle(pen, overlay);
+  pen.brand(MARGIN, RIGHT, SAFE_BOTTOM, true);
+  if (!perfect) return;
+  const { sectors } = perfect;
+  // Lime for the sectors ridden in this session, as in the Sectores tab.
+  const colorOf = (own: boolean) => (own ? LIME : WHITE);
+
+  if (perfect.route)
+    drawRoute(
+      pen,
+      perfect.route,
+      { x: 460, y: 440, w: 534, h: 400 },
+      sectors.map((s, i) => ({
+        from: perfect.cuts[i],
+        color: colorOf(s.own),
+      })),
+    );
+  const column = [
+    { label: labels.run[perfect.run.kind], value: perfect.run.time },
+    ...(perfect.gap
+      ? [{ label: labels.gap, value: perfect.gap, unit: "s" }]
+      : []),
+  ];
+  column.forEach(({ label, ...figure }, i) => {
+    const y = 520 + i * 154;
+    pen.text(label, MARGIN, y, {
+      size: 34,
+      weight: 500,
+      maxWidth: 360,
+      halo: true,
+    });
+    pen.figure({ key: "duration", ...figure }, MARGIN, y + 70, {
+      size: 72,
+      maxWidth: 360,
+      halo: true,
+    });
+  });
+
+  pen.text(labels.perfectRun, MARGIN + 4, 930, { size: 46, halo: true });
+  pen.figure({ key: "duration", value: perfect.time }, MARGIN - 4, 1106, {
+    size: 220,
+    maxWidth: RIGHT - MARGIN,
+    halo: true,
+  });
+
+  // Each sector as wide as its time.
+  const gap = 8;
+  const room = RIGHT - MARGIN - gap * (sectors.length - 1);
+  let x = MARGIN;
+  for (const s of sectors) {
+    const w = s.share * room;
+    pen.halo(() => {
+      ctx.fillStyle = colorOf(s.own);
+      ctx.beginPath();
+      ctx.roundRect(x, 1158, w, 20, 6);
+      ctx.fill();
+    });
+    x += w + gap;
+  }
+
+  const columns = sectorColumns(sectors.length);
+  const cell = (RIGHT - MARGIN) / columns;
+  // Larger when there is a row to spare.
+  const roomy = Math.ceil(sectors.length / columns) < 3;
+  const rowH = roomy ? 104 : 76;
+  const size = roomy ? 60 : 48;
+  sectors.forEach((s, i) => {
+    const cx = MARGIN + (i % columns) * cell;
+    const cy = (roomy ? 1268 : 1252) + Math.floor(i / columns) * rowH;
+    pen.dot(cx + 14, cy - 15, 9, colorOf(s.own));
+    const nameW = pen.text(`S${i + 1}`, cx + 40, cy, {
+      size: 34,
+      weight: 500,
+      halo: true,
+    });
+    pen.figure(
+      { key: "duration", value: s.time, unit: "s" },
+      cx + 40 + nameW + 14,
+      cy,
+      { size, maxWidth: cell - nameW - 74, halo: true },
+    );
+  });
+
+  // What the lime says, when there is any.
+  const own = sectors.filter((s) => s.own).length;
+  if (own > 0) {
+    pen.dot(MARGIN + 14, 1481, 9, LIME);
+    pen.text(labels.own(own, sectors.length), MARGIN + 40, 1493, {
+      size: 34,
+      weight: 500,
+      maxWidth: RIGHT - MARGIN - 40,
+      halo: true,
+    });
+  }
 }
 
 /** The rider's photo behind the overlay (by request, 2026-12-23). */
