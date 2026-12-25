@@ -64,6 +64,34 @@ describe("infraredTravel", () => {
     expect(t.mm[5050]).toBe(0);
   });
 
+  it("calms the jitter and keeps the slow movement", () => {
+    const { trace, channels } = ride([]);
+    // 60 Hz of noise, ±10 counts, over a 2 Hz movement of ±5 mm.
+    for (let i = 0; i < trace.raw.length; i++) {
+      const s = trace.tMs[i] / 1000;
+      trace.raw[i] =
+        rawAt(80 + 5 * Math.sin(2 * Math.PI * 2 * s)) +
+        Math.round(10 * Math.sin(2 * Math.PI * 60 * s));
+    }
+    const { mm } = infraredTravel(trace, channels)!;
+    const middle = mm.slice(1000, 9000);
+    const swing = Math.max(...middle) - Math.min(...middle);
+    expect(swing).toBeGreaterThan(8.5);
+    expect(swing).toBeLessThan(11);
+    let step = 0;
+    for (let i = 1; i < middle.length; i++)
+      step = Math.max(step, Math.abs(middle[i] - middle[i - 1]));
+    // 5 mm at 2 Hz moves 0.13 mm between two readings.
+    expect(step).toBeLessThan(0.25);
+  });
+
+  it("does not plunge at either end of the recording", () => {
+    const { trace, channels } = ride([3000, 8000, 13_000]);
+    const { mm } = infraredTravel(trace, channels)!;
+    expect(Math.abs(mm[0] - 20)).toBeLessThan(1);
+    expect(Math.abs(mm[mm.length - 1] - 20)).toBeLessThan(1);
+  });
+
   it("falls back on the furthest readings without enough jumps", () => {
     const { trace, channels } = ride([3000]);
     expect(infraredTravel(trace, channels)!.flights).toBe(0);

@@ -13,6 +13,7 @@
  * Assumes the target moves as the shaft does, one to one. An estimate: a
  * file that brings its own zero should win over it.
  */
+import { lowpassSeries } from "./derive";
 import type { ImuChannels, ImuSuspensionTrace } from "./format";
 import {
   SHARP_MEDIAN_DEFAULT,
@@ -20,6 +21,12 @@ import {
   sharpRawToMm,
   sharpTableFor,
 } from "./sharp-median";
+
+/** The median takes the one-reading spikes; this takes the jitter left
+ * (by request, 2026-12-25). On R0218, one run, what the sensor said above
+ * 10 Hz while riding was no more than its noise standing still. It costs
+ * the peaks 2–3 mm, 5 at the worst of seven, and lowers the speeds. */
+export const INFRARED_LOWPASS_HZ = 20;
 
 /** The frame feels less than this in the air, G, averaged over… */
 const AIR_G = 0.5;
@@ -76,6 +83,19 @@ function flightsOf(
 const at = (sorted: ArrayLike<number>, p: number) =>
   sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
 
+/** The low-pass, with half a second held at either end: the filter starts
+ * from nothing, and would open the recording with a plunge to 0 mm. */
+function calm(tMs: Float64Array, mm: number[]): Float64Array {
+  const n = mm.length;
+  if (n < 2) return Float64Array.from(mm);
+  const dt = (tMs[n - 1] - tMs[0]) / (n - 1);
+  const pad = Math.ceil(500 / dt);
+  const held = (i: number) => mm[Math.min(n - 1, Math.max(0, i - pad))];
+  const t = Float64Array.from({ length: n + 2 * pad }, (_, i) => i * dt);
+  const x = Float64Array.from(t, (_, i) => held(i));
+  return lowpassSeries(t, x, INFRARED_LOWPASS_HZ).slice(pad, pad + n);
+}
+
 /** The trace as travel, or null when too much of it is outside the
  * sensor's table. */
 export function infraredTravel(
@@ -93,7 +113,10 @@ export function infraredTravel(
   for (let i = 0; i < n; i++) if (Number.isFinite(distance[i])) inside.push(i);
   if (inside.length === 0 || inside.length < n * (1 - MAX_OUTSIDE)) return null;
   const tMs = Float64Array.from(inside, (i) => trace.tMs[i]);
-  const mm = Float64Array.from(inside, (i) => distance[i]);
+  const mm = calm(
+    tMs,
+    inside.map((i) => distance[i]),
+  );
 
   const ends: number[] = [];
   let k = 0;

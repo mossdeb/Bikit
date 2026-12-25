@@ -2,6 +2,7 @@ import type {
   SuspensionAnalysisResult,
   SuspensionSide,
   Strength,
+  ZeroState,
 } from "@/lib/imu/suspension-analysis";
 import type { OptionalWhen, SuspensionKnob } from "@/lib/imu/suspension-advice";
 
@@ -51,6 +52,30 @@ const en = {
     } as Record<NoneReason, string>,
   },
   details: "Details",
+  /** The card on both ends (2026-12-25). */
+  balance: {
+    title: "Balance",
+    subtitle: "Fork and shock side by side, as a share of each one's travel",
+    usual: "Usual position",
+    used: "Travel used",
+    toConfirm: "Zeros to confirm",
+    notReliable: "Not reliable",
+    even: "The front and the rear sat alike, against each one's SAG.",
+    deeper: (s: SuspensionSide, points: string): string =>
+      s === "shock"
+        ? `The rear rode ${points} points deeper than the front, against each one's SAG.`
+        : `The front rode ${points} points deeper than the rear, against each one's SAG.`,
+    noSag: (s: SuspensionSide, points: string): string =>
+      `The ${s} sat ${points} points deeper. Fill in both SAGs in the Bike setup to see whether that is expected.`,
+    unreliable: "The balance cannot be judged in this session.",
+    zero: (s: SuspensionSide, state: ZeroState): string =>
+      ({
+        valid: "",
+        corrected: `The ${s}'s zero was corrected and is still to confirm.`,
+        estimated: `The ${s}'s zero is an estimate.`,
+        invalid: `The ${s}'s zero is not reliable: calibrate it and ride again.`,
+      })[state],
+  },
   kpi: {
     used: "Travel used",
     usedOf: (mm: string, travel: string) => `${mm} of ${travel} mm`,
@@ -139,6 +164,10 @@ const en = {
       title: "The charts",
       subtitle: "For looking into the detail",
       entries: (s: SuspensionSide, l: SuspensionDocLimits) => [
+        {
+          title: "Balance",
+          text: `Each end's usual position and deepest point, as a share of its travel. A shock usually runs deeper than a fork, so each is read against its own SAG. Less than ${l.lowRidePct} points apart, they rode alike. It needs both zeros to be right.`,
+        },
         {
           title: "Travel zones",
           text: `The share of the time the ${s} spent in each part of the travel.`,
@@ -514,6 +543,32 @@ const pt: typeof en = {
     },
   },
   details: "Detalhes",
+  balance: {
+    title: "Equilíbrio",
+    subtitle:
+      "Garfo e amortecedor lado a lado, em percentagem do curso de cada um",
+    usual: "Posição habitual",
+    used: "Curso utilizado",
+    toConfirm: "Zeros por confirmar",
+    notReliable: "Pouco fiável",
+    even: "A frente e a traseira andaram equilibradas, face ao SAG de cada uma.",
+    deeper: (s, points) =>
+      s === "shock"
+        ? `A traseira andou ${points} pontos mais afundada do que a frente, face ao SAG de cada uma.`
+        : `A frente andou ${points} pontos mais afundada do que a traseira, face ao SAG de cada uma.`,
+    noSag: (s, points) =>
+      `O ${s === "fork" ? "garfo" : "amortecedor"} andou ${points} pontos mais fundo. Preenche os dois SAG no Bike setup para saber se é o esperado.`,
+    unreliable: "Nesta sessão não dá para avaliar o equilíbrio.",
+    zero: (s, state) => {
+      const end = s === "fork" ? "garfo" : "amortecedor";
+      return {
+        valid: "",
+        corrected: `O zero do ${end} foi corrigido e falta confirmá-lo.`,
+        estimated: `O zero do ${end} é uma estimativa.`,
+        invalid: `O zero do ${end} não é fiável: calibra-o e volta a andar.`,
+      }[state];
+    },
+  },
   kpi: {
     used: "Curso utilizado",
     usedOf: (mm, travel) => `${mm} de ${travel} mm`,
@@ -599,6 +654,10 @@ const pt: typeof en = {
       title: "Os gráficos",
       subtitle: "Para ver ao detalhe",
       entries: (s, l) => [
+        {
+          title: "Equilíbrio",
+          text: `A posição habitual e o ponto mais fundo de cada lado, em percentagem do curso. O amortecedor costuma andar mais fundo do que o garfo, por isso cada um é comparado com o seu SAG. Com menos de ${l.lowRidePct} pontos de diferença, andaram equilibrados. Só é fiável com os dois zeros certos.`,
+        },
         {
           title: "Zonas do curso",
           text: `A parte do tempo que o ${s === "fork" ? "garfo" : "amortecedor"} passou em cada zona do curso.`,

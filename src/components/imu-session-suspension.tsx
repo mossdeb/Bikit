@@ -21,6 +21,7 @@ import {
   Gauge,
   Info,
   Ruler,
+  TriangleAlert,
   Waves,
   Zap,
 } from "lucide-react";
@@ -88,6 +89,10 @@ import {
   type SuspensionAnalysis,
   type SuspensionSide,
 } from "@/lib/imu/suspension-analysis";
+import {
+  suspensionBalance,
+  type SuspensionBalance,
+} from "@/lib/imu/suspension-balance";
 import { cn } from "@/lib/utils";
 
 /**
@@ -2462,7 +2467,148 @@ function SetupCard({
   );
 }
 
+// ---- The two ends together ----
+
+/** "Equilíbrio" (by request, 2026-12-25): over the fork/shock pill, since it
+ * speaks of both. Shares of the travel, each end's SAG marked on its bar. */
+function Balance({
+  b,
+  t,
+  locale,
+}: {
+  b: SuspensionBalance;
+  t: Dict;
+  locale: Locale;
+}) {
+  const w = t.balance;
+  const points = (n: number) => proNumber(Math.abs(n), locale, 0);
+  const groups = [
+    { key: "usualPct", label: w.usual },
+    { key: "usedPct", label: w.used },
+  ] as const;
+  const reading = !b.reliable
+    ? w.unreliable
+    : b.deeper == null || b.pastSagPct == null
+      ? w.noSag(b.gapPct >= 0 ? "shock" : "fork", points(b.gapPct))
+      : b.deeper === "even"
+        ? w.even
+        : w.deeper(b.deeper, points(b.pastSagPct));
+  return (
+    <section className={cn(CARD, "@container")}>
+      <CardHead
+        title={w.title}
+        subtitle={w.subtitle}
+        trailing={
+          b.unsure.length > 0 && (
+            <Pill
+              className={cn(
+                "font-semibold",
+                b.reliable ? WARN_PILL : "bg-destructive/10 text-destructive",
+              )}
+            >
+              {b.reliable ? w.toConfirm : w.notReliable}
+            </Pill>
+          )
+        }
+      />
+      <div className="mt-5 grid gap-x-12 gap-y-6 @min-[640px]:grid-cols-2">
+        {groups.map(({ key, label }) => (
+          <div key={key} className="min-w-0">
+            <h3 className="text-sm font-medium text-muted-foreground">
+              {label}
+            </h3>
+            <dl className="mt-3 space-y-4">
+              {SIDES.map((s) => {
+                const sag = key === "usualPct" ? b[s].sagPct : null;
+                return (
+                  <div key={s}>
+                    <div className="flex items-baseline justify-between gap-3">
+                      <dt className="flex min-w-0 items-center gap-2 text-[15px] font-medium">
+                        <span
+                          aria-hidden
+                          className="size-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: SIDE_COLOR[s] }}
+                        />
+                        <span className="truncate">{t.sides[s]}</span>
+                      </dt>
+                      <dd className="flex shrink-0 items-baseline gap-2 tabular-nums">
+                        {sag != null && (
+                          <span className="text-[13px] text-muted-foreground">
+                            SAG {pct(sag, locale)}
+                          </span>
+                        )}
+                        <span className="font-display text-xl font-bold">
+                          {pct(b[s][key], locale)}
+                        </span>
+                      </dd>
+                    </div>
+                    <div className="relative mt-1.5">
+                      <Bar share={b[s][key]} />
+                      {sag != null && (
+                        <span
+                          aria-hidden
+                          className="absolute -inset-y-1 w-0.5 -translate-x-1/2 rounded-full bg-muted-foreground ring-2 ring-card"
+                          style={{ left: `${Math.min(100, sag)}%` }}
+                        />
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </dl>
+          </div>
+        ))}
+      </div>
+      <p className="mt-6 max-w-prose text-[15px] font-medium">{reading}</p>
+      {b.unsure.length > 0 && (
+        <p className="mt-2 flex max-w-prose items-start gap-2 text-sm text-muted-foreground">
+          <TriangleAlert
+            aria-hidden
+            className={cn(
+              "mt-0.5 size-4 shrink-0",
+              b.reliable
+                ? "text-[#b45309] dark:text-warning"
+                : "text-destructive",
+            )}
+          />
+          <span>
+            {b.unsure
+              .map((s) => w.zero(s, b[s].zero))
+              .filter(Boolean)
+              .join(" ")}
+          </span>
+        </p>
+      )}
+    </section>
+  );
+}
+
 // ---- The tab ----
+
+function useAnalysis(
+  data: ImuSessionData,
+  side: SuspensionSide,
+  damper: ImuDamperSetup | undefined,
+) {
+  const travelMm = damper?.travelMm ?? null;
+  const sagMm = damper?.sagMm ?? null;
+  return useMemo(() => {
+    const trace = data.suspension?.[side];
+    return trace
+      ? analyseSuspension({
+          side,
+          trace,
+          travelMm,
+          sagMm,
+          channels: data.channels,
+          gps: data.gps,
+          events: data.events,
+          assumed: side === "shock" ? SHOCK_ASSUMED_SCALE : undefined,
+          startedAtMs: data.startedAtMs,
+        })
+      : null;
+  }, [data, side, travelMm, sagMm]);
+}
 
 export function SuspensionTab({
   data,
@@ -2483,30 +2629,25 @@ export function SuspensionTab({
   const [picked, setPicked] = useState<SuspensionSide | null>(null);
   const side: SuspensionSide = picked ?? (recorded?.fork ? "fork" : "shock");
   const hint = useId();
-  const travelMm = setup.values[side]?.travelMm ?? null;
   const sagMm = setup.values[side]?.sagMm ?? null;
-  const result = useMemo(() => {
-    const trace = data.suspension?.[side];
-    return trace
-      ? analyseSuspension({
-          side,
-          trace,
-          travelMm,
-          sagMm,
-          channels: data.channels,
-          gps: data.gps,
-          events: data.events,
-          assumed: side === "shock" ? SHOCK_ASSUMED_SCALE : undefined,
-          startedAtMs: data.startedAtMs,
-        })
-      : null;
-  }, [data, side, travelMm, sagMm]);
+  // Both ends, whichever is picked: the balance reads the two.
+  const fork = useAnalysis(data, "fork", setup.values.fork);
+  const shock = useAnalysis(data, "shock", setup.values.shock);
+  const result = side === "fork" ? fork : shock;
+  const balance = suspensionBalance(
+    {
+      fork: fork?.status === "ok" ? fork.analysis : null,
+      shock: shock?.status === "ok" ? shock.analysis : null,
+    },
+    setup.values,
+  );
   if (!recorded || !result) return null;
   const missing = SIDES.find((s) => !recorded[s]) ?? null;
   const damper = setup.values[side];
   const common = { t, locale };
   return (
     <div className="flex flex-col gap-[18px] sm:gap-6">
+      {balance && <Balance b={balance} {...common} />}
       {/* The documentation at the row's end; under the pill on a phone. */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
