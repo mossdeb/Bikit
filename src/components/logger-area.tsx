@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type ReactNode,
@@ -20,7 +21,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Collapsible } from "@/components/collapsible";
 import { LoggerDeviceCard } from "@/components/logger-device-card";
 import { BIKE_ICON_FALLBACK, MotorbikeIcon } from "@/components/bike-type-icon";
 import {
@@ -29,6 +30,7 @@ import {
   MotionSleepIcon,
   SleepModeIcon,
   SleepTimerIcon,
+  SuspensionIcon,
   TimedSleepIcon,
   LinearSensorIcon,
   InfraredSensorIcon,
@@ -76,9 +78,8 @@ import { throttleBleProgress } from "@/lib/bikit-ble/progress";
 /**
  * The Logger area (2026-11-08): connect to the logger, see it in the header
  * — the same card as the import dialog's device tab — and change how it
- * records in the Settings tab. More tabs will join Settings (the card's
- * sessions, calibration, firmware); the connection is the page's, so they
- * will share it.
+ * records, under Settings. The connection is the page's, so whatever joins
+ * them here will share it.
  *
  * The connection lives and dies with this page. A held link is a held
  * radio, and the logger cannot record while a client is attached, so
@@ -108,6 +109,7 @@ export function LoggerArea({ simulate }: { simulate: boolean }) {
   const dict = useProDict();
   const t = dict.logger;
   const td = dict.importing.device;
+  const adminUi = useAdminUi();
   const [info, setInfo] = useState<BikitDeviceInfo | null>(null);
   const [config, setConfig] = useState<ConfigState>({ kind: "loading" });
   /** One command on the air at a time: Web Bluetooth refuses a write while
@@ -142,7 +144,7 @@ export function LoggerArea({ simulate }: { simulate: boolean }) {
 
   // The picker, the PIN and the link's ups and downs are the shared hook's
   // (2026-11-22, with the setup's live SAG): past the lock, INFO for the
-  // header, then CONFIG for the Settings tab.
+  // header, then CONFIG for the settings.
   const link = useBikitLink({
     simulate,
     // Through the queue: the GPS detail starts polling as soon as the link
@@ -365,9 +367,9 @@ export function LoggerArea({ simulate }: { simulate: boolean }) {
           onConnect={connect}
           onDisconnect={disconnect}
         />
-        {phase.kind === "connected" && (
-          <GpsDetails status={gps} />
-        )}
+        {/* The detail is Dev info only (by request, 2026-12-25); the GPS
+            cell above keeps the state for everyone. */}
+        {adminUi && phase.kind === "connected" && <GpsDetails status={gps} />}
         {(phase.kind === "auth" ||
           phase.kind === "authenticating" ||
           error ||
@@ -392,33 +394,29 @@ export function LoggerArea({ simulate }: { simulate: boolean }) {
         )}
       </div>
 
-      <Tabs defaultValue="settings">
-        <TabsList variant="pill" className="border border-border">
-          <TabsTrigger value="settings" className="px-5 py-2 text-sm">
-            {t.tabs.settings}
-          </TabsTrigger>
-        </TabsList>
-        <TabsContent value="settings" className="mt-4">
-          <LoggerSettings
-            connected={phase.kind === "connected"}
-            state={config}
-            save={save}
-            resync={resync}
-            remoteLive={remoteLive}
-            files={
-              // Past the lock and the first reads: INFO and CONFIG are in.
-              phase.kind === "connected" && info && config.kind !== "loading"
-                ? { read: readFiles, download: downloadFile, deviceName }
-                : null
-            }
-            pairing={
-              pairingSupported
-                ? { found: remoteFound, run: remoteCommand }
-                : null
-            }
-          />
-        </TabsContent>
-      </Tabs>
+      {/* A title, as Dev settings': the only tab there was (by request,
+          2026-12-25). */}
+      <section aria-labelledby="logger-settings">
+        <SectionTitle id="logger-settings">{t.settingsTitle}</SectionTitle>
+        <LoggerSettings
+          connected={phase.kind === "connected"}
+          state={config}
+          save={save}
+          resync={resync}
+          remoteLive={remoteLive}
+          files={
+            // Past the lock and the first reads: INFO and CONFIG are in.
+            phase.kind === "connected" && info && config.kind !== "loading"
+              ? { read: readFiles, download: downloadFile, deviceName }
+              : null
+          }
+          pairing={
+            pairingSupported
+              ? { found: remoteFound, run: remoteCommand }
+              : null
+          }
+        />
+      </section>
     </div>
   );
 }
@@ -434,7 +432,7 @@ const GPS_POLL_MS = 2000;
 /**
  * The receiver in detail (GPS_STATUS, firmware V18.10), folded under the
  * header's cells behind "GPS details" so the page stays quiet (by request,
- * 2026-11-09): the state GPS Fix Protection judges START by, the fix, the
+ * 2026-11-09), and Dev info only: the state GPS Fix Protection judges START by, the fix, the
  * satellites, the accuracy and the reading's age. The page asks every two
  * seconds while connected; the header's GPS cell reads the same answer.
  */
@@ -557,7 +555,7 @@ function GpsDetails({ status }: { status: GpsReading }) {
   );
 }
 
-/* ───────────────────────── Settings tab ───────────────────────── */
+/* ───────────────────────── Settings ───────────────────────── */
 
 type SaveFn = (key: BikitConfigKey, value: string) => Promise<void>;
 
@@ -651,200 +649,210 @@ function LoggerSettings({
           {status}
         </p>
       )}
-      <div className="grid items-start gap-4 lg:grid-cols-2">
-        {/* The left column stacks too: Power, then Connectivity. */}
-        <div className="space-y-4">
-        <SettingsCard title={t.power.title}>
-          <ToggleRow
-            label={t.power.autoStop}
-            // 28 px, centred on the title and hint together.
-            icon={<AutoStopIcon className="size-7 shrink-0" />}
-            hint={(on) => (on === false ? t.power.autoStopOff : t.power.autoStopOn)}
-            value={config ? config.autoStop : null}
-            onSave={(on) => save("AUTO_STOP", on ? "1" : "0")}
-          />
-          <ToggleRow
-            label={t.power.gpsFix}
-            icon={<GpsFixIcon className="size-7 shrink-0" />}
-            hint={(on) => (on === false ? t.power.gpsFixOff : t.power.gpsFixOn)}
-            value={config ? config.gpsFixProtection : null}
-            onSave={(on) => save("GPS_FIX_PROTECTION", on ? "1" : "0")}
-          />
-          {/* Sleep Mode (2026-11-08): AUTO_SLEEP picks HOW the logger sleeps
-              when it is not recording, not WHETHER — it always sleeps, by
-              the timer, and the timer counts in both modes. */}
-          <ChoiceRow
-            label={t.power.sleepMode}
-            hint={t.power.sleepModeHint}
-            icon={<SleepModeIcon className="size-7 shrink-0" />}
-            value={config ? config.autoSleep : null}
-            options={[
-              {
-                value: true,
-                label: t.power.timedSleep,
-                hint: t.power.timedSleepHint,
-                icon: <TimedSleepIcon className="size-6" />,
-              },
-              {
-                value: false,
-                label: t.power.motionSleep,
-                hint: t.power.motionSleepHint,
-                icon: <MotionSleepIcon className="h-6 w-auto" />,
-              },
-            ]}
-            onSave={(timed) => save("AUTO_SLEEP", timed ? "1" : "0")}
-          />
-          <SleepSliderRow
-            value={config ? config.sleepMinutes : null}
-            onSave={(n) => save("SLEEP_MIN", String(n))}
+      {/* One card per row, across the page, each opening and closing (by
+          request, 2026-12-25). The closed cards' icons share a 2 px line. */}
+      <SettingsCard
+        title={t.power.title}
+        summary={t.power.summary}
+        icon={<AutoStopIcon className="size-[38px] [stroke-width:4.7]" />}
+        defaultOpen
+      >
+        <ToggleRow
+          label={t.power.autoStop}
+          // 28 px, centred on the title and hint together.
+          icon={<AutoStopIcon className="size-7 shrink-0" />}
+          hint={(on) => (on === false ? t.power.autoStopOff : t.power.autoStopOn)}
+          value={config ? config.autoStop : null}
+          onSave={(on) => save("AUTO_STOP", on ? "1" : "0")}
+        />
+        <ToggleRow
+          label={t.power.gpsFix}
+          icon={<GpsFixIcon className="size-7 shrink-0" />}
+          hint={(on) => (on === false ? t.power.gpsFixOff : t.power.gpsFixOn)}
+          value={config ? config.gpsFixProtection : null}
+          onSave={(on) => save("GPS_FIX_PROTECTION", on ? "1" : "0")}
+        />
+        {/* Sleep Mode (2026-11-08): AUTO_SLEEP picks HOW the logger sleeps
+            when it is not recording, not WHETHER — it always sleeps, by
+            the timer, and the timer counts in both modes. */}
+        <ChoiceRow
+          label={t.power.sleepMode}
+          hint={t.power.sleepModeHint}
+          icon={<SleepModeIcon className="size-7 shrink-0" />}
+          value={config ? config.autoSleep : null}
+          options={[
+            {
+              value: true,
+              label: t.power.timedSleep,
+              hint: t.power.timedSleepHint,
+              icon: <TimedSleepIcon className="size-6" />,
+            },
+            {
+              value: false,
+              label: t.power.motionSleep,
+              hint: t.power.motionSleepHint,
+              icon: <MotionSleepIcon className="h-6 w-auto" />,
+            },
+          ]}
+          onSave={(timed) => save("AUTO_SLEEP", timed ? "1" : "0")}
+        />
+        <SleepSliderRow
+          value={config ? config.sleepMinutes : null}
+          onSave={(n) => save("SLEEP_MIN", String(n))}
+        />
+      </SettingsCard>
+      {/* Connectivity (2026-11-26): the Bluetooth remote. Drawn and
+          disabled until CONFIG is read, as the other cards (by request,
+          2026-11-26); hidden once a CONFIG without REMOTE_ENABLE says the
+          firmware has no remote. */}
+      {(config === null || config.remoteEnabled !== null) && (
+        <SettingsCard
+          title={t.connectivity.title}
+          summary={t.connectivity.remote}
+          icon={<Bluetooth className="size-11" strokeWidth={1.1} />}
+        >
+          <RemoteRow
+            config={config}
+            live={remoteLive}
+            pairing={pairing}
+            onSave={async (on) => {
+              // With the pairing commands, the switch is REMOTE ON / OFF
+              // (2026-12-03); before them, SET REMOTE_ENABLE.
+              if (pairing) await pairing.run(on ? "ON" : "OFF");
+              else await save("REMOTE_ENABLE", on ? "1" : "0");
+              try {
+                await resync();
+              } catch (e) {
+                throw new Error(t.connectivity.syncError(describe(e)));
+              }
+            }}
           />
         </SettingsCard>
-        {/* Connectivity (2026-11-26): the Bluetooth remote. Drawn and
-            disabled until CONFIG is read, as the other cards (by request,
-            2026-11-26); hidden once a CONFIG without REMOTE_ENABLE says the
-            firmware has no remote. */}
-        {(config === null || config.remoteEnabled !== null) && (
-          <SettingsCard title={t.connectivity.title}>
-            <RemoteRow
-              config={config}
-              live={remoteLive}
-              pairing={pairing}
-              onSave={async (on) => {
-                // With the pairing commands, the switch is REMOTE ON / OFF
-                // (2026-12-03); before them, SET REMOTE_ENABLE.
-                if (pairing) await pairing.run(on ? "ON" : "OFF");
-                else await save("REMOTE_ENABLE", on ? "1" : "0");
-                try {
-                  await resync();
-                } catch (e) {
-                  throw new Error(t.connectivity.syncError(describe(e)));
-                }
-              }}
-            />
-          </SettingsCard>
-        )}
-        </div>
-        {/* The right column stacks: the vehicle, then the linear sensors
-            (2026-11-22), so the left card's height is not left empty. */}
-        <div className="space-y-4">
-          <SettingsCard title={t.vehicle.title} hint={t.vehicle.hint}>
-            <ChoiceRow
-              label={t.vehicle.title}
-              hideLabel
-              value={config ? config.vehicle : null}
-              options={[
-                {
-                  value: "BICYCLE",
-                  label: t.vehicle.bicycle,
-                  hint: t.vehicle.bicycleHint,
-                  icon: <BIKE_ICON_FALLBACK className="h-6 w-auto" />,
-                },
-                {
-                  value: "MOTORCYCLE",
-                  label: t.vehicle.motorcycle,
-                  hint: t.vehicle.motorcycleHint,
-                  icon: <MotorbikeIcon className="h-6 w-auto" />,
-                },
-              ]}
-              onSave={(v: BikitVehicleType) => save("VEHICLE", v)}
-            />
-          </SettingsCard>
-          {/* The suspension's sensors (renamed from "linear" on 2026-11-25,
-              when the infrared one came): each in or out of the recordings,
-              and under each, while on, its type. LINEAR_ENABLED (the
-              fork, CH0) and SHOCK_ENABLED (the shock, CH1), the same switch
-              for both (by request, 2026-11-22; firmware V19.0.036). Before
-              it the firmware sends only the shock's, and the fork's switch
-              stays disabled, saying why. A logger whose CONFIG sends
-              neither has no linear sensors. */}
-          <SettingsCard
-            title={t.linear.title}
-            hint={
-              config &&
-              config.forkEnabled === null &&
-              config.shockEnabled === null
-                ? t.linear.unsupported
-                : t.linear.hint
+      )}
+      <SettingsCard
+        title={t.vehicle.title}
+        hint={t.vehicle.hint}
+        // The vehicle chosen; the bike until CONFIG is read.
+        icon={
+          config?.vehicle === "MOTORCYCLE" ? (
+            <MotorbikeIcon className="h-auto w-11 [stroke-width:4.5]" />
+          ) : (
+            <BIKE_ICON_FALLBACK className="h-auto w-11 [&_path]:[stroke-width:4.6]" />
+          )
+        }
+      >
+        <ChoiceRow
+          label={t.vehicle.title}
+          hideLabel
+          value={config ? config.vehicle : null}
+          options={[
+            {
+              value: "BICYCLE",
+              label: t.vehicle.bicycle,
+              hint: t.vehicle.bicycleHint,
+              icon: <BIKE_ICON_FALLBACK className="h-6 w-auto" />,
+            },
+            {
+              value: "MOTORCYCLE",
+              label: t.vehicle.motorcycle,
+              hint: t.vehicle.motorcycleHint,
+              icon: <MotorbikeIcon className="h-6 w-auto" />,
+            },
+          ]}
+          onSave={(v: BikitVehicleType) => save("VEHICLE", v)}
+        />
+      </SettingsCard>
+      {/* The suspension's sensors (renamed from "linear" on 2026-11-25,
+          when the infrared one came): each in or out of the recordings,
+          and under each, while on, its type. LINEAR_ENABLED (the
+          fork, CH0) and SHOCK_ENABLED (the shock, CH1), the same switch
+          for both (by request, 2026-11-22; firmware V19.0.036). Before
+          it the firmware sends only the shock's, and the fork's switch
+          stays disabled, saying why. A logger whose CONFIG sends
+          neither has no linear sensors. */}
+      <SettingsCard
+        title={t.linear.title}
+        icon={<SuspensionIcon className="size-[42px] [&_path]:[stroke-width:0.78]" />}
+        hint={
+          config &&
+          config.forkEnabled === null &&
+          config.shockEnabled === null
+            ? t.linear.unsupported
+            : t.linear.hint
+        }
+        action={
+          <CardToggle
+            label={t.linear.both}
+            values={
+              config ? [config.forkEnabled, config.shockEnabled] : [null]
             }
-            action={
-              <CardToggle
-                label={t.linear.both}
-                values={
-                  config ? [config.forkEnabled, config.shockEnabled] : [null]
-                }
-                onSave={async (on) => {
-                  await confirmSensorsOn(on);
-                  const value = on ? "1" : "0";
-                  await save("LINEAR_ENABLED", value);
-                  await saveSuspension("SHOCK_ENABLED", value);
-                }}
-              />
-            }
-          >
-            <ToggleRow
+            onSave={async (on) => {
+              await confirmSensorsOn(on);
+              const value = on ? "1" : "0";
+              await save("LINEAR_ENABLED", value);
+              await saveSuspension("SHOCK_ENABLED", value);
+            }}
+          />
+        }
+      >
+        <ToggleRow
+          label={t.linear.fork}
+          hint={(on) =>
+            config && config.forkEnabled === null && config.shockEnabled !== null
+              ? t.linear.forkNotSent
+              : on === false
+                ? t.linear.forkOff
+                : t.linear.forkOn
+          }
+          value={config ? config.forkEnabled : null}
+          onSave={async (on) => {
+            await confirmSensorsOn(on);
+            await saveSuspension("LINEAR_ENABLED", on ? "1" : "0");
+          }}
+        >
+          {() => (
+            <SensorTypeRow
               label={t.linear.fork}
-              hint={(on) =>
-                config && config.forkEnabled === null && config.shockEnabled !== null
-                  ? t.linear.forkNotSent
-                  : on === false
-                    ? t.linear.forkOff
-                    : t.linear.forkOn
-              }
-              value={config ? config.forkEnabled : null}
-              onSave={async (on) => {
-                await confirmSensorsOn(on);
-                await saveSuspension("LINEAR_ENABLED", on ? "1" : "0");
-              }}
-            >
-              {() => (
-                <SensorTypeRow
-                  label={t.linear.fork}
-                  value={config ? config.forkType : null}
-                  onSave={(type) => save("LINEAR_TYPE", SENSOR_TYPE_VALUE[type])}
-                />
-              )}
-            </ToggleRow>
-            <ToggleRow
+              value={config ? config.forkType : null}
+              onSave={(type) => save("LINEAR_TYPE", SENSOR_TYPE_VALUE[type])}
+            />
+          )}
+        </ToggleRow>
+        <ToggleRow
+          label={t.linear.shock}
+          hint={(on) => (on === false ? t.linear.shockOff : t.linear.shockOn)}
+          value={config ? config.shockEnabled : null}
+          onSave={async (on) => {
+            await confirmSensorsOn(on);
+            await saveSuspension("SHOCK_ENABLED", on ? "1" : "0");
+          }}
+        >
+          {() => (
+            <SensorTypeRow
               label={t.linear.shock}
-              hint={(on) => (on === false ? t.linear.shockOff : t.linear.shockOn)}
-              value={config ? config.shockEnabled : null}
-              onSave={async (on) => {
-                await confirmSensorsOn(on);
-                await saveSuspension("SHOCK_ENABLED", on ? "1" : "0");
-              }}
-            >
-              {() => (
-                <SensorTypeRow
-                  label={t.linear.shock}
-                  value={config ? config.shockType : null}
-                  onSave={(type) => save("SHOCK_TYPE", SENSOR_TYPE_VALUE[type])}
-                />
-              )}
-            </ToggleRow>
-          </SettingsCard>
-        </div>
-      </div>
+              value={config ? config.shockType : null}
+              onSave={(type) => save("SHOCK_TYPE", SENSOR_TYPE_VALUE[type])}
+            />
+          )}
+        </ToggleRow>
+      </SettingsCard>
       {/* The owner's tools, apart from the rider's settings: a line and a
-          title across both columns (by request, 2026-12-24). Dev info only. */}
+          title across the page (by request, 2026-12-24). Dev info only. */}
       {adminUi && (
         <section aria-labelledby="logger-dev-settings" className="pt-6">
-          <div className="mb-5 flex items-center gap-4">
-            <h2
-              id="logger-dev-settings"
-              className="shrink-0 font-display text-xl font-semibold"
-            >
-              {t.devTitle}
-            </h2>
-            <span aria-hidden className="h-px flex-1 bg-border" />
-          </div>
-          <div className="grid items-start gap-4 lg:grid-cols-2">
+          <SectionTitle id="logger-dev-settings">{t.devTitle}</SectionTitle>
+          <div className="space-y-4">
             {/* Calibration's bench tests (2026-12-07): a temporary flag,
                 CAL_BENCH, kept on the SD card. Hidden once a CONFIG without
                 the key says the firmware lacks it. A refused SET (ERROR
                 STORAGE_FAILED) leaves the switch on the value last
                 confirmed. */}
             {(config === null || config.calBench !== null) && (
-              <SettingsCard title={t.calBench.title}>
+              <SettingsCard
+                title={t.calBench.title}
+                summary={t.calBench.label}
+                icon={<SlidersHorizontal className="size-[42px]" strokeWidth={1.15} />}
+              >
                 <ToggleRow
                   label={t.calBench.label}
                   hint={(on) => (on === true ? t.calBench.on : t.calBench.off)}
@@ -1028,12 +1036,15 @@ function LoggerFilesCard({ files }: { files: LoggerFiles | null }) {
     <SettingsCard
       title={t.title}
       hint={note}
+      summary={t.summary}
+      icon={<FileText className="size-[42px]" strokeWidth={1.15} />}
       action={
         files && (
           <Button
             type="button"
             variant="ghost"
             size="icon"
+            className="-my-1.5"
             aria-label={t.refresh}
             title={t.refresh}
             disabled={listing.kind === "loading" || busy}
@@ -1699,26 +1710,111 @@ function WarningDialog({
   );
 }
 
+/** A group of cards' title, with a line to the page's edge. */
+function SectionTitle({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <div className="mb-5 flex items-center gap-4">
+      <h2 id={id} className="shrink-0 font-display text-xl font-semibold">
+        {children}
+      </h2>
+      <span aria-hidden className="h-px flex-1 bg-border" />
+    </div>
+  );
+}
+
+/**
+ * A card of settings that opens and closes on its header (by request,
+ * 2026-12-25). Closed, it shows a large icon left of the title and a line on
+ * what is inside. The content stays mounted either way, so a save or a
+ * download on its way is not lost by closing its card.
+ */
 function SettingsCard({
   title,
   hint,
+  summary,
+  icon,
   action,
+  defaultOpen = false,
   children,
 }: {
   title: string;
+  /** Under the title, open or closed. */
   hint?: string;
-  /** Drawn on the title's line, at its right — a switch for the card. */
+  /** What is inside: in the hint's place while closed, when there is none. */
+  summary?: string;
+  /** Drawn while closed, in a 44 px box. */
+  icon: ReactNode;
+  /** On the title's line, at its right — a switch for the card. */
   action?: ReactNode;
+  defaultOpen?: boolean;
   children: ReactNode;
 }) {
+  const [open, setOpen] = useState(defaultOpen);
+  const id = useId();
   return (
-    <section className={cn("rounded-lg bg-card p-6 sm:p-7", DARK_CARD_HAIRLINE)}>
-      <div className="flex items-center justify-between gap-4">
-        <h2 className="font-display text-xl font-semibold">{title}</h2>
-        {action}
+    <section className={cn("rounded-lg bg-card", DARK_CARD_HAIRLINE)}>
+      <div
+        className={cn(
+          "relative flex items-start justify-between gap-4 p-6 transition-[padding] duration-300 ease-out motion-reduce:transition-none sm:p-7",
+          open && "pb-4 sm:pb-4",
+        )}
+      >
+        <div className="flex min-w-0 flex-1 items-center">
+          <span
+            aria-hidden
+            className={cn(
+              "flex h-11 shrink-0 items-center overflow-hidden transition-[width,height,margin,opacity] duration-300 ease-out motion-reduce:transition-none",
+              open ? "h-0 w-0 opacity-0" : "mr-4 w-11",
+            )}
+          >
+            <span className="flex size-11 shrink-0 items-center justify-center">
+              {icon}
+            </span>
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2 className="font-display text-xl font-semibold">
+              {/* The whole header is the button's; `action` sits above it. */}
+              <button
+                type="button"
+                aria-expanded={open}
+                aria-controls={id}
+                onClick={() => setOpen((o) => !o)}
+                className="cursor-pointer text-left outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-[3px] focus-visible:after:ring-ring/50"
+              >
+                {title}
+              </button>
+            </h2>
+            {hint ? (
+              <p className="mt-1 text-sm text-muted-foreground">{hint}</p>
+            ) : (
+              summary && (
+                <Collapsible show={!open}>
+                  <p className="pt-1 text-sm text-muted-foreground">{summary}</p>
+                </Collapsible>
+              )
+            )}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-start gap-4">
+          {action && <div className="relative z-10">{action}</div>}
+          <span aria-hidden className="flex size-7 items-center justify-center">
+            <ChevronDown
+              className={cn(
+                "size-6 text-muted-foreground transition-transform duration-300 motion-reduce:transition-none",
+                open && "rotate-180",
+              )}
+            />
+          </span>
+        </div>
       </div>
-      {hint && <p className="mt-1 text-sm text-muted-foreground">{hint}</p>}
-      <div className="mt-5 divide-y divide-border">{children}</div>
+      <div id={id}>
+        <Collapsible show={open}>
+          {/* The padding is inside, so the clip leaves room for the focus rings. */}
+          <div className="divide-y divide-border px-6 pt-1 pb-6 sm:px-7 sm:pb-7">
+            {children}
+          </div>
+        </Collapsible>
+      </div>
     </section>
   );
 }

@@ -131,21 +131,6 @@ const SIDE_COLOR: Record<SuspensionSide, string> = {
 };
 const SIDES: SuspensionSide[] = ["fork", "shock"];
 
-/** The tab's mark: a spring between its two eyes. */
-export function SuspensionIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" aria-hidden className={className}>
-      <path
-        d="M8 1V3M8 13V15M4.5 3H11.5M4.5 13H11.5M11.5 3.2L4.5 5.2L11.5 7L4.5 9L11.5 10.8L4.5 12.8"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
 const pct = (n: number, locale: Locale) => `${proNumber(n, locale, 0)}%`;
 
 /** "00:21,6": the page's clock with one decimal. */

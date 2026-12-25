@@ -1,7 +1,7 @@
 /**
  * Pro dictionary, namespace `logger` (2026-11-08): the Logger area — its
  * header (the device card, whose words stay in `importing.device`), its
- * tabs, and the Settings tab's two groups.
+ * settings, and the Dev info ones.
  */
 const en = {
   title: "Logger",
@@ -9,9 +9,7 @@ const en = {
   idleHint: "Connect to the logger over Bluetooth to see and change its settings.",
   simulated: "Simulated logger — nothing is sent to a real device.",
   connectSimulated: "Connect to the simulator",
-  tabs: {
-    settings: "Settings",
-  },
+  settingsTitle: "Settings",
   /** The GPS detail under the header, behind "Show more" (GPS_STATUS,
    * firmware V18.10, 2026-11-09). */
   gps: {
@@ -61,6 +59,8 @@ const en = {
     notSent: "The logger did not send this setting.",
     power: {
       title: "Power & Recording",
+      /** Under the title while the card is closed (2026-12-25). */
+      summary: "Auto Stop, GPS Fix Protection, Sleep Mode and Sleep Timer",
       autoStop: "Auto Stop",
       /** The hint follows the switch: what happens with it on, and off. */
       autoStopOn:
@@ -126,6 +126,7 @@ const en = {
     /** The logger's own files, Dev info only (FILES / GET <key>, 2026-12-24). */
     files: {
       title: "Diagnostics & Calibration",
+      summary: "Diagnostic log and calibration file",
       loading: "Reading the logger's files…",
       unsupported: "This logger's firmware doesn't have file downloads yet.",
       missing: "Not available on the logger",
@@ -278,9 +279,7 @@ const pt: typeof en = {
   idleHint: "Liga ao logger por Bluetooth para ver e mudar as definições.",
   simulated: "Logger simulado — nada é enviado para um dispositivo real.",
   connectSimulated: "Ligar ao simulador",
-  tabs: {
-    settings: "Definições",
-  },
+  settingsTitle: "Definições",
   gps: {
     show: "Detalhes do GPS",
     hide: "Esconder detalhes do GPS",
@@ -325,6 +324,7 @@ const pt: typeof en = {
     notSent: "O logger não enviou esta definição.",
     power: {
       title: "Energia e gravação",
+      summary: "Auto Stop, GPS Fix Protection, Sleep Mode e Sleep Timer",
       autoStop: "Auto Stop",
       autoStopOn:
         "O logger termina a gravação quando confirma que estás parado durante o período necessário.",
@@ -378,6 +378,7 @@ const pt: typeof en = {
     },
     files: {
       title: "Diagnóstico e calibração",
+      summary: "Registo de diagnóstico e ficheiro de calibração",
       loading: "A ler os ficheiros do logger…",
       unsupported: "O firmware deste logger ainda não permite descarregar ficheiros.",
       missing: "Não disponível no logger",

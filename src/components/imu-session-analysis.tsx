@@ -246,8 +246,8 @@ import {
   PointSectors,
   SectorLossCard,
 } from "@/components/imu-session-sectors";
+import { SuspensionIcon } from "@/components/menu-icons";
 import {
-  SuspensionIcon,
   SuspensionTab,
   type SuspensionCards,
   type SuspensionSetup,
