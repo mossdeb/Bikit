@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  displaySag,
   isStale,
   keepRecent,
   steadySag,
@@ -63,6 +64,59 @@ describe("steadySag", () => {
   it("has nothing with both ends NA, or a stalled stream", () => {
     expect(steadySag(stream(3, () => null, () => null), NOW)).toBeNull();
     expect(steadySag(stream(3, () => 45, () => 21), NOW + 1500)).toBeNull();
+  });
+});
+
+describe("an infrared end", () => {
+  const IR = { fork: false, shock: true };
+  /** Millimetres of repeatable noise, with a 9 mm spike every 13 readings. */
+  const noisy = (mm: number) => (i: number) =>
+    mm + 2 * Math.sin(i * 2.4) + (i % 13 === 0 ? 9 : 0);
+
+  it("is calm on the screen, and the linear end untouched", () => {
+    const s = stream(3, (i) => 45 + (i % 2), noisy(21));
+    const shown = Array.from({ length: 30 }, (_, k) =>
+      displaySag(s.slice(0, 30 + k), IR),
+    );
+    const shock = shown.map((r) => r!.shockMm!);
+    expect(Math.max(...shock) - Math.min(...shock)).toBeLessThan(1);
+    expect(Math.abs(shock[0] - 21)).toBeLessThan(1);
+    expect(shown[1]!.forkMm! - shown[0]!.forkMm!).not.toBe(0);
+  });
+
+  it("follows a real move within a second", () => {
+    const s = stream(4, () => null, (i) => noisy(i < 40 ? 5 : 21)(i));
+    expect(Math.abs(displaySag(s.slice(0, 61), IR)!.shockMm! - 21)).toBeLessThan(1);
+  });
+
+  it("shows nothing once the target is lost, not at one missing reading", () => {
+    const one = stream(3, () => 45, (i) => (i === 59 ? null : 21));
+    expect(displaySag(one, IR)!.shockMm).toBeCloseTo(21);
+    const lost = stream(3, () => 45, (i) => (i > 45 ? null : 21));
+    expect(displaySag(lost, IR)!.shockMm).toBeNull();
+    expect(displaySag([], IR)).toBeNull();
+  });
+
+  it("is steady through its noise and a dropped reading, unlike a linear one", () => {
+    const s = stream(3, () => 45.4, (i) => (i === 50 ? null : noisy(21)(i)));
+    expect(steadySag(s, NOW)).toBeNull();
+    const steady = steadySag(s, NOW, IR)!;
+    expect(steady.forkMm).toBe(45.4);
+    expect(Math.abs(steady.shockMm! - 21)).toBeLessThan(0.6);
+  });
+
+  it("shows what it would save, once steady", () => {
+    const s = stream(3, () => 45, noisy(21));
+    expect(displaySag(s, IR)!.shockMm).toBe(steadySag(s, NOW, IR)!.shockMm);
+  });
+
+  it("waits while it drifts, scatters too much or misses too many", () => {
+    const drift = stream(3, () => 45, (i) => noisy(15 + i * 0.1)(i));
+    expect(steadySag(drift, NOW, IR)).toBeNull();
+    const wild = stream(3, () => 45, (i) => 21 + 8 * Math.sin(i * 2.4));
+    expect(steadySag(wild, NOW, IR)).toBeNull();
+    const holes = stream(3, () => 45, (i) => (i % 3 ? 21 : null));
+    expect(steadySag(holes, NOW, IR)).toBeNull();
   });
 });
 

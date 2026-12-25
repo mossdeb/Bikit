@@ -321,20 +321,28 @@ export class SimulatedLoggerTransport implements BikitTransport {
    * A rider getting on: both ends compress over ~1.5 s, sway for a couple
    * of seconds more and settle at 45.4 mm (fork) and 21.2 mm (shock), the
    * contract's example, with a tenth or two of jitter — so the panel's
-   * "steady" wait can be seen to work.
+   * "steady" wait can be seen to work. An end set to infrared jumps by
+   * millimetres, with spikes and a dropped reading now and then: made-up
+   * noise, not measured on the sensor.
    */
   private startSag() {
     this.stopSag();
     const startedAt = Date.now();
-    const at = (target: number, s: number) => {
+    const tenths = (mm: number) => String(Math.round(mm * 10));
+    const at = (target: number, s: number, type: string) => {
       const ramp = Math.min(1, s / 1.5);
       const sway = s < 4 ? Math.sin(s * 5) * 3 * Math.max(0, 1 - s / 4) : 0;
-      return target * ramp + sway + (Math.random() - 0.5) * 0.3;
+      const mm = target * ramp + sway + (Math.random() - 0.5) * 0.3;
+      if (type !== "1") return tenths(mm);
+      if (Math.random() < 0.02) return "NA";
+      const spike = Math.random() < 0.05 ? (Math.random() - 0.5) * 20 : 0;
+      const noise = (Math.random() + Math.random() + Math.random() - 1.5) * 3;
+      return tenths(Math.max(0, mm + noise + spike));
     };
     this.sagTimer = setInterval(() => {
       const s = (Date.now() - startedAt) / 1000;
-      const tenths = (mm: number) => String(Math.round(mm * 10));
-      this.send(`SAG ${tenths(at(45.4, s))} ${tenths(at(21.2, s))}`);
+      const { LINEAR_TYPE, SHOCK_TYPE } = this.settings;
+      this.send(`SAG ${at(45.4, s, LINEAR_TYPE)} ${at(21.2, s, SHOCK_TYPE)}`);
     }, 50);
   }
 

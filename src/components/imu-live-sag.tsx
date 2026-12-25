@@ -15,9 +15,12 @@ import {
 import { proNumber, proPercent } from "@/lib/i18n/pro";
 import { AUTH_REQUIRED, BikitDeviceError } from "@/lib/bikit-ble/protocol";
 import {
+  displaySag,
+  INFRARED_REFRESH_MS,
   isStale,
   keepRecent,
   steadySag,
+  type LiveSagInfrared,
   type LiveSagSample,
 } from "@/lib/imu/live-sag";
 import {
@@ -84,12 +87,16 @@ export function LiveSagDialog({
   const [status, setStatus] = useState({ stale: false, steady: false });
   const samplesRef = useRef<LiveSagSample[]>([]);
   const stopRef = useRef<(() => Promise<void>) | null>(null);
+  /** Which ends carry the infrared sensor, from CONFIG: only those are
+   * filtered (2026-12-25). */
+  const infraredRef = useRef<LiveSagInfrared>({ fork: false, shock: false });
+  const shownAtRef = useRef(-Infinity);
 
   function refresh(atMs: number) {
     const samples = samplesRef.current;
     setStatus({
       stale: isStale(samples, atMs),
-      steady: steadySag(samples, atMs) != null,
+      steady: steadySag(samples, atMs, infraredRef.current) != null,
     });
   }
 
@@ -107,6 +114,14 @@ export function LiveSagDialog({
     onAuthenticated: async (device) => {
       setStarting(true);
       samplesRef.current = [];
+      shownAtRef.current = -Infinity;
+      // Asked before the stream starts. A firmware that does not say, or
+      // does not answer, has only linear sensors here: read as they come.
+      const config = await device.readConfig().catch(() => null);
+      infraredRef.current = {
+        fork: config?.forkType === "INFRARED",
+        shock: config?.shockType === "INFRARED",
+      };
       try {
         const session = await device.startLiveSag(
           (r) => {
@@ -115,7 +130,16 @@ export function LiveSagDialog({
               [...samplesRef.current, { atMs, ...r }],
               atMs,
             );
-            setReading(r);
+            // Linear ends follow every reading; with an infrared one, the
+            // figures change a few times a second, to be read.
+            const infrared = infraredRef.current;
+            if (
+              (!infrared.fork && !infrared.shock) ||
+              atMs - shownAtRef.current >= INFRARED_REFRESH_MS
+            ) {
+              shownAtRef.current = atMs;
+              setReading(displaySag(samplesRef.current, infrared));
+            }
             refresh(atMs);
           },
           (reason) => {
@@ -170,7 +194,11 @@ export function LiveSagDialog({
   }
 
   function save() {
-    const steady = steadySag(samplesRef.current, performance.now());
+    const steady = steadySag(
+      samplesRef.current,
+      performance.now(),
+      infraredRef.current,
+    );
     if (!steady) return;
     onSave(steady);
     void close();
