@@ -2336,7 +2336,9 @@ function SetupCard({
                 <KnobIcon knob={knob} />
                 {label}
               </dt>
-              <dd className="text-[15px] font-semibold tabular-nums">{v}</dd>
+              <dd className="shrink-0 whitespace-nowrap text-[15px] font-semibold tabular-nums">
+                {v}
+              </dd>
             </div>
           ))}
         </dl>
@@ -2439,7 +2441,7 @@ function SetupCard({
                       <KnobIcon knob={knob} />
                       {t.knobs[knob]}
                     </dt>
-                    <dd className="text-[15px] font-semibold">
+                    <dd className="shrink-0 whitespace-nowrap text-[15px] font-semibold">
                       {changed ? (
                         <Change change={saving.change} />
                       ) : (

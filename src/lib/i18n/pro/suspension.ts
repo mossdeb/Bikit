@@ -95,7 +95,7 @@ const en = {
     ],
     vibrations: (s: SuspensionSide, l: SuspensionDocLimits) => [
       `The seconds with high Chatter, from ${l.chatterG} G, in which the ${s} hardly moved. It may be friction, or too much low-speed compression.`,
-      `From ${l.stillSeconds} seconds the app suggests opening the low-speed compression.`,
+      `From ${l.stillSeconds} seconds the app suggests opening the low-speed compression (LSC).`,
     ],
     recovery: (s: SuspensionSide, l: SuspensionDocLimits) => [
       `How much of each compression the ${s} gives back before the next hit, when the hits are spaced and when there are more than ${l.fastHits} per second. Recovering much less on the fast ones points to a slow rebound.`,
@@ -257,29 +257,29 @@ const en = {
   knobs: {
     pressurePsi: "Pressure",
     compression: "Compression",
-    compressionLow: "Low-speed compression",
-    compressionHigh: "High-speed compression",
+    compressionLow: "Low-speed compression (LSC)",
+    compressionHigh: "High-speed compression (HSC)",
     rebound: "Rebound",
-    reboundLow: "Low-speed rebound",
-    reboundHigh: "High-speed rebound",
+    reboundLow: "Low-speed rebound (LSR)",
+    reboundHigh: "High-speed rebound (HSR)",
   } as Record<SuspensionKnob, string>,
   turn: (knob: SuspensionKnob, up: boolean) =>
     ({
       pressurePsi: up ? "Raise the pressure" : "Lower the pressure",
       compression: up ? "Open the compression" : "Close the compression",
       compressionLow: up
-        ? "Open the low-speed compression"
-        : "Close the low-speed compression",
+        ? "Open the low-speed compression (LSC)"
+        : "Close the low-speed compression (LSC)",
       compressionHigh: up
-        ? "Open the high-speed compression"
-        : "Close the high-speed compression",
+        ? "Open the high-speed compression (HSC)"
+        : "Close the high-speed compression (HSC)",
       rebound: up ? "Open the rebound" : "Close the rebound",
       reboundLow: up
-        ? "Open the low-speed rebound"
-        : "Close the low-speed rebound",
+        ? "Open the low-speed rebound (LSR)"
+        : "Close the low-speed rebound (LSR)",
       reboundHigh: up
-        ? "Open the high-speed rebound"
-        : "Close the high-speed rebound",
+        ? "Open the high-speed rebound (HSR)"
+        : "Close the high-speed rebound (HSR)",
     })[knob],
   value: (knob: SuspensionKnob, n: string) =>
     knob === "pressurePsi" ? `${n} psi` : n === "1" ? "1 click" : `${n} clicks`,
@@ -547,8 +547,8 @@ const pt: typeof en = {
       `O acelerómetro está no quadro, por isso parte desses impactos pode vir da roda ${s === "fork" ? "de trás" : "da frente"}.`,
     ],
     vibrations: (s, l) => [
-      `Os segundos com Chatter alto, a partir de ${l.chatterG} G, em que o ${s === "fork" ? "garfo" : "amortecedor"} quase não mexeu. Pode ser atrito ou compressão baixa a mais.`,
-      `A partir de ${l.stillSeconds} segundos, a app sugere abrir a compressão baixa.`,
+      `Os segundos com Chatter alto, a partir de ${l.chatterG} G, em que o ${s === "fork" ? "garfo" : "amortecedor"} quase não mexeu. Pode ser atrito ou compressão de baixa velocidade a mais.`,
+      `A partir de ${l.stillSeconds} segundos, a app sugere abrir a compressão de baixa velocidade (LSC).`,
     ],
     recovery: (s, l) => [
       `Quanto o ${s === "fork" ? "garfo" : "amortecedor"} recupera de cada compressão antes da pancada seguinte, com impactos espaçados e com mais de ${l.fastHits} por segundo. Se recupera muito menos nos rápidos, o rebound pode estar lento.`,
@@ -709,25 +709,29 @@ const pt: typeof en = {
   knobs: {
     pressurePsi: "Pressão",
     compression: "Compressão",
-    compressionLow: "Compressão baixa",
-    compressionHigh: "Compressão alta",
+    compressionLow: "Compressão de baixa velocidade (LSC)",
+    compressionHigh: "Compressão de alta velocidade (HSC)",
     rebound: "Rebound",
-    reboundLow: "Rebound baixo",
-    reboundHigh: "Rebound alto",
+    reboundLow: "Rebound de baixa velocidade (LSR)",
+    reboundHigh: "Rebound de alta velocidade (HSR)",
   },
   turn: (knob, up) =>
     ({
       pressurePsi: up ? "Subir a pressão" : "Baixar a pressão",
       compression: up ? "Abrir a compressão" : "Fechar a compressão",
       compressionLow: up
-        ? "Abrir a compressão baixa"
-        : "Fechar a compressão baixa",
+        ? "Abrir a compressão de baixa velocidade (LSC)"
+        : "Fechar a compressão de baixa velocidade (LSC)",
       compressionHigh: up
-        ? "Abrir a compressão alta"
-        : "Fechar a compressão alta",
+        ? "Abrir a compressão de alta velocidade (HSC)"
+        : "Fechar a compressão de alta velocidade (HSC)",
       rebound: up ? "Abrir o rebound" : "Fechar o rebound",
-      reboundLow: up ? "Abrir o rebound baixo" : "Fechar o rebound baixo",
-      reboundHigh: up ? "Abrir o rebound alto" : "Fechar o rebound alto",
+      reboundLow: up
+        ? "Abrir o rebound de baixa velocidade (LSR)"
+        : "Fechar o rebound de baixa velocidade (LSR)",
+      reboundHigh: up
+        ? "Abrir o rebound de alta velocidade (HSR)"
+        : "Fechar o rebound de alta velocidade (HSR)",
     })[knob],
   value: (knob, n) =>
     knob === "pressurePsi"
