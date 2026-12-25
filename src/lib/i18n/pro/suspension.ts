@@ -10,6 +10,26 @@ type NoneReason = Extract<
   { status: "none" }
 >["reason"];
 
+/** The limits the documentation states, written in the reader's numbers. */
+export type SuspensionDocLimits = Record<
+  | "bottomPct"
+  | "manyBottoms"
+  | "lowRidePct"
+  | "impactG"
+  | "stillMm"
+  | "chatterG"
+  | "stillSeconds"
+  | "fastHits"
+  | "minBrakings"
+  | "deepDivePct"
+  | "zeroValidMm"
+  | "zeroInvalidMm"
+  | "lowSpeed"
+  | "minPeaks"
+  | "gapS",
+  string
+>;
+
 /** The session's Suspensão tab (2026-12-24). The end's name is a parameter
  * wherever a sentence speaks of it: the same card reads a fork or a shock. */
 const en = {
@@ -53,6 +73,91 @@ const en = {
       valid: "no offset detected",
       corrected: "zero still to confirm",
       invalid: "calibrate again",
+    },
+  },
+  /** The tab's "Documentação" (by request, 2026-12-25): what each card
+   * reads and how. The limits come from the code that applies them. */
+  docs: {
+    button: "Documentation",
+    title: "Suspension documentation",
+    subtitle: "What each reading means and how the app gets to it",
+    signals: {
+      title: "How it behaved",
+      subtitle: "What the cards look for, and what they suggest",
+    },
+    support: (s: SuspensionSide, l: SuspensionDocLimits) => [
+      `Whether the ${s} holds the bike up without sinking too far. It counts how many times it reached the bottom, from ${l.bottomPct}% of the travel up, and compares its usual position with the SAG.`,
+      `A touch or two of the bottom in a session is normal. From ${l.manyBottoms} touches, or when it usually sits ${l.lowRidePct} points of the travel below the SAG, the app suggests more support.`,
+    ],
+    impacts: (s: SuspensionSide, l: SuspensionDocLimits) => [
+      `How many of the hits above ${l.impactG} G the ${s} absorbed. A hit with under ${l.stillMm} mm of compression counts as one it barely moved in.`,
+      `The accelerometer sits on the frame, so some of those hits may come from the ${s === "fork" ? "rear" : "front"} wheel.`,
+    ],
+    vibrations: (s: SuspensionSide, l: SuspensionDocLimits) => [
+      `The seconds with high Chatter, from ${l.chatterG} G, in which the ${s} hardly moved. It may be friction, or too much low-speed compression.`,
+      `From ${l.stillSeconds} seconds the app suggests opening the low-speed compression.`,
+    ],
+    recovery: (s: SuspensionSide, l: SuspensionDocLimits) => [
+      `How much of each compression the ${s} gives back before the next hit, when the hits are spaced and when there are more than ${l.fastHits} per second. Recovering much less on the fast ones points to a slow rebound.`,
+      `Packing: over several hits in a row it does not extend in time and stays more and more compressed, with less travel left for the next one.`,
+      `Bounce: it comes back past its position and compresses again with no new hit. It points to a rebound that is too fast.`,
+    ],
+    braking: (l: SuspensionDocLimits) => [
+      "How much further the fork sinks during each braking than in the second before. The slope of the ground counts too.",
+      `The app only suggests a change from ${l.minBrakings} brakings, with a dive of ${l.deepDivePct}% of the travel or more.`,
+    ],
+    numbers: {
+      title: "The figures at the top",
+      subtitle: "The whole session in five readings",
+      entries: (s: SuspensionSide, l: SuspensionDocLimits) => [
+        {
+          title: "Travel used",
+          text: `The deepest the ${s} went, against the travel in the Bike setup.`,
+        },
+        {
+          title: "Most common position",
+          text: "The position with half of the time above and half below. Moving, it should not be far from the SAG.",
+        },
+        {
+          title: "Maximum compression and rebound",
+          text: `The highest speeds the ${s} closed and opened at. High speed alone is not a reason to change the setup.`,
+        },
+        {
+          title: "Calibration",
+          text: `How far the zero is from full extension. Up to ${l.zeroValidMm} mm it is valid; up to ${l.zeroInvalidMm} mm the app corrects it; past that there are no suggestions.`,
+        },
+      ],
+    },
+    charts: {
+      title: "The charts",
+      subtitle: "For looking into the detail",
+      entries: (s: SuspensionSide, l: SuspensionDocLimits) => [
+        {
+          title: "Travel zones",
+          text: `The share of the time the ${s} spent in each part of the travel.`,
+        },
+        {
+          title: "Speeds",
+          text: `How the time in movement splits by speed. The line at ${l.lowSpeed} m/s only sorts the data: it does not separate the low- and high-speed circuits.`,
+        },
+        {
+          title: "Hits in a row",
+          text: `${l.minPeaks} or more compressions with under ${l.gapS} s between them. The points at the bottom show whether it extended before the next hit.`,
+        },
+        {
+          title: `Frame and ${s}`,
+          text: `Sets what the accelerometer felt against what the ${s} did. A strong relation shows the two happened together, not that one caused the other.`,
+        },
+      ],
+    },
+    advice: {
+      title: "The suggestions",
+      subtitle: "A starting point, not a final tune",
+      paragraphs: [
+        "Change one thing at a time and ride the same track again. The card marked “Try first” comes first; the others only matter if the problem continues.",
+        "Clicks count from closed: opening adds clicks, closing takes them away.",
+        "The limits on this page are provisional: they were set with few sessions and still have to be confirmed with more riding.",
+      ],
     },
   },
   behaviour: {
@@ -423,6 +528,89 @@ const pt: typeof en = {
       valid: "sem desvio detetado",
       corrected: "falta confirmar o zero",
       invalid: "calibra de novo",
+    },
+  },
+  docs: {
+    button: "Documentação",
+    title: "Documentação da suspensão",
+    subtitle: "O que significa cada leitura e como a app lá chega",
+    signals: {
+      title: "Como se comportou",
+      subtitle: "O que os cartões procuram e o que sugerem",
+    },
+    support: (s, l) => [
+      `Se o ${s === "fork" ? "garfo" : "amortecedor"} segura a bicicleta sem afundar demais. Conta as vezes que chegou ao fundo, a partir de ${l.bottomPct}% do curso, e compara a posição habitual com o SAG.`,
+      `Um ou dois toques no fundo numa sessão são normais. A partir de ${l.manyBottoms} toques, ou quando anda ${l.lowRidePct} pontos do curso abaixo do SAG, a app sugere mais apoio.`,
+    ],
+    impacts: (s, l) => [
+      `Quantos dos impactos acima de ${l.impactG} G o ${s === "fork" ? "garfo" : "amortecedor"} absorveu. Um impacto com menos de ${l.stillMm} mm de compressão conta como um em que quase não mexeu.`,
+      `O acelerómetro está no quadro, por isso parte desses impactos pode vir da roda ${s === "fork" ? "de trás" : "da frente"}.`,
+    ],
+    vibrations: (s, l) => [
+      `Os segundos com Chatter alto, a partir de ${l.chatterG} G, em que o ${s === "fork" ? "garfo" : "amortecedor"} quase não mexeu. Pode ser atrito ou compressão baixa a mais.`,
+      `A partir de ${l.stillSeconds} segundos, a app sugere abrir a compressão baixa.`,
+    ],
+    recovery: (s, l) => [
+      `Quanto o ${s === "fork" ? "garfo" : "amortecedor"} recupera de cada compressão antes da pancada seguinte, com impactos espaçados e com mais de ${l.fastHits} por segundo. Se recupera muito menos nos rápidos, o rebound pode estar lento.`,
+      "Packing: em várias pancadas seguidas não chega a estender a tempo e vai ficando mais comprimido, com menos curso para a próxima.",
+      "Ressalto: volta além da sua posição e torna a comprimir sem nova pancada. Aponta para um rebound demasiado rápido.",
+    ],
+    braking: (l) => [
+      "Quanto o garfo afunda em cada travagem, face ao segundo anterior. A inclinação do terreno também conta.",
+      `A app só sugere uma alteração a partir de ${l.minBrakings} travagens, com um mergulho de ${l.deepDivePct}% do curso ou mais.`,
+    ],
+    numbers: {
+      title: "Os números do topo",
+      subtitle: "A sessão inteira em cinco leituras",
+      entries: (s, l) => [
+        {
+          title: "Curso utilizado",
+          text: `O mais fundo que o ${s === "fork" ? "garfo" : "amortecedor"} foi, face ao curso indicado no Bike setup.`,
+        },
+        {
+          title: "Posição mais comum",
+          text: "A posição que tem metade do tempo acima e metade abaixo. Em andamento, não deve ficar longe do SAG.",
+        },
+        {
+          title: "Compressão e rebound máximos",
+          text: `As velocidades mais altas a que o ${s === "fork" ? "garfo" : "amortecedor"} fechou e abriu. Uma velocidade alta, só por si, não é razão para mudar o setup.`,
+        },
+        {
+          title: "Calibração",
+          text: `A que distância o zero está da extensão total. Até ${l.zeroValidMm} mm é válida; até ${l.zeroInvalidMm} mm a app corrige-a; acima disso não há sugestões.`,
+        },
+      ],
+    },
+    charts: {
+      title: "Os gráficos",
+      subtitle: "Para ver ao detalhe",
+      entries: (s, l) => [
+        {
+          title: "Zonas do curso",
+          text: `A parte do tempo que o ${s === "fork" ? "garfo" : "amortecedor"} passou em cada zona do curso.`,
+        },
+        {
+          title: "Velocidades",
+          text: `Como o tempo em movimento se divide por velocidade. A linha dos ${l.lowSpeed} m/s só classifica os dados: não separa os circuitos de baixa e de alta velocidade.`,
+        },
+        {
+          title: "Pancadas seguidas",
+          text: `${l.minPeaks} ou mais compressões com menos de ${l.gapS} s entre elas. Os pontos de baixo mostram se estendeu antes da pancada seguinte.`,
+        },
+        {
+          title: `Quadro e ${s === "fork" ? "garfo" : "amortecedor"}`,
+          text: `Cruza o que o acelerómetro sentiu com o que o ${s === "fork" ? "garfo" : "amortecedor"} fez. Uma relação forte mostra que aconteceram juntos, não que um causou o outro.`,
+        },
+      ],
+    },
+    advice: {
+      title: "As sugestões",
+      subtitle: "Um ponto de partida, não uma afinação final",
+      paragraphs: [
+        "Muda uma coisa de cada vez e volta a andar na mesma pista. O cartão “Experimenta primeiro” vem à frente; os outros só interessam se o problema continuar.",
+        "Os cliques contam-se a partir de fechado: abrir soma cliques, fechar tira.",
+        "Os limites desta página são provisórios: foram definidos com poucas sessões e falta confirmá-los com mais voltas.",
+      ],
     },
   },
   behaviour: {

@@ -27,28 +27,28 @@ export type SuspensionSide = "fork" | "shock";
 
 /** The mm and m/s thresholds, per end: the shock's shaft moves about 0.4 of
  * what a fork does over the same ground. */
-const LIMITS = {
+export const LIMITS = {
   fork: { swing: 10, rise: 3, still: 8, stroke: 3, motion: 0.03, bin: 10 },
   shock: { swing: 4, rise: 1.2, still: 3, stroke: 1.2, motion: 0.012, bin: 5 },
 } as const;
 
 const GRID_MS = 2;
 /** Peaks no further apart than this are one run of hits, ms. */
-const SEQUENCE_GAP_MS = 500;
-const SEQUENCE_MIN_PEAKS = 3;
+export const SEQUENCE_GAP_MS = 500;
+export const SEQUENCE_MIN_PEAKS = 3;
 /** Two peaks further apart than this are not one recovery, ms. */
 const PAIR_GAP_MS = 1500;
 /** From here up the hits are "fast", per second. */
 export const FAST_HITS_PER_S = 5;
 /** Slower than this counts as standing still, m/s. */
 const MOVING_MPS = 1.5;
-const IMPACT_G = 2;
+export const IMPACT_G = 2;
 const IMPACT_MERGE_MS = 300;
 /** Chatter from here up with the suspension barely moving is worth a look. */
 export const HIGH_CHATTER_G = 0.3;
 /** From this share of the travel up it is at the bottom, %, and it has to come
  * back under the second before it can touch it again. */
-const BOTTOM_PCT = 95;
+export const BOTTOM_PCT = 95;
 const BOTTOM_LEFT_PCT = 85;
 /** A bounce: back out of a hit this fast, ms, past where it settles, and in
  * again with the frame feeling no new hit, G. Coming out past it alone says
@@ -61,8 +61,8 @@ export const SPEED_EDGES = [0.05, 0.2, 0.5, 1, 1.5] as const;
 export const LOW_SPEED_MPS = 0.5;
 /** The zero's correction, mm: under the first the calibration stands, over
  * the second it is not to be trusted. */
-const ZERO_VALID_MM = 2;
-const ZERO_INVALID_MM = 10;
+export const ZERO_VALID_MM = 2;
+export const ZERO_INVALID_MM = 10;
 
 export type ZeroState = "valid" | "corrected" | "invalid";
 

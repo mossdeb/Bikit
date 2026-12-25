@@ -12,18 +12,14 @@ import {
   type ReactNode,
 } from "react";
 import {
-  Activity,
   ArrowDownRight,
-  ArrowDownToLine,
   ArrowRight,
   ArrowUpRight,
   ChartNoAxesColumn,
   ChevronDown,
   ChevronRight,
   Gauge,
-  ChevronsDown,
   Info,
-  Repeat2,
   Ruler,
   Waves,
   Zap,
@@ -39,6 +35,10 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { AxisMark } from "@/components/imu-setup-dynamics";
+import {
+  BEHAVIOUR_ICONS,
+  ImuSuspensionDocs,
+} from "@/components/imu-suspension-docs";
 import { useProDict, useProLocale } from "@/components/pro-locale";
 import { createImuBikeSetup } from "@/lib/actions/imu-setups";
 import { DARK_CARD_HAIRLINE } from "@/lib/card-styles";
@@ -484,16 +484,30 @@ function Kpis({
           value={mm(a.zero.correctionMm, 1)}
           unit="mm"
           badge={
-            <Pill
-              className={cn(
-                "font-semibold",
-                a.zero.state === "corrected" && WARN_PILL,
-                a.zero.state === "invalid" &&
-                  "bg-destructive/10 text-destructive",
-              )}
-            >
-              {k.states[a.zero.state]}
-            </Pill>
+            // Five narrow cards leave no room for the pill beside the label:
+            // there it is a dot, and the note under the figure says the rest.
+            <>
+              <Pill
+                className={cn(
+                  "font-semibold @min-[900px]:@max-[1199px]:hidden",
+                  a.zero.state === "corrected" && WARN_PILL,
+                  a.zero.state === "invalid" &&
+                    "bg-destructive/10 text-destructive",
+                )}
+              >
+                {k.states[a.zero.state]}
+              </Pill>
+              <span
+                role="img"
+                aria-label={k.states[a.zero.state]}
+                title={k.states[a.zero.state]}
+                className={cn(
+                  "hidden size-2.5 shrink-0 rounded-full bg-muted-foreground @min-[900px]:@max-[1199px]:block",
+                  a.zero.state === "corrected" && "bg-amber-500",
+                  a.zero.state === "invalid" && "bg-destructive",
+                )}
+              />
+            </>
           }
           note={[
             a.travelMm != null &&
@@ -697,7 +711,7 @@ function Behaviour({
   const cards: Record<BehaviourKey, ReactNode> = {
     support: (
       <Reading
-        Icon={ArrowDownToLine}
+        Icon={BEHAVIOUR_ICONS.support}
         title={b.support}
         note={
           a.bottoms == null
@@ -742,7 +756,7 @@ function Behaviour({
     ),
     impacts: (
       <Reading
-        Icon={Activity}
+        Icon={BEHAVIOUR_ICONS.impacts}
         title={b.impacts}
         note={
           still
@@ -765,7 +779,7 @@ function Behaviour({
     ),
     vibrations: (
       <Reading
-        Icon={Waves}
+        Icon={BEHAVIOUR_ICONS.vibrations}
         title={b.vibrations}
         note={
           a.chatter.still > 0
@@ -785,7 +799,7 @@ function Behaviour({
     ),
     recovery: (
       <Reading
-        Icon={Repeat2}
+        Icon={BEHAVIOUR_ICONS.recovery}
         title={b.recovery}
         note={
           drops
@@ -832,7 +846,7 @@ function Behaviour({
     ),
     braking: (
       <Reading
-        Icon={ChevronsDown}
+        Icon={BEHAVIOUR_ICONS.braking}
         title={b.braking}
         note={
           dive == null
@@ -2498,43 +2512,47 @@ export function SuspensionTab({
   const common = { t, locale };
   return (
     <div className="flex flex-col gap-[18px] sm:gap-6">
-      <div
-        role="group"
-        aria-label={t.pickSide}
-        className={cn(
-          "flex w-fit max-w-full rounded-full bg-card p-1",
-          DARK_CARD_HAIRLINE,
-        )}
-      >
-        {SIDES.map((s) => {
-          const has = recorded[s] != null;
-          const on = s === side;
-          return (
-            <button
-              key={s}
-              type="button"
-              aria-pressed={on}
-              disabled={!has}
-              onClick={() => setPicked(s)}
-              className={cn(
-                "flex h-9 min-w-0 items-center gap-2 rounded-full px-4 text-[15px] font-medium transition-colors",
-                on
-                  ? "bg-foreground text-background"
-                  : "text-muted-foreground enabled:cursor-pointer enabled:hover:text-foreground",
-              )}
-            >
-              <span
-                aria-hidden
-                className="size-2 shrink-0 rounded-full"
-                style={{ backgroundColor: SIDE_COLOR[s] }}
-              />
-              <span className="truncate">
-                {t.sides[s]}
-                {!has && ` · ${t.notRecorded}`}
-              </span>
-            </button>
-          );
-        })}
+      {/* The documentation at the row's end; under the pill on a phone. */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="group"
+          aria-label={t.pickSide}
+          className={cn(
+            "flex w-fit max-w-full rounded-full bg-card p-1",
+            DARK_CARD_HAIRLINE,
+          )}
+        >
+          {SIDES.map((s) => {
+            const has = recorded[s] != null;
+            const on = s === side;
+            return (
+              <button
+                key={s}
+                type="button"
+                aria-pressed={on}
+                disabled={!has}
+                onClick={() => setPicked(s)}
+                className={cn(
+                  "flex h-9 min-w-0 items-center gap-2 rounded-full px-4 text-[15px] font-medium transition-colors",
+                  on
+                    ? "bg-foreground text-background"
+                    : "text-muted-foreground enabled:cursor-pointer enabled:hover:text-foreground",
+                )}
+              >
+                <span
+                  aria-hidden
+                  className="size-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: SIDE_COLOR[s] }}
+                />
+                <span className="truncate">
+                  {t.sides[s]}
+                  {!has && ` · ${t.notRecorded}`}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <ImuSuspensionDocs side={side} />
       </div>
       {result.status === "none" ? (
         <section className={CARD} aria-describedby={hint}>

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { CLICKABLE_CARD_HOVER } from "@/lib/card-styles";
 import {
@@ -104,9 +104,15 @@ const AXIS_MARKS: Record<
   },
 };
 
-export function ImuSetupDocs() {
-  const t = useProDict();
-  const words = t.compare.docs;
+/** The button and its popup, shared by every "Documentação" of the Pro (the
+ * setups page's, and the session's Suspensão tab since 2026-12-25). */
+export function ImuDocsDialog({
+  words,
+  children,
+}: {
+  words: { button: string; title: string; subtitle: string };
+  children: ReactNode;
+}) {
   return (
     <Dialog>
       <DialogTrigger
@@ -148,114 +154,122 @@ export function ImuSetupDocs() {
             {words.subtitle}
           </DialogDescription>
 
-          <div className="mt-8 grid gap-x-10 gap-y-12 md:grid-cols-2 xl:grid-cols-3">
-            {words.entries.map((entry) => {
-              const Mark = MARKS[entry.key];
-              const Drawing = ILLUSTRATIONS[entry.key];
-              return (
-                // `doc-concept`: its mark animates while the mouse is
-                // over the concept (globals.css, with the table's).
-                <article key={entry.key} className="doc-concept max-w-[440px]">
-                  {Drawing ? (
-                    // The tile's height, so a drawing and a tile in the
-                    // same row put their titles on one line. Beside it, at
-                    // the concept's right edge and centred on it, the
-                    // metric's own mark in a small tile — the one the
-                    // table wears (by request, 2026-09-27) — held still:
-                    // only the drawing plays. RMS has no column, and its
-                    // mark is the drawing's own trace, so it has none.
-                    <div className="flex items-center justify-between gap-4">
-                      <Drawing className="h-[104px] w-auto text-foreground" />
-                      {entry.key !== "rms" && (
-                        <div className="doc-mark-still flex size-[56px] shrink-0 items-center justify-center rounded-[12px] border border-border bg-muted/40">
-                          <Mark className="size-7 text-foreground" />
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="flex size-[104px] items-center justify-center rounded-[14px] border border-border bg-muted/40">
-                      <Mark className="size-12 text-foreground" />
+          {children}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function ImuSetupDocs() {
+  const t = useProDict();
+  const words = t.compare.docs;
+  return (
+    <ImuDocsDialog words={words}>
+      <div className="mt-8 grid gap-x-10 gap-y-12 md:grid-cols-2 xl:grid-cols-3">
+        {words.entries.map((entry) => {
+          const Mark = MARKS[entry.key];
+          const Drawing = ILLUSTRATIONS[entry.key];
+          return (
+            // `doc-concept`: its mark animates while the mouse is
+            // over the concept (globals.css, with the table's).
+            <article key={entry.key} className="doc-concept max-w-[440px]">
+              {Drawing ? (
+                // The tile's height, so a drawing and a tile in the
+                // same row put their titles on one line. Beside it, at
+                // the concept's right edge and centred on it, the
+                // metric's own mark in a small tile — the one the
+                // table wears (by request, 2026-09-27) — held still:
+                // only the drawing plays. RMS has no column, and its
+                // mark is the drawing's own trace, so it has none.
+                <div className="flex items-center justify-between gap-4">
+                  <Drawing className="h-[104px] w-auto text-foreground" />
+                  {entry.key !== "rms" && (
+                    <div className="doc-mark-still flex size-[56px] shrink-0 items-center justify-center rounded-[12px] border border-border bg-muted/40">
+                      <Mark className="size-7 text-foreground" />
                     </div>
                   )}
-                  <h3 className="mt-3 text-[18px] leading-tight font-semibold">
-                    {entry.title}
-                  </h3>
-                  <div className="mt-1 space-y-3 text-sm leading-relaxed text-foreground/80">
-                    {entry.paragraphs.map((paragraph, i) => (
-                      <p key={i}>{paragraph}</p>
-                    ))}
-                    {entry.verdict && (
-                      <p>
-                        <strong className="font-semibold text-foreground">
-                          {entry.verdict.lead}
-                        </strong>{" "}
-                        {entry.verdict.text}
-                      </p>
-                    )}
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+                </div>
+              ) : (
+                <div className="flex size-[104px] items-center justify-center rounded-[14px] border border-border bg-muted/40">
+                  <Mark className="size-12 text-foreground" />
+                </div>
+              )}
+              <h3 className="mt-3 text-[18px] leading-tight font-semibold">
+                {entry.title}
+              </h3>
+              <div className="mt-1 space-y-3 text-sm leading-relaxed text-foreground/80">
+                {entry.paragraphs.map((paragraph, i) => (
+                  <p key={i}>{paragraph}</p>
+                ))}
+                {entry.verdict && (
+                  <p>
+                    <strong className="font-semibold text-foreground">
+                      {entry.verdict.lead}
+                    </strong>{" "}
+                    {entry.verdict.text}
+                  </p>
+                )}
+              </div>
+            </article>
+          );
+        })}
+      </div>
 
-          {/* "Dinâmica" (2026-09-27): the four axes of the dynamics card,
+      {/* "Dinâmica" (2026-09-27): the four axes of the dynamics card,
               in the concepts' own form — mark, name, what it reads, what
               it is made of, and what moves it. Every word is the one the
               page already uses (`compare.dynamics`, `compare.axes`), so
               the documentation and the card cannot drift apart. */}
-          <section className="mt-16">
-            <h2 className="text-2xl leading-tight font-semibold">
-              {t.compare.dynamics.title}
-            </h2>
-            <p className="mt-0.5 text-sm text-muted-foreground">
-              {t.compare.dynamics.subtitle}
-            </p>
-            <div className="mt-4 max-w-[920px] space-y-2 text-sm leading-relaxed text-foreground/80">
-              <p>{t.compare.dynamics.scale(DYNAMICS_NOISE_SPAN)}</p>
-              <p>{t.compare.metricInfo.tuningNote}</p>
-            </div>
-            <div className="mt-8 grid gap-x-10 gap-y-12 md:grid-cols-2 xl:grid-cols-3">
-              {DYNAMICS_AXES.map((axis) => {
-                const axisWords = t.compare.axes[axis.key];
-                const mark = AXIS_MARKS[axis.key];
-                return (
-                  <article key={axis.key} className="doc-concept max-w-[440px]">
-                    {/* The drawings' 104 px, the mark sat on its foot, so
-                        the titles line up with the concepts' above. */}
-                    <div className="flex h-[114px] items-end pb-1">
-                      <mark.Icon
-                        className={cn(mark.className, "text-foreground")}
-                      />
-                    </div>
-                    <h3 className="mt-3 text-[18px] leading-tight font-semibold">
-                      {axisWords.name}
-                    </h3>
-                    <div className="mt-1 space-y-3 text-sm leading-relaxed text-foreground/80">
-                      <p>{axisWords.description}.</p>
-                      <p>{axisWords.parts}.</p>
-                      <div>
-                        <p className="font-semibold text-foreground">
-                          {t.compare.metricInfo.tuning}
-                        </p>
-                        <ul className="mt-1.5 space-y-1.5">
-                          {axisWords.tuning.map((item) => (
-                            <li key={item.knob}>
-                              <span className="text-foreground">
-                                {item.knob}:
-                              </span>{" "}
-                              {item.effect}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          </section>
+      <section className="mt-16">
+        <h2 className="text-2xl leading-tight font-semibold">
+          {t.compare.dynamics.title}
+        </h2>
+        <p className="mt-0.5 text-sm text-muted-foreground">
+          {t.compare.dynamics.subtitle}
+        </p>
+        <div className="mt-4 max-w-[920px] space-y-2 text-sm leading-relaxed text-foreground/80">
+          <p>{t.compare.dynamics.scale(DYNAMICS_NOISE_SPAN)}</p>
+          <p>{t.compare.metricInfo.tuningNote}</p>
         </div>
-      </DialogContent>
-    </Dialog>
+        <div className="mt-8 grid gap-x-10 gap-y-12 md:grid-cols-2 xl:grid-cols-3">
+          {DYNAMICS_AXES.map((axis) => {
+            const axisWords = t.compare.axes[axis.key];
+            const mark = AXIS_MARKS[axis.key];
+            return (
+              <article key={axis.key} className="doc-concept max-w-[440px]">
+                {/* The drawings' 104 px, the mark sat on its foot, so
+                        the titles line up with the concepts' above. */}
+                <div className="flex h-[114px] items-end pb-1">
+                  <mark.Icon
+                    className={cn(mark.className, "text-foreground")}
+                  />
+                </div>
+                <h3 className="mt-3 text-[18px] leading-tight font-semibold">
+                  {axisWords.name}
+                </h3>
+                <div className="mt-1 space-y-3 text-sm leading-relaxed text-foreground/80">
+                  <p>{axisWords.description}.</p>
+                  <p>{axisWords.parts}.</p>
+                  <div>
+                    <p className="font-semibold text-foreground">
+                      {t.compare.metricInfo.tuning}
+                    </p>
+                    <ul className="mt-1.5 space-y-1.5">
+                      {axisWords.tuning.map((item) => (
+                        <li key={item.knob}>
+                          <span className="text-foreground">{item.knob}:</span>{" "}
+                          {item.effect}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+    </ImuDocsDialog>
   );
 }

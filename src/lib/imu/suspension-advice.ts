@@ -41,7 +41,7 @@ export const NEAR_FULL_TRAVEL_PCT = 90;
 /** From this share of the impacts up, barely moving is a pattern. */
 const STILL_SHARE = 0.35;
 const MIN_IMPACTS = 10;
-const MIN_STILL_SECONDS = 3;
+export const MIN_STILL_SECONDS = 3;
 const MIN_FAST_HITS = 5;
 /** Recovering this much less when the hits come fast, points of %. */
 const RECOVERY_DROP_PCT = 15;
@@ -107,14 +107,14 @@ export const recoversLessWhenFast = (a: SuspensionAnalysis) =>
 /** This much deeper in the travel than the SAG, points of %, and it sits
  * low. Like every limit of the support, the bounce and the dive: a first
  * guess, no run has tested them (R0213 used 62 % of the travel). */
-const LOW_RIDE_PCT = 10;
+export const LOW_RIDE_PCT = 10;
 /** A touch or two of the bottom in a run is what the travel is for. */
 export const MANY_BOTTOMS = 3;
 const MIN_BOUNCES = 5;
 const BOUNCE_SHARE = 0.3;
 export const MIN_BRAKINGS = 3;
 /** A dive from this share of the travel up is deep, %. */
-const DEEP_DIVE_PCT = 15;
+export const DEEP_DIVE_PCT = 15;
 
 /** Where it usually sat and the setup's SAG, as shares of the travel, %. */
 export function rideHeight(
