@@ -328,8 +328,6 @@ const en = {
     left: (mm: string) => `${mm} mm unused`,
     notBottomed: "It did not bottom out",
     nearBottom: "It used nearly all of the travel",
-    bar: (from: string, to: string, pct: string) =>
-      `${from}–${to} mm: ${pct} of the time`,
   },
   speeds: {
     title: "Speeds",
@@ -821,7 +819,6 @@ const pt: typeof en = {
     left: (mm) => `${mm} mm por usar`,
     notBottomed: "Não chegou ao fundo",
     nearBottom: "Usou quase todo o curso",
-    bar: (from, to, pct) => `${from}–${to} mm: ${pct} do tempo`,
   },
   speeds: {
     title: "Velocidades",

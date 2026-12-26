@@ -969,6 +969,99 @@ function Rules({
   ));
 }
 
+const NEEDLE_PILL =
+  "pointer-events-none absolute -translate-x-1/2 rounded-full bg-foreground px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-background tabular-nums";
+
+/** Where the needle stands on a chart, px from its box's left: it follows
+ * the pointer, and stays where a finger left it. The props go on the box. */
+function useNeedle() {
+  const [px, setPx] = useState<number | null>(null);
+  const point = (e: PointerEvent<HTMLDivElement>) =>
+    setPx(e.clientX - e.currentTarget.getBoundingClientRect().left);
+  return {
+    px,
+    box: {
+      className: "relative mt-4 cursor-crosshair touch-pan-y select-none",
+      onPointerDown: point,
+      onPointerMove: point,
+      onPointerLeave: (e: PointerEvent<HTMLDivElement>) => {
+        if (e.pointerType === "mouse") setPx(null);
+      },
+    },
+  };
+}
+
+/** The needle's two readings, over and under the plot. */
+function NeedlePills({
+  x,
+  width,
+  over,
+  under,
+  room = 32,
+}: {
+  x: number;
+  width: number;
+  over: ReactNode;
+  under: ReactNode;
+  /** Half the upper pill, px: they stay inside the card at both ends. The
+   * lower one never needs more than 48. */
+  room?: number;
+}) {
+  const within = (half: number) => Math.min(width - half, Math.max(half, x));
+  return (
+    <>
+      <span
+        className={cn(NEEDLE_PILL, "-top-3.5")}
+        style={{ left: within(room) }}
+      >
+        {over}
+      </span>
+      <span
+        className={cn(NEEDLE_PILL, "bottom-0")}
+        style={{ left: within(Math.min(room, 48)) }}
+      >
+        {under}
+      </span>
+    </>
+  );
+}
+
+/** The needle on a bar chart: on the middle of the bar it reads, never
+ * between two, since a class has one figure. Edged in the card's colour, so
+ * it shows across a bar of its own ink. It starts under the plot's titles. */
+function BarNeedle({
+  x,
+  top,
+  bottom,
+}: {
+  x: number;
+  top: number;
+  bottom: number;
+}) {
+  return (
+    <g className="pointer-events-none">
+      <line
+        x1={x}
+        x2={x}
+        y1={top}
+        y2={bottom}
+        strokeWidth={5}
+        className="stroke-card"
+      />
+      <line
+        x1={x}
+        x2={x}
+        y1={top}
+        y2={bottom}
+        strokeWidth={1.5}
+        className="stroke-foreground"
+      />
+    </g>
+  );
+}
+/** The bars the needle is not reading. */
+const BAR_DIMMED = "opacity-40";
+
 function Zones({
   a,
   sagMm,
@@ -1006,10 +1099,23 @@ function Zones({
   const near = a.usedPct != null && a.usedPct >= NEAR_FULL_TRAVEL_PCT;
   // The two marks' words part ways when they would touch.
   const close = sagMm != null && Math.abs(x(a.maxMm) - x(sagMm)) < 120;
+  const needle = useNeedle();
+  const at =
+    needle.px == null || width === 0
+      ? null
+      : Math.min(
+          a.zones.length - 1,
+          Math.max(
+            0,
+            Math.floor(
+              (((needle.px - left) / (width - left - 1)) * end) / a.binMm,
+            ),
+          ),
+        );
   return (
     <section className={CARD}>
       <CardHead title={z.title} subtitle={z.subtitle} />
-      <div ref={ref} className="mt-4">
+      <div ref={ref} {...needle.box}>
         {width > 0 && (
           <svg
             width={width}
@@ -1039,28 +1145,16 @@ function Zones({
               const x0 = x(from) + 1;
               const w = Math.max(1, x(from + a.binMm) - x(from) - 2);
               return (
-                <g key={from}>
-                  {share > 0 && (
-                    <path
-                      d={barPath(x0, y(share), w, bottom - y(share))}
-                      className={
-                        i === mode ? "fill-primary" : "fill-foreground"
-                      }
-                    />
-                  )}
-                  {/* The column is the target: a 1 % bar is too short. */}
-                  <rect
-                    x={x0}
-                    y={top}
-                    width={w}
-                    height={bottom - top}
-                    fill="transparent"
-                  >
-                    <title>
-                      {z.bar(mm(from), mm(from + a.binMm), `${mm(share, 1)}%`)}
-                    </title>
-                  </rect>
-                </g>
+                share > 0 && (
+                  <path
+                    key={from}
+                    d={barPath(x0, y(share), w, bottom - y(share))}
+                    className={cn(
+                      i === mode ? "fill-primary" : "fill-foreground",
+                      at != null && at !== i && BAR_DIMMED,
+                    )}
+                  />
+                )
               );
             })}
             <text
@@ -1123,7 +1217,23 @@ function Zones({
                 {i === xTicks.length - 1 && " mm"}
               </text>
             ))}
+            {at != null && (
+              <BarNeedle
+                x={x((at + 0.5) * a.binMm)}
+                top={top - 8}
+                bottom={bottom}
+              />
+            )}
           </svg>
+        )}
+        {at != null && (
+          <NeedlePills
+            x={x((at + 0.5) * a.binMm)}
+            width={width}
+            room={48}
+            over={`${mm(a.zones[at], 1)}%`}
+            under={`${mm(at * a.binMm)}–${mm((at + 1) * a.binMm)} mm`}
+          />
         )}
       </div>
       {a.usedPct != null && (
@@ -1177,6 +1287,11 @@ function Speeds({
     values.slice(0, lowClasses).reduce((x, v) => x + v, 0);
   const [lowC, lowR] = series.map((q) => Math.round(lowShare(q.values)));
   const split = left + col * lowClasses;
+  const needle = useNeedle();
+  const at =
+    needle.px == null || width === 0
+      ? null
+      : Math.min(n - 1, Math.max(0, Math.floor((needle.px - left) / col)));
   return (
     <section className={CARD}>
       <CardHead
@@ -1199,7 +1314,7 @@ function Speeds({
           </div>
         }
       />
-      <div ref={ref} className="mt-4">
+      <div ref={ref} {...needle.box}>
         {width > 0 && (
           <svg
             width={width}
@@ -1273,10 +1388,11 @@ function Speeds({
                         {v > 0 && (
                           <path
                             d={barPath(x0, y(v), barW, bottom - y(v))}
-                            className={q.fill}
-                          >
-                            <title>{`${q.name} · ${label(i)} m/s: ${proNumber(v, locale, 1)}%`}</title>
-                          </path>
+                            className={cn(
+                              q.fill,
+                              at != null && at !== i && BAR_DIMMED,
+                            )}
+                          />
                         )}
                         <text
                           x={
@@ -1304,16 +1420,31 @@ function Speeds({
                 </g>
               );
             })}
+            {at != null && (
+              <BarNeedle
+                x={left + col * (at + 0.5)}
+                top={top - 8}
+                bottom={bottom}
+              />
+            )}
           </svg>
+        )}
+        {at != null && (
+          <NeedlePills
+            x={left + col * (at + 0.5)}
+            width={width}
+            room={112}
+            over={series
+              .map((q) => `${q.name} ${proNumber(q.values[at], locale, 1)}%`)
+              .join(" · ")}
+            under={`${label(at)} m/s`}
+          />
         )}
       </div>
       <p className="mt-3 text-sm text-muted-foreground">{s.note(a.side)}</p>
     </section>
   );
 }
-
-const NEEDLE_PILL =
-  "pointer-events-none absolute -translate-x-1/2 rounded-full bg-foreground px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-background tabular-nums";
 
 function SequenceChart({
   shown,
@@ -1327,9 +1458,7 @@ function SequenceChart({
   locale: Locale;
 }) {
   const [ref, width] = useWidth();
-  // The needle's moment: it follows the pointer, and stays where a finger
-  // left it.
-  const [needleMs, setNeedleMs] = useState<number | null>(null);
+  const pointer = useNeedle();
   const height = width < 480 ? 250 : 300;
   const left = 36;
   const top = 22;
@@ -1354,29 +1483,20 @@ function SequenceChart({
   // are what the card is about.
   const top3 = [...shown.peaks].sort((a, b) => b.mm - a.mm).slice(0, 3);
   const num = (v: number) => proNumber(v, locale, 0);
+  const needleMs =
+    pointer.px == null
+      ? null
+      : fromMs +
+        Math.min(1, Math.max(0, (pointer.px - left) / (width - left - 4))) *
+          (toMs - fromMs);
   const needle =
     needleMs == null
       ? null
       : shown.line.reduce((best, p) =>
           Math.abs(p.ms - needleMs) < Math.abs(best.ms - needleMs) ? p : best,
         );
-  const point = (e: PointerEvent<HTMLDivElement>) => {
-    const px = e.clientX - e.currentTarget.getBoundingClientRect().left;
-    const f = (px - left) / (width - left - 4);
-    setNeedleMs(fromMs + Math.min(1, Math.max(0, f)) * (toMs - fromMs));
-  };
-  // The pills stay inside the card at both ends of the needle's way.
-  const pillX = (ms: number) => Math.min(width - 32, Math.max(32, x(ms)));
   return (
-    <div
-      ref={ref}
-      className="relative mt-4 cursor-crosshair touch-pan-y select-none"
-      onPointerDown={point}
-      onPointerMove={point}
-      onPointerLeave={(e) => {
-        if (e.pointerType === "mouse") setNeedleMs(null);
-      }}
-    >
+    <div ref={ref} {...pointer.box}>
       {width > 0 && (
         <svg
           width={width}
@@ -1467,20 +1587,12 @@ function SequenceChart({
       )}
       {width > 0 && needle && (
         // Over and under the plot, clear of the numbers on the line.
-        <>
-          <span
-            className={cn(NEEDLE_PILL, "-top-3.5")}
-            style={{ left: pillX(needle.ms) }}
-          >
-            {num(needle.mm)} mm
-          </span>
-          <span
-            className={cn(NEEDLE_PILL, "bottom-0")}
-            style={{ left: pillX(needle.ms) }}
-          >
-            {formatSessionTime(needle.ms, true)}
-          </span>
-        </>
+        <NeedlePills
+          x={x(needle.ms)}
+          width={width}
+          over={`${num(needle.mm)} mm`}
+          under={formatSessionTime(needle.ms, true)}
+        />
       )}
     </div>
   );
