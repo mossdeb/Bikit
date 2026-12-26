@@ -338,6 +338,8 @@ export async function SessionPage({
             setupPresets.find((p) => p.key === setupKey(setupValues))?.label ??
             null,
           bikeId: session.bike_id,
+          bikeType: (bike?.type as BikeType | undefined) ?? null,
+          motorbike: session.engine_filter,
           open: (
             <ImuSessionSetup
               sessionId={session.id}

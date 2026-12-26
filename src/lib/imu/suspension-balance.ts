@@ -10,7 +10,8 @@
  * everything rests on the two zeros. The speeds stay out: the two sensors
  * do not measure them alike.
  */
-import type { ImuSetupValues } from "./setup";
+import { damperSpring, type ImuSetupValues } from "./setup";
+import { SAG_RANGE } from "./setup-balance";
 import { LOW_RIDE_PCT, rideHeight } from "./suspension-advice";
 import type {
   SuspensionAnalysis,
@@ -28,6 +29,19 @@ export interface BalanceEnd {
   zero: ZeroState;
 }
 
+/** What to try first when the ends rode apart. */
+export interface BalanceStep {
+  /** The end to change: the one furthest from its own SAG. */
+  side: SuspensionSide;
+  /** Firmer when it rode under its SAG, softer when it stood over it. */
+  firmer: boolean;
+  coil: boolean;
+  /** That end's SAG, and whether it is outside what is usual: a mistyped
+   * SAG makes the difference up by itself. */
+  sagPct: number;
+  sagOff: "low" | "high" | null;
+}
+
 export interface SuspensionBalance {
   fork: BalanceEnd;
   shock: BalanceEnd;
@@ -38,6 +52,8 @@ export interface SuspensionBalance {
   pastSagPct: number | null;
   /** The end that rode deeper than the SAGs explain; null without them. */
   deeper: SuspensionSide | "even" | null;
+  /** Null while even, or not to be judged. */
+  step: BalanceStep | null;
   /** The ends whose zero is not to be taken as it is. */
   unsure: SuspensionSide[];
   /** False when a zero is off by too much to say anything. */
@@ -66,6 +82,26 @@ export function suspensionBalance(
       ? gapPct - (shock.sagPct - fork.sagPct)
       : null;
   const ends = { fork, shock };
+  const reliable = fork.zero !== "invalid" && shock.zero !== "invalid";
+  let step: BalanceStep | null = null;
+  if (
+    reliable &&
+    pastSagPct != null &&
+    Math.abs(pastSagPct) >= BALANCE_TIE_PCT
+  ) {
+    const past = (s: SuspensionSide) => ends[s].usualPct - ends[s].sagPct!;
+    const side =
+      Math.abs(past("shock")) >= Math.abs(past("fork")) ? "shock" : "fork";
+    const sagPct = ends[side].sagPct!;
+    const [low, high] = SAG_RANGE[side];
+    step = {
+      side,
+      firmer: past(side) > 0,
+      coil: damperSpring(setup[side]) === "coil",
+      sagPct,
+      sagOff: sagPct < low ? "low" : sagPct > high ? "high" : null,
+    };
+  }
   return {
     fork,
     shock,
@@ -79,9 +115,10 @@ export function suspensionBalance(
           : pastSagPct > 0
             ? "shock"
             : "fork",
+    step,
     unsure: (["fork", "shock"] as const).filter(
       (s) => ends[s].zero !== "valid",
     ),
-    reliable: fork.zero !== "invalid" && shock.zero !== "invalid",
+    reliable,
   };
 }

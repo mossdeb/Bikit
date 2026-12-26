@@ -5,6 +5,7 @@ import type {
   ZeroState,
 } from "@/lib/imu/suspension-analysis";
 import type { OptionalWhen, SuspensionKnob } from "@/lib/imu/suspension-advice";
+import type { BalanceStep } from "@/lib/imu/suspension-balance";
 
 type NoneReason = Extract<
   SuspensionAnalysisResult,
@@ -53,21 +54,59 @@ const en = {
   },
   details: "Details",
   /** The card on both ends (2026-12-25). */
+  /** The answer first; the figures wait behind "details". */
   balance: {
     title: "Balance",
-    subtitle: "Fork and shock side by side, as a share of each one's travel",
-    usual: "Usual position",
-    used: "Travel used",
-    toConfirm: "Zeros to confirm",
+    estimate: "Estimate",
     notReliable: "Not reliable",
-    even: "The front and the rear sat alike, against each one's SAG.",
+    /** By the end furthest from its own SAG. */
+    answer: {
+      fork: { low: "Front sitting low", high: "Front riding high" },
+      shock: { low: "Rear sitting low", high: "Rear riding high" },
+    },
+    even: "Balanced",
+    evenText: "The front and the rear sat alike, against each one's SAG.",
     deeper: (s: SuspensionSide, points: string): string =>
       s === "shock"
-        ? `The rear rode ${points} points deeper than the front, against each one's SAG.`
-        : `The front rode ${points} points deeper than the rear, against each one's SAG.`,
-    noSag: (s: SuspensionSide, points: string): string =>
-      `The ${s} sat ${points} points deeper. Fill in both SAGs in the Bike setup to see whether that is expected.`,
-    unreliable: "The balance cannot be judged in this session.",
+        ? `The rear rode ${points} points deeper than the front.`
+        : `The front rode ${points} points deeper than the rear.`,
+    feel: {
+      shock: "It usually feels like a light front in the turns.",
+      fork: "It usually feels like nervous steering and a loose rear under braking.",
+    },
+    noSag: "SAG missing",
+    noSagText: (s: SuspensionSide, points: string): string =>
+      `The ${s} sat ${points} points deeper, but without both SAGs there is no telling whether that is expected.`,
+    unreliable: "No reliable reading",
+    unreliableText: "The balance cannot be judged in this session.",
+    points: (n: string): string => `${n} ${n === "1" ? "point" : "points"}`,
+    ends: { fork: "Front", shock: "Rear" },
+    nearSag: "near its SAG",
+    offSag: (deeper: boolean, points: string): string =>
+      `${deeper ? "+" : "−"}${points} points`,
+    /** The one thing to do: measure before changing, since a wrong SAG makes
+     * up a difference by itself. */
+    measure: (s: SuspensionSide): string => `Measure the ${s}'s SAG again.`,
+    measureWhy: (off: BalanceStep["sagOff"], sag: string): string =>
+      off
+        ? `${sag} is ${off} and may be making up the difference.`
+        : `Confirm the ${sag} before changing the setup.`,
+    fillSag: "Fill in both SAGs.",
+    fillSagText: "They are in the Bike setup.",
+    calibrate: (s: SuspensionSide): string => `Calibrate the ${s}.`,
+    calibrateText: "Then ride again.",
+    details: "See details",
+    hideDetails: "Hide details",
+    usual: "Usual position",
+    used: "Travel used",
+    howTo:
+      "Shares of each one's travel. The points are how far each end rode from its own SAG, the mark on its bar.",
+    then: (s: BalanceStep, sag: string): string =>
+      `If the ${sag} SAG holds, try ${
+        s.coil
+          ? `a ${s.firmer ? "stiffer" : "softer"} spring`
+          : `${s.firmer ? "more" : "less"} pressure`
+      } at the ${s.side === "fork" ? "front" : "rear"}.`,
     zero: (s: SuspensionSide, state: ZeroState): string =>
       ({
         valid: "",
@@ -545,20 +584,53 @@ const pt: typeof en = {
   details: "Detalhes",
   balance: {
     title: "Equilíbrio",
-    subtitle:
-      "Garfo e amortecedor lado a lado, em percentagem do curso de cada um",
-    usual: "Posição habitual",
-    used: "Curso utilizado",
-    toConfirm: "Zeros por confirmar",
+    estimate: "Estimativa",
     notReliable: "Pouco fiável",
-    even: "A frente e a traseira andaram equilibradas, face ao SAG de cada uma.",
+    answer: {
+      fork: { low: "Frente afundada", high: "Frente alta" },
+      shock: { low: "Traseira afundada", high: "Traseira alta" },
+    },
+    even: "Equilibrada",
+    evenText: "A frente e a traseira andaram iguais, face ao SAG de cada uma.",
     deeper: (s, points) =>
       s === "shock"
-        ? `A traseira andou ${points} pontos mais afundada do que a frente, face ao SAG de cada uma.`
-        : `A frente andou ${points} pontos mais afundada do que a traseira, face ao SAG de cada uma.`,
-    noSag: (s, points) =>
-      `O ${s === "fork" ? "garfo" : "amortecedor"} andou ${points} pontos mais fundo. Preenche os dois SAG no Bike setup para saber se é o esperado.`,
-    unreliable: "Nesta sessão não dá para avaliar o equilíbrio.",
+        ? `A traseira andou ${points} pontos mais funda do que a frente.`
+        : `A frente andou ${points} pontos mais funda do que a traseira.`,
+    feel: {
+      shock: "Costuma sentir-se como uma frente leve nas curvas.",
+      fork: "Costuma sentir-se como uma direção nervosa e uma traseira solta nas travagens.",
+    },
+    noSag: "Falta o SAG",
+    noSagText: (s, points) =>
+      `O ${s === "fork" ? "garfo" : "amortecedor"} andou ${points} pontos mais fundo, mas sem os dois SAG não dá para saber se é o esperado.`,
+    unreliable: "Sem leitura fiável",
+    unreliableText: "Nesta sessão não dá para avaliar o equilíbrio.",
+    points: (n) => `${n} ${n === "1" ? "ponto" : "pontos"}`,
+    ends: { fork: "Frente", shock: "Traseira" },
+    nearSag: "perto do SAG",
+    offSag: (deeper, points) => `${deeper ? "+" : "−"}${points} pontos`,
+    measure: (s) =>
+      `Mede de novo o SAG do ${s === "fork" ? "garfo" : "amortecedor"}.`,
+    measureWhy: (off, sag) =>
+      off
+        ? `${sag} é ${off === "low" ? "baixo" : "alto"} e pode exagerar a diferença.`
+        : `Confirma os ${sag} antes de mexer no setup.`,
+    fillSag: "Preenche os dois SAG.",
+    fillSagText: "Estão no Bike setup.",
+    calibrate: (s) => `Calibra o ${s === "fork" ? "garfo" : "amortecedor"}.`,
+    calibrateText: "Depois volta a andar.",
+    details: "Ver detalhes",
+    hideDetails: "Esconder detalhes",
+    usual: "Posição habitual",
+    used: "Curso utilizado",
+    howTo:
+      "Percentagens do curso de cada um. Os pontos dizem a que distância cada lado andou do seu SAG, que é a marca na barra.",
+    then: (s, sag) =>
+      `Se o SAG de ${sag} se confirmar, experimenta ${
+        s.coil
+          ? `uma mola mais ${s.firmer ? "dura" : "macia"}`
+          : `${s.firmer ? "mais" : "menos"} pressão`
+      } ${s.side === "fork" ? "à frente" : "atrás"}.`,
     zero: (s, state) => {
       const end = s === "fork" ? "garfo" : "amortecedor";
       return {

@@ -35,6 +35,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { BikeBalanceArt, SAG_LINE_COLOUR } from "@/components/bike-balance-art";
+import {
+  BIKE_ICON_FALLBACK,
+  BIKE_TYPE_ICON,
+  MotorbikeIcon,
+} from "@/components/bike-type-icon";
+import { Collapsible } from "@/components/collapsible";
 import { AxisMark } from "@/components/imu-setup-dynamics";
 import {
   BEHAVIOUR_ICONS,
@@ -43,6 +50,7 @@ import {
 import { useProDict, useProLocale } from "@/components/pro-locale";
 import { createImuBikeSetup } from "@/lib/actions/imu-setups";
 import { DARK_CARD_HAIRLINE } from "@/lib/card-styles";
+import type { BikeType } from "@/lib/constants";
 import type { Locale } from "@/lib/i18n";
 import { proNumber, type ProDictionary } from "@/lib/i18n/pro";
 import { formatSessionTime, SHOCK_ASSUMED_SCALE } from "@/lib/imu/derive";
@@ -131,6 +139,9 @@ export interface SuspensionSetup {
   label: string | null;
   /** Null without a bike: there is nowhere to save another setup. */
   bikeId: string | null;
+  /** Which bike the balance's figure draws. */
+  bikeType: BikeType | null;
+  motorbike: boolean;
   /** The door to the setup's dialog. */
   open: ReactNode;
 }
@@ -2581,116 +2592,241 @@ function SetupCard({
 
 // ---- The two ends together ----
 
+/** Degrees the figure's line takes per point of the travel; the art widens
+ * it again and bounds it. A drawing, not a pitch: ten points show, and some
+ * twenty-four fill the bound. */
+const BALANCE_DEG_PER_POINT = 0.2;
+/** Under this many points from its SAG an end is said to be near it. */
+const NEAR_SAG_PCT = 5;
+
+/** The SAG on a bar of the travel. */
+function SagMark({ pct }: { pct: number }) {
+  return (
+    <span
+      aria-hidden
+      className="absolute -inset-y-1 w-0.5 -translate-x-1/2 rounded-full bg-muted-foreground ring-2 ring-card"
+      style={{ left: `${Math.min(100, pct)}%` }}
+    />
+  );
+}
+
 /** "Equilíbrio" (by request, 2026-12-25): over the fork/shock pill, since it
- * speaks of both. Shares of the travel, each end's SAG marked on its bar. */
+ * speaks of both. Redrawn the day after, when it read as cluttered: the
+ * answer first with the comparison of setups' bike beside it (its line down
+ * at the end that rode deeper), a bar per end, one thing to do, and the
+ * figures behind "Ver detalhes". */
 function Balance({
   b,
+  setup,
   t,
   locale,
 }: {
   b: SuspensionBalance;
+  setup: SuspensionSetup;
   t: Dict;
   locale: Locale;
 }) {
   const w = t.balance;
+  const [open, setOpen] = useState(false);
+  const detailsId = useId();
   const points = (n: number) => proNumber(Math.abs(n), locale, 0);
-  const groups = [
-    { key: "usualPct", label: w.usual },
-    { key: "usedPct", label: w.used },
-  ] as const;
-  const reading = !b.reliable
-    ? w.unreliable
+  const past = (s: SuspensionSide) =>
+    b[s].sagPct == null ? null : b[s].usualPct - b[s].sagPct;
+  const badZero = SIDES.find((s) => b[s].zero === "invalid");
+  const { step } = b;
+  const judged = b.reliable && b.pastSagPct != null;
+  const answer = !b.reliable
+    ? { title: w.unreliable, text: w.unreliableText }
     : b.deeper == null || b.pastSagPct == null
-      ? w.noSag(b.gapPct >= 0 ? "shock" : "fork", points(b.gapPct))
-      : b.deeper === "even"
-        ? w.even
-        : w.deeper(b.deeper, points(b.pastSagPct));
+      ? {
+          title: w.noSag,
+          text: w.noSagText(b.gapPct >= 0 ? "shock" : "fork", points(b.gapPct)),
+        }
+      : b.deeper === "even" || !step
+        ? { title: w.even, text: w.evenText }
+        : {
+            title: w.answer[step.side][step.firmer ? "low" : "high"],
+            text: `${w.deeper(b.deeper, points(b.pastSagPct))} ${w.feel[b.deeper]}`,
+          };
+  const todo = badZero
+    ? { title: w.calibrate(badZero), text: w.calibrateText }
+    : !judged
+      ? { title: w.fillSag, text: w.fillSagText }
+      : step
+        ? {
+            title: w.measure(step.side),
+            text: w.measureWhy(step.sagOff, pct(step.sagPct, locale)),
+          }
+        : null;
+  const BikeMark = setup.motorbike
+    ? MotorbikeIcon
+    : (setup.bikeType && BIKE_TYPE_ICON[setup.bikeType]) || BIKE_ICON_FALLBACK;
+  const notes = b.unsure.map((s) => w.zero(s, b[s].zero)).filter(Boolean);
   return (
     <section className={cn(CARD, "@container")}>
-      <CardHead
-        title={w.title}
-        subtitle={w.subtitle}
-        trailing={
-          b.unsure.length > 0 && (
-            <Pill
-              className={cn(
-                "font-semibold",
-                b.reliable ? WARN_PILL : "bg-destructive/10 text-destructive",
-              )}
-            >
-              {b.reliable ? w.toConfirm : w.notReliable}
-            </Pill>
-          )
-        }
-      />
-      <div className="mt-5 grid gap-x-12 gap-y-6 @min-[640px]:grid-cols-2">
-        {groups.map(({ key, label }) => (
-          <div key={key} className="min-w-0">
-            <h3 className="text-sm font-medium text-muted-foreground">
-              {label}
-            </h3>
-            <dl className="mt-3 space-y-4">
-              {SIDES.map((s) => {
-                const sag = key === "usualPct" ? b[s].sagPct : null;
-                return (
-                  <div key={s}>
-                    <div className="flex items-baseline justify-between gap-3">
-                      <dt className="flex min-w-0 items-center gap-2 text-[15px] font-medium">
-                        <span
-                          aria-hidden
-                          className="size-2 shrink-0 rounded-full"
-                          style={{ backgroundColor: SIDE_COLOR[s] }}
-                        />
-                        <span className="truncate">{t.sides[s]}</span>
-                      </dt>
-                      <dd className="flex shrink-0 items-baseline gap-2 tabular-nums">
-                        {sag != null && (
-                          <span className="text-[13px] text-muted-foreground">
-                            SAG {pct(sag, locale)}
-                          </span>
-                        )}
-                        <span className="font-display text-xl font-bold">
-                          {pct(b[s][key], locale)}
-                        </span>
-                      </dd>
-                    </div>
-                    <div className="relative mt-1.5">
-                      <Bar share={b[s][key]} />
-                      {sag != null && (
-                        <span
-                          aria-hidden
-                          className="absolute -inset-y-1 w-0.5 -translate-x-1/2 rounded-full bg-muted-foreground ring-2 ring-card"
-                          style={{ left: `${Math.min(100, sag)}%` }}
-                        />
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </dl>
-          </div>
-        ))}
-      </div>
-      <p className="mt-6 max-w-prose text-[15px] font-medium">{reading}</p>
-      {b.unsure.length > 0 && (
-        <p className="mt-2 flex max-w-prose items-start gap-2 text-sm text-muted-foreground">
-          <TriangleAlert
-            aria-hidden
+      <div className="flex items-center justify-between gap-4">
+        <h2 className="text-[15px] font-medium text-muted-foreground">
+          {w.title}
+        </h2>
+        {b.unsure.length > 0 && (
+          <span
             className={cn(
-              "mt-0.5 size-4 shrink-0",
+              "flex items-center gap-1.5 text-[13px] font-medium",
               b.reliable
                 ? "text-[#b45309] dark:text-warning"
                 : "text-destructive",
             )}
-          />
-          <span>
-            {b.unsure
-              .map((s) => w.zero(s, b[s].zero))
-              .filter(Boolean)
-              .join(" ")}
+          >
+            <TriangleAlert aria-hidden className="size-4 shrink-0" />
+            {b.reliable ? w.estimate : w.notReliable}
           </span>
-        </p>
+        )}
+      </div>
+
+      <div
+        className={cn(
+          "mt-3 grid items-center gap-x-10",
+          judged && "@min-[640px]:grid-cols-[minmax(0,1fr)_300px]",
+        )}
+      >
+        <div>
+          <p className="font-display text-[28px] leading-tight font-semibold">
+            {answer.title}
+          </p>
+          <p className="mt-1.5 max-w-prose text-[15px] text-muted-foreground">
+            {answer.text}
+          </p>
+        </div>
+        {judged && (
+          <BikeBalanceArt
+            className="mx-auto max-w-[300px] @min-[640px]:-mt-6"
+            BikeMark={BikeMark}
+            lines={[
+              {
+                key: "balance",
+                pitchDeg: b.pastSagPct! * BALANCE_DEG_PER_POINT,
+                colour: SAG_LINE_COLOUR,
+                label: w.points(points(b.pastSagPct!)),
+              },
+            ]}
+          />
+        )}
+      </div>
+
+      {b.reliable && (
+        <dl className="mt-4 space-y-4">
+          {SIDES.map((s) => {
+            const off = past(s);
+            const out = step?.side === s;
+            return (
+              <div
+                key={s}
+                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-2 @min-[640px]:grid-cols-[90px_minmax(0,1fr)_110px]"
+              >
+                <dt className="text-[15px] font-medium">{w.ends[s]}</dt>
+                <dd
+                  className={cn(
+                    "text-right text-sm tabular-nums @min-[640px]:order-last",
+                    out ? "font-semibold" : "text-muted-foreground",
+                  )}
+                >
+                  {off == null
+                    ? pct(b[s].usualPct, locale)
+                    : Math.abs(off) < NEAR_SAG_PCT
+                      ? w.nearSag
+                      : w.offSag(off > 0, points(off))}
+                </dd>
+                <div className="relative col-span-2 @min-[640px]:col-span-1">
+                  <Bar share={b[s].usualPct} attention={out} />
+                  {b[s].sagPct != null && <SagMark pct={b[s].sagPct} />}
+                </div>
+              </div>
+            );
+          })}
+        </dl>
       )}
+
+      {todo && (
+        <div className="mt-6 flex items-start gap-3 rounded-[14px] bg-muted px-4 py-3.5 text-[15px]">
+          <Ruler aria-hidden className="mt-0.5 size-5 shrink-0" />
+          <p>
+            <span className="font-semibold">{todo.title}</span>{" "}
+            <span className="text-muted-foreground">{todo.text}</span>
+          </p>
+        </div>
+      )}
+
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={detailsId}
+        onClick={() => setOpen(!open)}
+        className="mt-3 -mb-1 flex cursor-pointer items-center gap-1.5 self-start rounded-md py-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+      >
+        {open ? w.hideDetails : w.details}
+        <ChevronDown
+          aria-hidden
+          className={cn(
+            "size-4 transition-transform motion-reduce:transition-none",
+            open && "rotate-180",
+          )}
+        />
+      </button>
+      <Collapsible show={open}>
+        <div id={detailsId} className="pt-3 text-sm">
+          {/* Bars and not a table (by request, 2026-12-26). */}
+          <div className="grid gap-x-12 gap-y-6 @min-[640px]:grid-cols-2">
+            {(
+              [
+                ["usualPct", w.usual],
+                ["usedPct", w.used],
+              ] as const
+            ).map(([key, label]) => (
+              <div key={key} className="min-w-0">
+                <h3 className="font-medium text-muted-foreground">{label}</h3>
+                <dl className="mt-3 space-y-4">
+                  {SIDES.map((s) => {
+                    const sag = key === "usualPct" ? b[s].sagPct : null;
+                    return (
+                      <div key={s}>
+                        <div className="flex items-baseline justify-between gap-3">
+                          <dt className="flex min-w-0 items-center gap-2 text-[15px] font-medium">
+                            <span
+                              aria-hidden
+                              className="size-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: SIDE_COLOR[s] }}
+                            />
+                            <span className="truncate">{t.sides[s]}</span>
+                          </dt>
+                          <dd className="flex shrink-0 items-baseline gap-2 tabular-nums">
+                            {sag != null && (
+                              <span className="text-[13px] text-muted-foreground">
+                                SAG {pct(sag, locale)}
+                              </span>
+                            )}
+                            <span className="font-display text-xl font-bold">
+                              {pct(b[s][key], locale)}
+                            </span>
+                          </dd>
+                        </div>
+                        <div className="relative mt-1.5">
+                          <Bar share={b[s][key]} />
+                          {sag != null && <SagMark pct={sag} />}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </dl>
+              </div>
+            ))}
+          </div>
+          <div className="mt-5 max-w-prose space-y-2 text-muted-foreground">
+            <p>{w.howTo}</p>
+            {step && <p>{w.then(step, pct(step.sagPct, locale))}</p>}
+            {notes.length > 0 && <p>{notes.join(" ")}</p>}
+          </div>
+        </div>
+      </Collapsible>
     </section>
   );
 }
@@ -2759,7 +2895,7 @@ export function SuspensionTab({
   const common = { t, locale };
   return (
     <div className="flex flex-col gap-[18px] sm:gap-6">
-      {balance && <Balance b={balance} {...common} />}
+      {balance && <Balance b={balance} setup={setup} {...common} />}
       {/* The documentation at the row's end; under the pill on a phone. */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div

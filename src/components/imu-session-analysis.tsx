@@ -1576,6 +1576,8 @@ const NO_SETUP: SuspensionSetup = {
   values: {},
   label: null,
   bikeId: null,
+  bikeType: null,
+  motorbike: false,
   open: null,
 };
 

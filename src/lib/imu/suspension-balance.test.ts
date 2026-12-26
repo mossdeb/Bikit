@@ -43,6 +43,26 @@ describe("suspensionBalance", () => {
     expect(at(72, 18)).toBe("fork");
   });
 
+  it("changes the end furthest from its own SAG, either way", () => {
+    const at = (forkMm: number, shockMm: number, shockSag = 18) =>
+      suspensionBalance(
+        { fork: end(180, forkMm, 90), shock: end(60, shockMm, 54) },
+        setup(36, shockSag),
+      )!.step;
+    // The shock 20 points under its SAG of 30 %.
+    expect(at(36, 30)).toEqual({
+      side: "shock",
+      firmer: true,
+      coil: false,
+      sagPct: 30,
+      sagOff: null,
+    });
+    // The fork reads as deeper only because the shock stood over its SAG.
+    expect(at(36, 6)).toMatchObject({ side: "shock", firmer: false });
+    expect(at(36, 30, 9)).toMatchObject({ sagPct: 15, sagOff: "low" });
+    expect(at(36, 18)).toBeNull();
+  });
+
   it("does not judge without both SAGs", () => {
     const b = suspensionBalance(
       { fork: end(180, 36, 90), shock: end(60, 30, 54) },
@@ -62,6 +82,7 @@ describe("suspensionBalance", () => {
     )!;
     expect(b.unsure).toEqual(["fork", "shock"]);
     expect(b.reliable).toBe(false);
+    expect(b.step).toBeNull();
   });
 
   it("needs both ends and both travels", () => {
