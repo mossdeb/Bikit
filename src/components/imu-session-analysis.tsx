@@ -8,6 +8,7 @@ import {
 } from "@/components/imu-session-data";
 import {
   recordImuSessionRiderSag,
+  setImuSessionSuspensionSides,
   setImuSessionWholeIndex,
 } from "@/lib/actions/imu";
 import { riderAttitude, storedRiderSag } from "@/lib/imu/rider-sag";
@@ -249,6 +250,7 @@ import {
   SectorLossCard,
 } from "@/components/imu-session-sectors";
 import { SuspensionIcon } from "@/components/menu-icons";
+import { suspensionSidesRead } from "@/lib/imu/suspension-sides";
 import {
   SuspensionTab,
   type SuspensionCards,
@@ -1593,6 +1595,7 @@ export function ImuSessionAnalysis({
   sessionName = "",
   storedTrack = { id: null, byHand: false },
   indexIsWhole = true,
+  suspensionSidesStored = true,
   setup = NO_SETUP,
 }: {
   /** The run's bike setup, for the Suspensão tab (2026-12-24). */
@@ -1605,6 +1608,9 @@ export function ImuSessionAnalysis({
   /** The row's track index already answers for the whole recording
    * (trackIndexIsWhole); when not, it is completed once the file is read. */
   indexIsWhole?: boolean;
+  /** The row already says which ends have suspension readings (migration
+   * 00060); when not, it is told once the file is read. */
+  suspensionSidesStored?: boolean;
   /** The Perfect Run is shown (hasPerfectRun: every Pro account since
    * 2026-11-12). */
   perfectRun?: boolean;
@@ -1714,6 +1720,16 @@ export function ImuSessionAnalysis({
     indexCompleted.current = true;
     void setImuSessionWholeIndex({ sessionId, full });
   }, [indexIsWhole, whole, sessionId]);
+  // The same for the ends with suspension readings, for the list's card.
+  const sidesTold = useRef(false);
+  useEffect(() => {
+    if (suspensionSidesStored || !whole || sidesTold.current) return;
+    sidesTold.current = true;
+    void setImuSessionSuspensionSides({
+      sessionId,
+      sides: suspensionSidesRead(whole),
+    });
+  }, [suspensionSidesStored, whole, sessionId]);
   // The Perfect Run of the first track it passes, for the ranking's line
   // and the track dialog's tab — read once, here.
   const perfect = usePerfectRun({

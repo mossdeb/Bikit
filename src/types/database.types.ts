@@ -638,6 +638,7 @@ export type Database = {
           track_index: Json | null;
           trim_by_track: boolean;
           engine_filter: boolean;
+          suspension_sides: string[] | null;
           track_id: string | null;
           track_by_hand: boolean;
           trim_end_ms: number | null;
@@ -668,6 +669,7 @@ export type Database = {
           track_index?: Json | null;
           trim_by_track?: boolean;
           engine_filter?: boolean;
+          suspension_sides?: string[] | null;
           track_id?: string | null;
           track_by_hand?: boolean;
           trim_end_ms?: number | null;
@@ -698,6 +700,7 @@ export type Database = {
           track_index?: Json | null;
           trim_by_track?: boolean;
           engine_filter?: boolean;
+          suspension_sides?: string[] | null;
           track_id?: string | null;
           track_by_hand?: boolean;
           trim_end_ms?: number | null;

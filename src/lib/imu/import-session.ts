@@ -16,6 +16,7 @@ import { createImuSession, setImuSessionTrim } from "@/lib/actions/imu";
 import { createImuTrack, setImuSessionTrack } from "@/lib/actions/imu-tracks";
 import { lookupPlaceName } from "@/lib/imu/place-name";
 import { storedRiderSag } from "@/lib/imu/rider-sag";
+import { suspensionSidesRead } from "@/lib/imu/suspension-sides";
 import { BKT_CONTENT_TYPE, BKT_FORMAT } from "@/lib/imu/bkt";
 import type { ImuSessionData } from "@/lib/imu/format";
 import type { ImuSessionSummary } from "@/lib/imu/derive";
@@ -278,6 +279,7 @@ export async function uploadAndRegisterImuSession(input: {
     // switch in the session's settings still turns it off. A bicycle's
     // file, or one without the record, imports exactly as before.
     engineFilter: session.vehicle === "motorcycle",
+    suspensionSides: suspensionSidesRead(session),
   });
   if (result.status === "error") return { ok: false, error: result.message };
   // The run's track, kept with it; a failure only leaves it to be chosen

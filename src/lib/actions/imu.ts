@@ -13,6 +13,8 @@ import type { ImuMountOrientation } from "@/lib/imu/format";
 import { isTrackIndex, type SnapshotTrackIndex } from "@/lib/imu/snapshot";
 import { isStoredRiderSag, type StoredRiderSag } from "@/lib/imu/rider-sag";
 import { recordingStartMs } from "@/lib/imu/bkt";
+import { storedSuspensionSides } from "@/lib/imu/suspension-sides";
+import type { SuspensionSide } from "@/lib/imu/suspension-analysis";
 import type { Json } from "@/types/database.types";
 
 export type ImuActionResult =
@@ -97,6 +99,8 @@ export interface CreateImuSessionInput {
    * was recorded on a motorbike. Never set for a bicycle's — those stay as
    * they always were. Omitted: off. */
   engineFilter?: boolean;
+  /** The ends whose linear sensors gave readings (migration 00060). */
+  suspensionSides: SuspensionSide[];
   /** When the recording began, Unix ms, from the file's header. Becomes the
    * row's created_at — the date every page shows and orders by. Omitted
    * when the file has none: then it is the import's. */
@@ -216,6 +220,7 @@ export async function createImuSession(
       trim_end_ms: trim ? Math.round(trim.endMs) : null,
       trim_by_track: trim != null && input.trimByTrack === true,
       rider_sag: riderSag as unknown as Json,
+      suspension_sides: storedSuspensionSides(input.suspensionSides),
       ...(input.engineFilter === true && { engine_filter: true }),
       ...(startedAtMs != null && {
         created_at: new Date(startedAtMs).toISOString(),
@@ -1003,6 +1008,26 @@ export async function setImuSessionWholeIndex(input: {
     })
     .eq("id", session.id)
     .eq("user_id", userId);
+  if (error) return { status: "error", message: error.message };
+  return { status: "ok" };
+}
+
+/**
+ * Which ends have suspension readings, for a row written before it was kept
+ * (migration 00060): said once, the first time its file is read.
+ */
+export async function setImuSessionSuspensionSides(input: {
+  sessionId: string;
+  sides: SuspensionSide[];
+}): Promise<ImuActionResult> {
+  const caller = await labCaller();
+  if (caller.status === "error") return caller;
+  const { error } = await caller.supabase
+    .from("imu_sessions")
+    .update({ suspension_sides: storedSuspensionSides(input.sides) })
+    .eq("id", input.sessionId)
+    .eq("user_id", caller.userId)
+    .is("suspension_sides", null);
   if (error) return { status: "error", message: error.message };
   return { status: "ok" };
 }

@@ -21,6 +21,7 @@ import { ImuSessionDeleteButton } from "@/components/imu-session-delete-button";
 import { ImuSessionGroupSection } from "@/components/imu-session-group-section";
 import { ImuSessionThumb } from "@/components/imu-session-thumb";
 import { isTrackIndex } from "@/lib/imu/snapshot";
+import { SIDE_COLOR, storedSuspensionSides } from "@/lib/imu/suspension-sides";
 import { AdminOnly } from "@/components/admin-ui";
 import { FinishFlag } from "@/components/imu-session-track";
 import {
@@ -72,7 +73,7 @@ export default async function ImuLabPage() {
       .select(
         // No counts: the card stopped printing them, and a column selected
         // for nobody is a query that grows without a reader.
-        "id, name, rider_name, bike_id, group_id, created_at, duration_ms, sample_rate_hz, sample_count, trim_start_ms, trim_end_ms, trim_by_track, track_index, engine_filter, track_id",
+        "id, name, rider_name, bike_id, group_id, created_at, duration_ms, sample_rate_hz, sample_count, trim_start_ms, trim_end_ms, trim_by_track, track_index, engine_filter, track_id, suspension_sides",
       )
       .eq("user_id", userId)
       .order("created_at", { ascending: false }),
@@ -130,6 +131,7 @@ export default async function ImuLabPage() {
 
   function SessionCard({ session }: { session: SessionRow }) {
     const outline = thumbOutline(session.track_index);
+    const sides = storedSuspensionSides(session.suspension_sides);
     const bike = session.bike_id ? bikeById.get(session.bike_id) : undefined;
     const trackName = session.track_id
       ? trackNameById.get(session.track_id)
@@ -218,16 +220,37 @@ export default async function ImuLabPage() {
               ink and bold; on the left, since the thumbnail took the card's
               right-hand side (2026-10-26), and at the card's foot, level
               with the thumbnail's (2026-10-27). */}
-          <p className="mt-auto flex items-center gap-1.5 pt-3 text-sm font-semibold text-foreground tabular-nums">
-            <StatStopwatchIcon className="size-4" />
-            {formatDurationMillis(
-              session.trim_by_track &&
-                session.trim_start_ms != null &&
-                session.trim_end_ms != null
-                ? session.trim_end_ms - session.trim_start_ms
-                : session.duration_ms,
+          <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-2 pt-3">
+            <p className="flex items-center gap-1.5 text-sm font-semibold text-foreground tabular-nums">
+              <StatStopwatchIcon className="size-4" />
+              {formatDurationMillis(
+                session.trim_by_track &&
+                  session.trim_start_ms != null &&
+                  session.trim_end_ms != null
+                  ? session.trim_end_ms - session.trim_start_ms
+                  : session.duration_ms,
+              )}
+            </p>
+            {/* The ends with suspension readings (by request, 2026-12-26), in
+              the Suspensão tab's colours. */}
+            {sides.length > 0 && (
+              <ul className="flex flex-wrap gap-1.5">
+                {sides.map((side) => (
+                  <li
+                    key={side}
+                    className="flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-[13px] font-medium"
+                  >
+                    <span
+                      aria-hidden
+                      className="size-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: SIDE_COLOR[side] }}
+                    />
+                    {t.suspension.sides[side]}
+                  </li>
+                ))}
+              </ul>
             )}
-          </p>
+          </div>
           {/* Above the covering link, so the trash can is clickable. */}
           <div className="pointer-events-auto absolute -top-2 -right-2 z-10 group-data-[selecting]/select:hidden">
             <ImuSessionDeleteButton

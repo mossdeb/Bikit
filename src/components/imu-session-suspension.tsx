@@ -93,6 +93,10 @@ import {
   suspensionBalance,
   type SuspensionBalance,
 } from "@/lib/imu/suspension-balance";
+import {
+  SIDE_COLOR,
+  SUSPENSION_SIDES as SIDES,
+} from "@/lib/imu/suspension-sides";
 import { cn } from "@/lib/utils";
 
 /**
@@ -130,12 +134,6 @@ export interface SuspensionSetup {
   /** The door to the setup's dialog. */
   open: ReactNode;
 }
-
-const SIDE_COLOR: Record<SuspensionSide, string> = {
-  fork: "#DC2626",
-  shock: "#4F46E5",
-};
-const SIDES: SuspensionSide[] = ["fork", "shock"];
 
 const pct = (n: number, locale: Locale) => `${proNumber(n, locale, 0)}%`;
 
