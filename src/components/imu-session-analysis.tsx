@@ -5815,18 +5815,35 @@ function VibrationBadge({ session }: { session: ImuSessionData }) {
   );
 }
 
+/** Doubtful time under this share, %, is hard riding more often than a
+ * fault, and is not worth a warning. */
+const REALIGN_DOUBT_PCT = 5;
+
+/** Shown when words were really put back, or when enough of the time still
+ * does not read as a sensor on a bike — each with its own words, so a file
+ * nothing was corrected in never says it was. */
 function RealignmentBadge({ session }: { session: ImuSessionData }) {
   const t = useProDict().analysis.realignment;
   const r = session.realignment;
-  if (!r || (r.rotatedMs <= 0 && r.unresolvedMs <= 0)) return null;
-  const pct = Math.round((r.rotatedMs / r.totalMs) * 100);
+  if (!r) return null;
   const lost = Math.round((r.unresolvedMs / r.totalMs) * 100);
-  const stretches = r.segments.filter((s) => s.k !== 0).length;
-  let text = t.text(pct);
-  let title = t.title(stretches, Math.round(r.windowMs / 100) / 10);
-  if (lost >= 5) {
-    text += t.lost(lost);
-    title += t.lostTitle(lost);
+  const doubtful = lost >= REALIGN_DOUBT_PCT;
+  const rotated = r.rotatedMs > 0;
+  if (!rotated && !doubtful) return null;
+  let text: string;
+  let title: string;
+  if (rotated) {
+    const pct = Math.round((r.rotatedMs / r.totalMs) * 100);
+    const stretches = r.segments.filter((s) => s.k !== 0).length;
+    text = t.text(pct < 1 ? "<1" : `${pct}`);
+    title = t.title(stretches, Math.round(r.windowMs / 100) / 10);
+    if (doubtful) {
+      text += t.lost(lost);
+      title += t.lostTitle(lost);
+    }
+  } else {
+    text = t.doubtful(lost);
+    title = t.doubtfulTitle(lost);
   }
   return (
     <span className="text-xs text-destructive tabular-nums" title={title}>

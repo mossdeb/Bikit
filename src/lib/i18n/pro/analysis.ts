@@ -497,12 +497,16 @@ const en = {
 
   /** The warning badge for a file whose frames arrived rotated. */
   realignment: {
-    text: (pct: number): string => `IMU realigned · ${pct}% of the time`,
+    text: (pct: string): string => `IMU realigned · ${pct}% of the time`,
     lost: (pct: number): string => ` · ${pct}% unrecoverable`,
     title: (stretches: number, windowS: number): string =>
       `The logger recorded ${stretches} stretch${stretches === 1 ? "" : "es"} with the six words of every sample rotated — gyroscope in the accelerometer channels and vice versa. The app put them back by the physics (1 g on the accelerometer, almost nothing on the gyroscope, in windows of ${windowS} s). Under hard riding the correction is approximate.`,
     lostTitle: (pct: number): string =>
       ` ⚠ For ${pct}% of the time the rotation changes faster than a window can follow and the correction did not take: those stretches are not to be trusted, nor the peaks that come out of them.`,
+    /** Nothing was put back, but too much of the time looks wrong. */
+    doubtful: (pct: number): string => `Doubtful IMU · ${pct}% of the time`,
+    doubtfulTitle: (pct: number): string =>
+      `For ${pct}% of the time the accelerometer and the gyroscope do not read as a sensor on a bike should. The app corrected nothing: those stretches are not to be trusted, nor the peaks that come out of them.`,
   },
 
   /** The frame badge: whose axes the reading is in. */
@@ -1003,6 +1007,9 @@ const pt: typeof en = {
       `O logger gravou ${stretches} troço${stretches === 1 ? "" : "s"} com as seis palavras de cada amostra rodadas — giroscópio nos canais do acelerómetro e vice-versa. A app pô-las no sítio pela física (1 g no acelerómetro, quase nada no giroscópio, em janelas de ${windowS} s). Em andamento forte a correção é aproximada.`,
     lostTitle: (pct) =>
       ` ⚠ Em ${pct}% do tempo a rotação muda mais depressa do que uma janela consegue seguir e a correção não pegou: esses troços não são de confiança, nem os máximos que saem deles.`,
+    doubtful: (pct) => `IMU duvidoso · ${pct}% do tempo`,
+    doubtfulTitle: (pct) =>
+      `Em ${pct}% do tempo o acelerómetro e o giroscópio não dão leituras normais para um sensor numa bicicleta. A app não corrigiu nada: esses troços não são de confiança, nem os máximos que saem deles.`,
   },
 
   mounting: {
