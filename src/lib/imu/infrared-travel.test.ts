@@ -100,7 +100,10 @@ describe("infraredTravel", () => {
   it("drops readings outside the table, and gives up when they are many", () => {
     const { trace, channels } = ride([3000, 8000, 13_000]);
     trace.raw.fill(2800, 0, 1000);
-    expect(infraredTravel(trace, channels)!.tMs[0]).toBeGreaterThan(1900);
+    const t = infraredTravel(trace, channels)!;
+    expect(t.tMs[0]).toBeGreaterThan(1900);
+    expect(t.beyond).toHaveLength(1);
+    expect(t.beyond[0].fromMs).toBe(0);
     trace.raw.fill(2800, 0, 3000);
     expect(infraredTravel(trace, channels)).toBeNull();
   });
@@ -126,6 +129,19 @@ describe("the analysis of an infrared shock", () => {
     expect(r.analysis.zero.state).toBe("estimated");
     expect(r.analysis.zero.infrared!.flights).toBe(3);
     expect(Math.abs(r.analysis.medianMm - 20)).toBeLessThan(1);
+  });
+
+  it("says when the shock went deeper than the sensor measures", () => {
+    const at = (travelMm: number, fill?: number) => {
+      const r = read(travelMm, fill);
+      if (r.status !== "ok") throw new Error(r.reason);
+      return r.analysis;
+    };
+    // 40 mm is as close as the table goes; 2800 is closer still.
+    expect(at(65, 2800).beyond).toHaveLength(1);
+    expect(at(65).beyond).toBeUndefined();
+    // Too far is out of the table as well, and not deep.
+    expect(at(65, 1400).beyond).toBeUndefined();
   });
 
   it("does not trust a travel deeper than the shock has", () => {

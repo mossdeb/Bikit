@@ -40,6 +40,8 @@ const AIR_MIN_FLIGHTS = 3;
 const FLIGHT_SHARE = 0.8;
 /** Without them: the distance only this share of the readings passes. */
 const FAR_SHARE = 0.99;
+/** Closer than the table goes, twice within this, is one moment, ms. */
+const BEYOND_JOIN_MS = 100;
 /** More readings than this outside the table and there is no travel. */
 const MAX_OUTSIDE = 0.2;
 
@@ -52,6 +54,9 @@ export interface InfraredTravel {
   zeroMm: number;
   /** The flights it was read from; 0 when there were too few. */
   flights: number;
+  /** When the target came closer than the table measures (2026-12-26): the
+   * suspension was past the deepest travel it can show. */
+  beyond: { fromMs: number; toMs: number }[];
 }
 
 /** When the bike was in the air: [from, to] in ms. */
@@ -132,13 +137,20 @@ export function infraredTravel(
 ): InfraredTravel | null {
   const n = trace.raw.length;
   const table = sharpTableFor(startedAtMs);
-  const distance = Float64Array.from(
-    sharpMedianRaw(trace, SHARP_MEDIAN_DEFAULT),
-    (raw) => sharpRawToMm(raw, table),
-  );
+  const median = sharpMedianRaw(trace, SHARP_MEDIAN_DEFAULT);
+  const distance = Float64Array.from(median, (raw) => sharpRawToMm(raw, table));
   const inside: number[] = [];
   for (let i = 0; i < n; i++) if (Number.isFinite(distance[i])) inside.push(i);
   if (inside.length === 0 || inside.length < n * (1 - MAX_OUTSIDE)) return null;
+  const beyond: InfraredTravel["beyond"] = [];
+  for (let i = 0; i < n; i++) {
+    // The reading grows as the target comes closer.
+    if (!(median[i] > table[0].raw)) continue;
+    const ms = trace.tMs[i];
+    const last = beyond[beyond.length - 1];
+    if (last && ms - last.toMs < BEYOND_JOIN_MS) last.toMs = ms;
+    else beyond.push({ fromMs: ms, toMs: ms });
+  }
   const tMs = Float64Array.from(inside, (i) => trace.tMs[i]);
   const mm = calm(
     tMs,
@@ -148,5 +160,5 @@ export function infraredTravel(
   const air = openInFlight(tMs, mm, channels);
   const zeroMm = air?.open ?? at(Float64Array.from(mm).sort(), FAR_SHARE);
   for (let i = 0; i < mm.length; i++) mm[i] = Math.max(0, zeroMm - mm[i]);
-  return { tMs, mm, zeroMm, flights: air?.flights ?? 0 };
+  return { tMs, mm, zeroMm, flights: air?.flights ?? 0, beyond };
 }

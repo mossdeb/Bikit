@@ -41,6 +41,10 @@ export const SEQUENCE_MIN_PEAKS = 3;
 const PAIR_GAP_MS = 1500;
 /** From here up the hits are "fast", per second. */
 export const FAST_HITS_PER_S = 5;
+/** A compression of this share of the travel or more is a large hit, %. */
+export const LARGE_HIT_PCT = 25;
+/** Fewer hits of a size than this do not make a return time. */
+const MIN_RETURNS = 10;
 /** Slower than this counts as standing still, m/s. */
 const MOVING_MPS = 1.5;
 export const IMPACT_G = 2;
@@ -90,6 +94,10 @@ export interface SuspensionAnalysis {
   maxMm: number;
   /** Deepest point as a share of the travel, %; null without the travel. */
   usedPct: number | null;
+  /** The moments an infrared sensor lost it, deeper than it measures:
+   * `maxMm` and `usedPct` are then the least it used, and the touches of
+   * the bottom are not to be counted. Absent when there were none. */
+  beyond?: { fromMs: number; toMs: number }[];
   medianMm: number;
   peakCompression: { mps: number; atMs: number };
   peakRebound: { mps: number; atMs: number };
@@ -125,6 +133,11 @@ export interface SuspensionAnalysis {
     fastPct: number | null;
     fast: number;
   };
+  /** How long it takes to give back half of a hit, the middle one of each
+   * size, ms (2026-12-26). A time and not a share given back by the next
+   * hit: with less time between hits that share drops by itself. Null with
+   * too few hits, or when most were cut short by the next. */
+  returns: Record<"small" | "large", { n: number; ms: number | null }>;
   /** Every time it reached the bottom of its travel, and how fast it was
    * going in; null without the travel. */
   bottoms: { atMs: number; mps: number }[] | null;
@@ -335,11 +348,25 @@ export function analyseSuspension(input: {
     const invalid =
       travelMm != null &&
       ir.mm.reduce((a, b) => Math.max(a, b), 0) > travelMm + ZERO_INVALID_MM;
-    return analysePosition(input, ir.tMs, ir.mm, {
-      state: invalid ? "invalid" : "estimated",
-      correctionMm: 0,
-      infrared: { distanceMm: ir.zeroMm, flights: ir.flights },
-    });
+    const result = analysePosition(
+      input,
+      ir.tMs,
+      ir.mm,
+      {
+        state: invalid ? "invalid" : "estimated",
+        correctionMm: 0,
+        infrared: { distanceMm: ir.zeroMm, flights: ir.flights },
+      },
+      ir.beyond,
+    );
+    // Seen at the bottom, there was nothing left to miss.
+    if (
+      result.status === "ok" &&
+      ir.beyond.length > 0 &&
+      (result.analysis.usedPct ?? 0) < BOTTOM_PCT
+    )
+      result.analysis.beyond = ir.beyond;
+    return result;
   }
   const sensor = trace.sensor?.strokeMm ? trace.sensor : input.assumed;
   const counts = sensor ? sensor.rawMax - sensor.rawMin : 0;
@@ -377,6 +404,8 @@ function analysePosition(
   tMs: Float64Array,
   mm: Float64Array,
   zero: SuspensionAnalysis["zero"],
+  /** When the sensor lost it: those hits have no peak to time from. */
+  lost: { fromMs: number; toMs: number }[] = [],
 ): SuspensionAnalysisResult {
   const { side, travelMm, channels, gps } = input;
   const limit = LIMITS[side];
@@ -546,6 +575,29 @@ function analysePosition(
         packing: runs.filter((r) => climbOf(r) != null).length,
       }
     : null;
+
+  // ---- How long half of each hit takes to come back ----
+  const large = ((travelMm ?? maxMm) * LARGE_HIT_PCT) / 100;
+  const timed: Record<"small" | "large", number[]> = { small: [], large: [] };
+  for (const { i, before, after } of peaks) {
+    if (!before || !after) continue;
+    const [from, to] = [grid[before.i], grid[after.i]];
+    if (lost.some((l) => l.toMs >= from && l.fromMs <= to)) continue;
+    const size = x[i] - x[before.i];
+    let k = i;
+    while (k < after.i && x[k] > x[i] - size / 2) k++;
+    // The next hit came first: longer than any that made it.
+    const ms = x[k] <= x[i] - size / 2 ? (k - i) * GRID_MS : Infinity;
+    timed[size >= large ? "large" : "small"].push(ms);
+  }
+  const returnOf = (list: number[]) => {
+    const ms = list.length >= MIN_RETURNS ? quantile(list, 0.5) : Infinity;
+    return { n: list.length, ms: Number.isFinite(ms) ? ms : null };
+  };
+  const returns = {
+    small: returnOf(timed.small),
+    large: returnOf(timed.large),
+  };
 
   // ---- The run of hits the chart shows: 1.2 s at most ----
   let shown: ShownSequence | null = null;
@@ -794,6 +846,7 @@ function analysePosition(
         fastPct: fast.length ? median(fast.map((p) => p.pct)) : null,
         fast: fast.length,
       },
+      returns,
       bottoms,
       bounces,
       dives,

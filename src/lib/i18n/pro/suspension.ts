@@ -21,7 +21,8 @@ export type SuspensionDocLimits = Record<
   | "stillMm"
   | "chatterG"
   | "stillSeconds"
-  | "fastHits"
+  | "largeHitPct"
+  | "packedRuns"
   | "minBrakings"
   | "deepDivePct"
   | "zeroValidMm"
@@ -115,6 +116,24 @@ const en = {
         invalid: `The ${s}'s zero is not reliable: calibrate it and ride again.`,
       })[state],
   },
+  /** An infrared sensor that lost the suspension past its table. */
+  beyond: {
+    orMore: "or more",
+    title: (n: number): string =>
+      `The sensor went out of range ${n === 1 ? "once" : `${n} times`}.`,
+    text: (s: SuspensionSide, mm: string): string =>
+      `It does not measure past ${mm} mm here: the ${s} may have bottomed out.`,
+    show: "See the moments",
+    hide: "Hide the moments",
+    open: (time: string): string => `Open RAW at ${time}`,
+    touches: "touches of the bottom, not measured",
+    support:
+      "The sensor went out of range, so there is no telling whether it bottomed out.",
+    unread: "not measured",
+    zones: "The sensor does not reach the end of the travel",
+    seen: (used: string): string =>
+      `It used ${used} of the travel; the sensor could not see the rest.`,
+  },
   kpi: {
     used: "Travel used",
     usedOf: (mm: string, travel: string) => `${mm} of ${travel} mm`,
@@ -171,8 +190,8 @@ const en = {
       `From ${l.stillSeconds} seconds the app suggests opening the low-speed compression (LSC).`,
     ],
     recovery: (s: SuspensionSide, l: SuspensionDocLimits) => [
-      `How much of each compression the ${s} gives back before the next hit, when the hits are spaced and when there are more than ${l.fastHits} per second. Recovering much less on the fast ones points to a slow rebound.`,
-      `Packing: over several hits in a row it does not extend in time and stays more and more compressed, with less travel left for the next one.`,
+      `How long the ${s} takes to give back half of each hit. The large ones compress it by ${l.largeHitPct}% of the travel or more. The ground counts too: compare the times with other runs of the same track.`,
+      `Packing: over several hits in a row it does not extend in time and stays more and more compressed, with less travel left for the next one. In ${l.packedRuns} sequences or more, and a third of them, the app suggests a faster rebound: the high-speed one (HSR) when the large hits take much longer than the small ones, the low-speed one (LSR) otherwise.`,
       `Bounce: it comes back past its position and compresses again with no new hit. It points to a rebound that is too fast.`,
     ],
     braking: (l: SuspensionDocLimits) => [
@@ -308,29 +327,24 @@ const en = {
       `When there was vibration, the ${s} moved with it.`,
     vibrationsNone: "There was hardly any strong vibration in this session.",
     recovery: "Recovery between impacts",
-    slow: "Spaced impacts",
-    fast: "Fast impacts, over 5 per second",
+    halfBack: "Time to give back half of the compression",
+    hits: { small: "Small hits", large: "Large hits" },
     /** Short (by request, 2026-12-25): the rows above it already give the
      * figures, the packing's too. */
-    recoveryDrops: (n: number) =>
-      `It recovers less on the fast hits (${n} ${n === 1 ? "case" : "cases"}).`,
-    recoveryFine: (n: number) =>
-      `It recovers much the same at both rhythms (${n} fast ${n === 1 ? "case" : "cases"}).`,
+    recoveryLate:
+      "It often does not come back in time for the next hit: the rebound may be slow.",
+    recoveryLateLarge:
+      "It often does not come back in time for the next hit, and the large ones take the longest.",
+    recoveryFine: "No sign of a rebound that is too slow or too fast.",
     bounces: "Bounce after the hit",
     bouncesOf: (n: number, of: number) => `${n} of ${of}`,
     recoveryBounces: "It bounces after the hit: the rebound may be too fast.",
-    recoveryFew: "Too few hits in a row to compare.",
+    recoveryFew: "Too few hits to measure.",
     first: "Try first",
     then: "Then, if it continues",
     nothing: "No change suggested",
     nothingInvalid: "No suggestion: the calibration is invalid",
     nothingSetup: "Fill in the Bike setup to see a suggestion",
-    harshness: (s: SuspensionSide, strength: Strength) =>
-      ({
-        weak: `no clear relation to the ${s}'s compression speed.`,
-        medium: `a medium relation to the ${s}'s compression speed.`,
-        strong: `a strong relation to the ${s}'s compression speed.`,
-      })[strength],
   },
   knobs: {
     pressurePsi: "Pressure",
@@ -469,8 +483,8 @@ const en = {
       y: "Recovery (%)",
       slow: "Spaced",
       fast: "Fast",
-      note: (slow: string, fast: string, n: number) =>
-        `It recovers ${slow} between spaced hits and ${fast} over 5 per second. ${n} fast ${n === 1 ? "case" : "cases"}.`,
+      note: (slow: string, fast: string) =>
+        `It recovers ${slow} between spaced hits and ${fast} over 5 per second. With less time between hits, recovering less is normal.`,
       few: "Too few cases to compare the two rhythms.",
     },
     foot: (controlled: boolean) =>
@@ -641,6 +655,22 @@ const pt: typeof en = {
       }[state];
     },
   },
+  beyond: {
+    orMore: "ou mais",
+    title: (n) =>
+      `O sensor saiu do alcance ${n === 1 ? "uma vez" : `${n} vezes`}.`,
+    text: (s, mm) =>
+      `Aqui não mede além dos ${mm} mm: o ${s === "fork" ? "garfo" : "amortecedor"} pode ter chegado ao fundo.`,
+    show: "Ver os momentos",
+    hide: "Esconder os momentos",
+    open: (time) => `Abrir o RAW aos ${time}`,
+    touches: "toques no fundo, por medir",
+    support:
+      "O sensor saiu do alcance, por isso não dá para saber se chegou ao fundo.",
+    unread: "por medir",
+    zones: "O sensor não alcança o fim do curso",
+    seen: (used) => `Usou ${used} do curso; o resto o sensor não viu.`,
+  },
   kpi: {
     used: "Curso utilizado",
     usedOf: (mm, travel) => `${mm} de ${travel} mm`,
@@ -693,8 +723,8 @@ const pt: typeof en = {
       `A partir de ${l.stillSeconds} segundos, a app sugere abrir a compressão de baixa velocidade (LSC).`,
     ],
     recovery: (s, l) => [
-      `Quanto o ${s === "fork" ? "garfo" : "amortecedor"} recupera de cada compressão antes da pancada seguinte, com impactos espaçados e com mais de ${l.fastHits} por segundo. Se recupera muito menos nos rápidos, o rebound pode estar lento.`,
-      "Packing: em várias pancadas seguidas não chega a estender a tempo e vai ficando mais comprimido, com menos curso para a próxima.",
+      `Quanto tempo o ${s === "fork" ? "garfo" : "amortecedor"} demora a recuperar metade de cada pancada. As grandes são as que o comprimem ${l.largeHitPct}% do curso ou mais. O terreno também conta: compara os tempos com outras voltas à mesma pista.`,
+      `Packing: em várias pancadas seguidas não chega a estender a tempo e vai ficando mais comprimido, com menos curso para a próxima. A partir de ${l.packedRuns} sequências, e de um terço delas, a app sugere um rebound mais rápido: o de alta velocidade (HSR) quando as pancadas grandes demoram muito mais do que as pequenas, o de baixa (LSR) nos outros casos.`,
       "Ressalto: volta além da sua posição e torna a comprimir sem nova pancada. Aponta para um rebound demasiado rápido.",
     ],
     braking: (l) => [
@@ -828,30 +858,23 @@ const pt: typeof en = {
       `Quando houve vibração, o ${s === "fork" ? "garfo" : "amortecedor"} acompanhou-a.`,
     vibrationsNone: "Quase não houve vibração alta nesta sessão.",
     recovery: "Recuperação entre impactos",
-    slow: "Impactos espaçados",
-    fast: "Impactos rápidos, mais de 5 por segundo",
-    recoveryDrops: (n) =>
-      `Recupera menos nas pancadas rápidas (${n} ${n === 1 ? "caso" : "casos"}).`,
-    recoveryFine: (n) =>
-      `Recupera de forma parecida nos dois ritmos (${n} ${n === 1 ? "caso rápido" : "casos rápidos"}).`,
+    halfBack: "Tempo até recuperar metade da compressão",
+    hits: { small: "Pancadas pequenas", large: "Pancadas grandes" },
+    recoveryLate:
+      "Muitas vezes não volta a tempo da pancada seguinte: o rebound pode estar lento.",
+    recoveryLateLarge:
+      "Muitas vezes não volta a tempo da pancada seguinte, e demora mais nas grandes.",
+    recoveryFine: "Não há sinais de rebound lento nem rápido demais.",
     bounces: "Ressalto após a pancada",
     bouncesOf: (n, of) => `${n} de ${of}`,
     recoveryBounces:
       "Ressalta depois da pancada: o rebound pode estar demasiado rápido.",
-    recoveryFew: "Há poucas pancadas seguidas para comparar.",
+    recoveryFew: "Há poucas pancadas para medir.",
     first: "Experimenta primeiro",
     then: "Depois, se continuar",
     nothing: "Sem alteração sugerida",
     nothingInvalid: "Sem sugestão: a calibração é inválida",
     nothingSetup: "Preenche o Bike setup para veres uma sugestão",
-    harshness: (s, strength) => {
-      const of = `a velocidade de compressão do ${s === "fork" ? "garfo" : "amortecedor"}.`;
-      return {
-        weak: `sem relação clara com ${of}`,
-        medium: `relação média com ${of}`,
-        strong: `relação forte com ${of}`,
-      }[strength];
-    },
   },
   knobs: {
     pressurePsi: "Pressão",
@@ -996,8 +1019,8 @@ const pt: typeof en = {
       y: "Recuperação (%)",
       slow: "Espaçadas",
       fast: "Rápidas",
-      note: (slow, fast, n) =>
-        `Recupera ${slow} entre pancadas espaçadas e ${fast} acima de 5 por segundo. ${n === 1 ? "Só 1 caso rápido" : `${n} casos rápidos`}.`,
+      note: (slow, fast) =>
+        `Recupera ${slow} entre pancadas espaçadas e ${fast} acima de 5 por segundo. Com menos tempo entre pancadas, é normal recuperar menos.`,
       few: "Há poucos casos para comparar os dois ritmos.",
     },
     foot: (controlled) =>

@@ -208,6 +208,26 @@ describe("analyseSuspension", () => {
     );
   });
 
+  it("times half of the return, apart for small and large hits", () => {
+    // A small and a large hit, 0.7 s apart: up in 100 ms, back in 200 and
+    // in 400, so half of each is back 100 and 200 ms after its peak.
+    const hit = (t: number, size: number, back: number) =>
+      t < 0 || t > 100 + back
+        ? 0
+        : size * (t < 100 ? t / 100 : 1 - (t - 100) / back);
+    const { returns } = ok(
+      traceOf(
+        (t) => 20 + hit(t % 1400, 25, 200) + hit((t % 1400) - 700, 80, 400),
+      ),
+    );
+    expect(returns.small.n).toBeGreaterThan(10);
+    expect(returns.large.n).toBeGreaterThan(10);
+    if (returns.small.ms == null || returns.large.ms == null)
+      throw new Error("too few hits");
+    expect(Math.abs(returns.small.ms - 100)).toBeLessThan(8);
+    expect(Math.abs(returns.large.ms - 200)).toBeLessThan(8);
+  });
+
   it("tells a bounce from a hit that follows and from a clean return", () => {
     // In 50 mm, out to 18 mm under where it settles, and in again.
     const bouncing = (t: number) =>
@@ -316,6 +336,10 @@ describe("suspension advice", () => {
     reboundHigh: 5,
   };
   const base = ok(traceOf((t) => 30 + 30 * Math.sin(t / 300)));
+  const packed = (packing: number, count: number) =>
+    ({ count, recoveries: 3 * count, packing }) as NonNullable<
+      SuspensionAnalysis["sequences"]
+    >;
   const like = (over: Partial<SuspensionAnalysis>): SuspensionAnalysis => ({
     ...base,
     ...over,
@@ -328,7 +352,7 @@ describe("suspension advice", () => {
       still: 25,
     },
     chatter: { ...base.chatter, still: 5 },
-    rhythm: { ...base.rhythm, slowPct: 77, fastPct: 49, fast: 14 },
+    sequences: packed(14, 27),
   });
 
   it("puts the pressure first and the clicks after", () => {
@@ -393,27 +417,43 @@ describe("suspension advice", () => {
     expect(lacksSupport(low, { ...damper, sagMm: undefined })).toBeNull();
   });
 
-  it("closes the rebound for bounces, but not over packing or a slow one", () => {
-    const quick = {
-      bounces: { count: 6, of: 15 },
-      sequences: null,
-      rhythm: { ...base.rhythm, slowPct: 80, fastPct: 78, fast: 10 },
-    };
+  it("closes the rebound for bounces, but not over packing", () => {
+    const quick = { bounces: { count: 6, of: 15 }, sequences: null };
     expect(behaviourAdvice(like(quick), damper).recovery?.to).toBe(9);
     for (const bounces of [
       { count: 4, of: 8 },
       { count: 6, of: 39 },
     ])
       expect(bouncesBack(like({ ...quick, bounces }))).toBe(false);
-    const slow = like({ ...quick, rhythm: r0213.rhythm });
-    expect(behaviourAdvice(slow, damper).recovery?.to).toBe(11);
-    const packing = like({
-      ...quick,
-      sequences: { count: 3, recoveries: 9, packing: 2 } as NonNullable<
-        SuspensionAnalysis["sequences"]
-      >,
-    });
+    // Two runs that packed neither make a pattern nor leave room to close.
+    const packing = like({ ...quick, sequences: packed(2, 3) });
     expect(behaviourAdvice(packing, damper).recovery).toBeNull();
+  });
+
+  it("opens the rebound for packing, not for hits that come fast", () => {
+    const calm = { bounces: { count: 0, of: 10 } };
+    const fast = like({
+      ...calm,
+      sequences: packed(0, 6),
+      rhythm: { ...base.rhythm, slowPct: 77, fastPct: 49, fast: 14 },
+    });
+    expect(behaviourAdvice(fast, damper).recovery).toBeNull();
+    expect(
+      behaviourAdvice(like({ ...calm, sequences: packed(3, 13) }), damper)
+        .recovery,
+    ).toBeNull();
+    const knob = (small: number | null, large: number | null) =>
+      behaviourAdvice(
+        like({
+          ...calm,
+          sequences: packed(14, 27),
+          returns: { small: { n: 90, ms: small }, large: { n: 90, ms: large } },
+        }),
+        damper,
+      ).recovery;
+    expect(knob(36, 72)).toEqual({ knob: "reboundLow", from: 10, to: 11 });
+    expect(knob(36, 120)).toEqual({ knob: "reboundHigh", from: 5, to: 6 });
+    expect(knob(36, null)?.knob).toBe("reboundLow");
   });
 
   it("closes the low-speed compression only for three deep dives", () => {
@@ -495,5 +535,20 @@ describe("suspension advice", () => {
     expect(saved.fork?.sagMm).toBeUndefined();
     expect(saved.rider?.weightKg).toBe(80);
     expect(damper.sagMm).toBe(31.7);
+  });
+});
+
+describe("a sensor that lost the end of the travel", () => {
+  it("is no reason to let air out", () => {
+    const damper = { pressurePsi: 95, travelMm: 180, sagMm: 31.7 };
+    const seen = {
+      ...ok(traceOf((t) => 30 + 30 * Math.sin(t / 300))),
+      usedPct: 63,
+    };
+    expect(setupPlans(seen, damper).comfortable?.first.to).toBe(90);
+    expect(
+      setupPlans({ ...seen, beyond: [{ fromMs: 0, toMs: 50 }] }, damper)
+        .comfortable,
+    ).toBeNull();
   });
 });

@@ -19,7 +19,6 @@ import {
   ChevronDown,
   ChevronRight,
   Gauge,
-  Info,
   Ruler,
   TriangleAlert,
   Waves,
@@ -73,7 +72,8 @@ import {
   MANY_BOTTOMS,
   MIN_BRAKINGS,
   NEAR_FULL_TRAVEL_PCT,
-  recoversLessWhenFast,
+  largeReturnSlow,
+  returnsLate,
   rideHeight,
   sagAfter,
   setupPlans,
@@ -154,6 +154,12 @@ function clock(ms: number, locale: Locale): string {
   const two = (n: number) => String(n).padStart(2, "0");
   return `${two(Math.floor(tenths / 600))}:${two(Math.floor(tenths / 10) % 60)}${locale === "pt" ? "," : "."}${tenths % 10}`;
 }
+
+/** "88%", or "88% ou mais" when the sensor lost it past there. */
+const usedText = (a: SuspensionAnalysis, t: Dict, locale: Locale) =>
+  [pct(a.usedPct ?? 0, locale), a.beyond && t.beyond.orMore]
+    .filter(Boolean)
+    .join(" ");
 
 /** A box's width in px, so a chart is drawn at its real size and its words
  * keep theirs. */
@@ -419,14 +425,90 @@ function Bar({
   );
 }
 
+/** The moments the sensor lost it (by request, 2026-12-26): each opens the
+ * RAW tab there. */
+function Beyond({
+  a,
+  onOpen,
+  t,
+  locale,
+}: {
+  a: SuspensionAnalysis;
+  onOpen: (ms: number) => void;
+  t: Dict;
+  locale: Locale;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const w = t.beyond;
+  if (!a.beyond) return null;
+  return (
+    <section
+      className={cn(
+        "mt-3 rounded-lg bg-card px-4 py-3.5 @min-[900px]:mt-6 sm:px-6 sm:py-4",
+        DARK_CARD_HAIRLINE,
+      )}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+        <div className="flex min-w-0 flex-1 basis-72 items-start gap-3">
+          <TriangleAlert
+            aria-hidden
+            className="mt-0.5 size-5 shrink-0 text-[#b45309] dark:text-warning"
+          />
+          <p className="text-[15px]">
+            <span className="font-semibold">{w.title(a.beyond.length)}</span>{" "}
+            <span className="text-muted-foreground">
+              {w.text(a.side, proNumber(a.maxMm, locale, 0))}
+            </span>
+          </p>
+        </div>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen(!open)}
+          className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md py-1 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+        >
+          {open ? w.hide : w.show}
+          <ChevronDown
+            aria-hidden
+            className={cn(
+              "size-4 transition-transform motion-reduce:transition-none",
+              open && "rotate-180",
+            )}
+          />
+        </button>
+      </div>
+      <Collapsible show={open}>
+        <ul id={id} className="flex flex-wrap gap-2 px-0.5 pt-3 pb-0.5">
+          {a.beyond.map(({ fromMs }) => (
+            <li key={fromMs}>
+              <button
+                type="button"
+                aria-label={w.open(clock(fromMs, locale))}
+                onClick={() => onOpen(fromMs)}
+                className="cursor-pointer rounded-full bg-muted px-3 py-1.5 text-sm font-medium tabular-nums transition-colors hover:bg-foreground hover:text-background"
+              >
+                {clock(fromMs, locale)}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </Collapsible>
+    </section>
+  );
+}
+
 function Kpis({
   a,
   damper,
+  onOpen,
   t,
   locale,
 }: {
   a: SuspensionAnalysis;
   damper: ImuDamperSetup | undefined;
+  onOpen: (ms: number) => void;
   t: Dict;
   locale: Locale;
 }) {
@@ -443,7 +525,11 @@ function Kpis({
         <Kpi
           label={k.used}
           value={a.usedPct != null ? pct(a.usedPct, locale) : mm(a.maxMm)}
-          unit={a.usedPct != null ? undefined : "mm"}
+          unit={
+            [a.usedPct == null && "mm", a.beyond && t.beyond.orMore]
+              .filter(Boolean)
+              .join(" ") || undefined
+          }
           bar={a.usedPct ?? undefined}
           note={
             a.travelMm != null
@@ -523,6 +609,7 @@ function Kpis({
             .join(" · ")}
         />
       </div>
+      <Beyond a={a} onOpen={onOpen} t={t} locale={locale} />
     </div>
   );
 }
@@ -662,8 +749,14 @@ function Behaviour({
   const impacts = a.impacts.points.length;
   const still = barelyMoves(a);
   const share = impacts > 0 ? a.impacts.still / impacts : 0;
-  const drops = recoversLessWhenFast(a);
-  const { slowPct, fastPct, fast } = a.rhythm;
+  const late = returnsLate(a);
+  const slowLarge = largeReturnSlow(a);
+  // A tenth of a second fills the bar, unless one takes longer.
+  const slowest = Math.max(
+    100,
+    a.returns.small.ms ?? 0,
+    a.returns.large.ms ?? 0,
+  );
   const runs = a.sequences;
   // "2 de 3" alone, so the row holds one line (by request, 2026-12-25);
   // the Pancadas seguidas card says of what.
@@ -728,24 +821,27 @@ function Behaviour({
               ? b.supportBottoms(a.side, hardest)
               : lacking === "low"
                 ? b.supportLow(a.side)
-                : bottoms > 0
-                  ? b.supportFew(hardest)
-                  : near
-                    ? b.supportNear
-                    : ride.sagPct == null
-                      ? b.supportNoSag
-                      : b.supportFine(a.side)
+                : a.beyond
+                  ? t.beyond.support
+                  : bottoms > 0
+                    ? b.supportFew(hardest)
+                    : near
+                      ? b.supportNear
+                      : ride.sagPct == null
+                        ? b.supportNoSag
+                        : b.supportFine(a.side)
         }
         advice={box("support", lacking != null)}
       >
         <BigCount
-          value={a.bottoms ? proNumber(bottoms, locale) : "–"}
-          unit={b.touches(bottoms)}
+          // Touches it could not see are not zero touches.
+          value={a.bottoms && !a.beyond ? proNumber(bottoms, locale) : "–"}
+          unit={a.beyond ? t.beyond.touches : b.touches(bottoms)}
         />
         <p className="mt-1 mb-1 flex justify-between gap-3 text-sm font-medium">
           <span>{b.used}</span>
           <span className="font-semibold tabular-nums">
-            {a.usedPct != null ? pct(a.usedPct, locale) : "–"}
+            {a.usedPct != null ? usedText(a, t, locale) : "–"}
           </span>
         </p>
         <Bar share={a.usedPct ?? 0} attention={bottoms >= MANY_BOTTOMS} />
@@ -810,32 +906,36 @@ function Behaviour({
         Icon={BEHAVIOUR_ICONS.recovery}
         title={b.recovery}
         note={
-          drops
-            ? b.recoveryDrops(fast)
+          late
+            ? slowLarge
+              ? b.recoveryLateLarge
+              : b.recoveryLate
             : bounce
               ? b.recoveryBounces
-              : slowPct == null || fastPct == null
+              : a.returns.small.ms == null && a.returns.large.ms == null
                 ? b.recoveryFew
-                : b.recoveryFine(fast)
+                : b.recoveryFine
         }
-        advice={box("recovery", drops || bounce)}
+        advice={box("recovery", late || bounce)}
       >
-        {(
-          [
-            [b.slow, slowPct, false],
-            [b.fast, fastPct, drops],
-          ] as const
-        ).map(([label, value, attention]) => (
-          <div key={label} className="mb-3">
-            <p className="mb-1 flex justify-between gap-3 text-sm font-medium">
-              <span>{label}</span>
-              <span className="font-semibold tabular-nums">
-                {value != null ? pct(value, locale) : "–"}
-              </span>
-            </p>
-            <Bar share={value ?? 0} attention={attention} />
-          </div>
-        ))}
+        <p className="mb-2 text-sm text-muted-foreground">{b.halfBack}</p>
+        {(["small", "large"] as const).map((size) => {
+          const { ms } = a.returns[size];
+          return (
+            <div key={size} className="mb-3">
+              <p className="mb-1 flex justify-between gap-3 text-sm font-medium">
+                <span>{b.hits[size]}</span>
+                <span className="font-semibold tabular-nums">
+                  {ms != null ? `${proNumber(ms, locale, 0)} ms` : "–"}
+                </span>
+              </p>
+              <Bar
+                share={((ms ?? 0) * 100) / slowest}
+                attention={size === "large" && late && slowLarge}
+              />
+            </div>
+          );
+        })}
         {packing && (
           <p className="flex flex-wrap justify-between gap-x-3 border-t border-border pt-2.5 text-sm font-medium">
             <span>{t.sequence.packing}</span>
@@ -929,17 +1029,6 @@ function Behaviour({
           </div>
         ))}
       </CardRow>
-      {a.harshness.r != null && (
-        <p className="mt-2 flex gap-2.5 rounded-[12px] bg-muted px-3.5 py-3 text-sm text-muted-foreground">
-          <Info aria-hidden className="mt-px size-[18px] shrink-0" />
-          <span>
-            <strong className="font-semibold text-foreground">
-              Harshness:
-            </strong>{" "}
-            {b.harshness(a.side, strengthOf(a.harshness.r))}
-          </span>
-        </p>
-      )}
     </section>
   );
 }
@@ -1215,7 +1304,7 @@ function Zones({
                 textAnchor="middle"
                 className="fill-muted-foreground text-sm font-medium"
               >
-                {z.left(mm(unused))}
+                {a.beyond ? t.beyond.unread : z.left(mm(unused))}
               </text>
             )}
             {xTicks.map((v, i) => (
@@ -1251,7 +1340,7 @@ function Zones({
       </div>
       {a.usedPct != null && (
         <p className="mt-3 text-sm font-semibold">
-          {near ? z.nearBottom : z.notBottomed}
+          {near ? z.nearBottom : a.beyond ? t.beyond.zones : z.notBottomed}
         </p>
       )}
     </section>
@@ -2084,7 +2173,6 @@ function Frame({
             ? f.recovery.note(
                 pct(rhythm.slowPct, locale),
                 pct(rhythm.fastPct, locale),
-                rhythm.fast,
               )
             : f.recovery.few
         }
@@ -2237,7 +2325,11 @@ function PlanCard({
     t.value(knob, proNumber(n, locale));
   const pressure = first.knob === "pressurePsi";
   const sag = sagAfter(damper, first);
-  const used = a.usedPct != null ? pct(a.usedPct, locale) : null;
+  // Not "only 88 %" of a travel the sensor could not follow to its end.
+  const used =
+    a.usedPct != null && (!a.beyond || pressure)
+      ? usedText(a, t, locale)
+      : null;
   // "90 psi" with the figure large and its unit small.
   const [figure, unit] = value(first.knob, first.to).split(" ");
   const note = sag
@@ -2466,10 +2558,12 @@ function SetupCard({
           <>
             <p className="mt-2 text-sm font-semibold">{s.seen}</p>
             <p className="mt-0.5 text-sm text-muted-foreground">
-              {s.seenUsed(
-                pct(a.usedPct, locale),
-                a.usedPct >= NEAR_FULL_TRAVEL_PCT,
-              )}
+              {a.beyond
+                ? t.beyond.seen(usedText(a, t, locale))
+                : s.seenUsed(
+                    pct(a.usedPct, locale),
+                    a.usedPct >= NEAR_FULL_TRAVEL_PCT,
+                  )}
               {a.sequences &&
                 s.seenPacking(a.sequences.packing, a.sequences.count)}
             </p>
@@ -2807,6 +2901,11 @@ function Balance({
                             <span className="font-display text-xl font-bold">
                               {pct(b[s][key], locale)}
                             </span>
+                            {key === "usedPct" && b[s].usedAtLeast && (
+                              <span className="text-[13px] text-muted-foreground">
+                                {t.beyond.orMore}
+                              </span>
+                            )}
                           </dd>
                         </div>
                         <div className="relative mt-1.5">
@@ -2952,7 +3051,14 @@ export function SuspensionTab({
         </section>
       ) : (
         children({
-          kpis: <Kpis a={result.analysis} damper={damper} {...common} />,
+          kpis: (
+            <Kpis
+              a={result.analysis}
+              damper={damper}
+              onOpen={(ms) => onOpenRaw(ms, side)}
+              {...common}
+            />
+          ),
           behaviour: (
             <Behaviour a={result.analysis} damper={damper} {...common} />
           ),

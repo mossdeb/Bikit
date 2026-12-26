@@ -42,11 +42,16 @@ export const NEAR_FULL_TRAVEL_PCT = 90;
 const STILL_SHARE = 0.35;
 const MIN_IMPACTS = 10;
 export const MIN_STILL_SECONDS = 3;
-const MIN_FAST_HITS = 5;
-/** Recovering this much less when the hits come fast, points of %. */
-const RECOVERY_DROP_PCT = 15;
+/** Packing in this many runs of hits, and in this share of them, is a
+ * pattern. First guesses: only R0227 packed (14 of 27 and 21 of 29); R0218
+ * did in 2 of 13. */
+export const MIN_PACKED_RUNS = 3;
+const PACKED_SHARE = 1 / 3;
+/** The large hits taking this many times as long as the small ones to come
+ * back point at the high-speed circuit. A first guess too. */
+const LARGE_SLOWER = 2.5;
 
-type Dial = "pressure" | "lsc" | "hsc" | "rebound";
+type Dial = "pressure" | "lsc" | "hsc" | "rebound" | "hsr";
 
 /** A dial turned by so much, on the knob the damper really has; null when it
  * has none, its setting was not filled in, or it would pass closed. */
@@ -65,9 +70,14 @@ export function turnDial(
     // 5 % of the pressure, to the nearest 5 psi: 5 on a fork, ~10 on a shock.
     delta =
       steps * Math.max(5, Math.round((damper.pressurePsi * 0.05) / 5) * 5);
-  } else if (dial === "rebound") {
+  } else if (dial === "rebound" || dial === "hsr") {
+    // One dial does both jobs.
     knob =
-      circuitMode(damper, "rebound") === "simple" ? "rebound" : "reboundLow";
+      circuitMode(damper, "rebound") === "simple"
+        ? "rebound"
+        : dial === "hsr"
+          ? "reboundHigh"
+          : "reboundLow";
   } else if (circuitMode(damper, "compression") === "simple") {
     // One dial is the low-speed one's job; there is no high-speed to turn.
     if (dial === "hsc") return null;
@@ -98,11 +108,28 @@ export const barelyMoves = (a: SuspensionAnalysis) =>
   a.impacts.points.length >= MIN_IMPACTS &&
   a.impacts.still >= STILL_SHARE * a.impacts.points.length;
 
-export const recoversLessWhenFast = (a: SuspensionAnalysis) =>
-  a.rhythm.fast >= MIN_FAST_HITS &&
-  a.rhythm.slowPct != null &&
-  a.rhythm.fastPct != null &&
-  a.rhythm.slowPct - a.rhythm.fastPct >= RECOVERY_DROP_PCT;
+/** It does not come back in time for the next hit, run after run. Until
+ * 2026-12-26 this was the share given back dropping when the hits came fast,
+ * which it does by itself: on R0227 the spaced hits had given back 45 % by
+ * the time the fast ones, cut short, had 56. */
+export const returnsLate = (a: SuspensionAnalysis) =>
+  a.sequences != null &&
+  a.sequences.packing >= MIN_PACKED_RUNS &&
+  a.sequences.packing >= PACKED_SHARE * a.sequences.count;
+
+/** The large hits are the slow ones. */
+export const largeReturnSlow = ({ returns }: SuspensionAnalysis) =>
+  returns.small.ms != null &&
+  returns.large.ms != null &&
+  returns.large.ms >= LARGE_SLOWER * returns.small.ms;
+
+/** A click more of rebound, on the circuit the return times point at. */
+const fasterRebound = (
+  a: SuspensionAnalysis,
+  damper: ImuDamperSetup | undefined,
+) =>
+  (largeReturnSlow(a) ? turnDial(damper, "hsr", 1) : null) ??
+  turnDial(damper, "rebound", 1);
 
 /** This much deeper in the travel than the SAG, points of %, and it sits
  * low. Like every limit of the support, the bounce and the dive: a first
@@ -140,12 +167,11 @@ export function lacksSupport(
     : null;
 }
 
-/** Coming back too fast. Packing and a slow recovery ask for the opposite,
- * and they are the surer reading. */
+/** Coming back too fast. Packing asks for the opposite, and it is the surer
+ * reading. */
 export const bouncesBack = (a: SuspensionAnalysis) =>
   a.bounces.count >= MIN_BOUNCES &&
   a.bounces.count >= BOUNCE_SHARE * a.bounces.of &&
-  !recoversLessWhenFast(a) &&
   !a.sequences?.packing;
 
 /** The middle dive under braking, mm; null without one. */
@@ -176,12 +202,14 @@ function firmerSpring(
   return pct != null && pct < SAG_RANGE[a.side][0] ? null : change;
 }
 
-/** Room to let air out: travel left over, and a SAG that stays in range. */
+/** Room to let air out: travel left over for sure (not past what the sensor
+ * measures), and a SAG that stays in range. */
 function softer(
   a: SuspensionAnalysis,
   damper: ImuDamperSetup | undefined,
 ): KnobChange | null {
-  if (a.usedPct == null || nearFull(a) || lacksSupport(a, damper)) return null;
+  if (a.usedPct == null || a.beyond || nearFull(a) || lacksSupport(a, damper))
+    return null;
   const change = turnDial(damper, "pressure", -1);
   if (!change) return null;
   const pct = sagAfter(damper, change)?.pct;
@@ -228,8 +256,8 @@ export function behaviourAdvice(
       : null;
   const recovery = !usable
     ? null
-    : recoversLessWhenFast(a)
-      ? turnDial(damper, "rebound", 1)
+    : returnsLate(a)
+      ? fasterRebound(a, damper)
       : bouncesBack(a)
         ? turnDial(damper, "rebound", -1)
         : null;
@@ -301,7 +329,7 @@ export function setupPlans(
   const open = turnDial(damper, "lsc", 2);
   const close = turnDial(damper, "lsc", -2);
   // Not faster still when it already bounces back.
-  const rebound = bouncesBack(a) ? null : turnDial(damper, "rebound", 1);
+  const rebound = bouncesBack(a) ? null : fasterRebound(a, damper);
   const firmer = turnDial(damper, "pressure", 1);
   return {
     comfortable: plan(

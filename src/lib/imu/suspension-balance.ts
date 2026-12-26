@@ -25,6 +25,8 @@ export const BALANCE_TIE_PCT = LOW_RIDE_PCT;
 export interface BalanceEnd {
   usualPct: number;
   usedPct: number;
+  /** The sensor lost it deeper than that: the least it used. */
+  usedAtLeast: boolean;
   sagPct: number | null;
   zero: ZeroState;
 }
@@ -71,7 +73,13 @@ export function suspensionBalance(
     const { usualPct, sagPct } = rideHeight(a, setup[side]);
     return usualPct == null
       ? null
-      : { usualPct, usedPct: a.usedPct, sagPct, zero: a.zero.state };
+      : {
+          usualPct,
+          usedPct: a.usedPct,
+          usedAtLeast: a.beyond != null,
+          sagPct,
+          zero: a.zero.state,
+        };
   };
   const fork = endOf("fork");
   const shock = endOf("shock");
