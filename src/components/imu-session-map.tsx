@@ -428,8 +428,9 @@ export function ImuSessionMap({
    * strength; the rest stays dimmed context, so the map always says which
    * stretch of ground the chart is showing. */
   windowMs: [number, number];
-  /** True while the chart's Velocidade series is on — the track trades its
-   * mint for the speed gradient, slowest red to fastest green. */
+  /** The track trades its mint for the speed gradient, slowest red to
+   * fastest green: always on the overview, with the Velocidade series on
+   * the RAW tab. */
   speedOn: boolean;
   cursorMs: number | null;
   onSeek: (ms: number) => void;

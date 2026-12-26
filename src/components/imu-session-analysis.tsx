@@ -3824,7 +3824,9 @@ export function ImuSessionAnalysis({
                       : []
                   }
                   windowMs={win}
-                  speedOn={activeSeries.has("speed")}
+                  // Always the speed's colours (by request, 2026-12-26): the
+                  // plot may open on the suspension instead.
+                  speedOn
                   cursorMs={cursorMs}
                   onSeek={(ms) => {
                     if (!cursorLocked) setCursorMs(ms);
@@ -4859,7 +4861,9 @@ export function ImuSessionAnalysis({
                             : []
                         }
                         windowMs={win}
-                        speedOn={activeSeries.has("speed")}
+                        // Always the speed's colours (by request, 2026-12-26): the
+                        // plot may open on the suspension instead.
+                        speedOn
                         cursorMs={cursorMs}
                         // A pinned cursor stays pinned: only the plot locks and
                         // unlocks (by request, 2026-09-10), so a tap on the map while
