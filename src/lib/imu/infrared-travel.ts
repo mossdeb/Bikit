@@ -83,6 +83,33 @@ function flightsOf(
 const at = (sorted: ArrayLike<number>, p: number) =>
   sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
 
+/** How far the suspension opened in the air, on any scale that grows as it
+ * opens, and the flights that say so; null with too few of them. The fork's
+ * linear sensor takes its zero from here too (by request, 2026-12-26). */
+export function openInFlight(
+  tMs: Float64Array,
+  opening: Float64Array,
+  channels: Pick<ImuChannels, "tMs" | "ax" | "ay" | "az">,
+): { open: number; flights: number } | null {
+  const ends: number[] = [];
+  let k = 0;
+  for (const [from, to] of flightsOf(channels)) {
+    while (k < tMs.length && tMs[k] < from) k++;
+    const first = k;
+    while (k < tMs.length && tMs[k] <= to) k++;
+    // Where it held, not its single furthest reading: the noise's.
+    if (k > first) ends.push(at(opening.slice(first, k).sort(), FLIGHT_SHARE));
+  }
+  if (ends.length < AIR_MIN_FLIGHTS) return null;
+  ends.sort((a, b) => a - b);
+  // A short flight may land before the suspension is fully open, and none
+  // opens past the stop: high among them, but not the highest.
+  return {
+    open: ends[Math.floor((3 * (ends.length - 1)) / 4)],
+    flights: ends.length,
+  };
+}
+
 /** The low-pass, with half a second held at either end: the filter starts
  * from nothing, and would open the recording with a plunge to 0 mm. */
 function calm(tMs: Float64Array, mm: number[]): Float64Array {
@@ -118,22 +145,8 @@ export function infraredTravel(
     inside.map((i) => distance[i]),
   );
 
-  const ends: number[] = [];
-  let k = 0;
-  for (const [from, to] of flightsOf(channels)) {
-    while (k < tMs.length && tMs[k] < from) k++;
-    const first = k;
-    while (k < tMs.length && tMs[k] <= to) k++;
-    // Where it held, not its single furthest reading: the noise's.
-    if (k > first) ends.push(at(mm.slice(first, k).sort(), FLIGHT_SHARE));
-  }
-  ends.sort((a, b) => a - b);
-  // A short flight may land before the suspension is fully open, and none
-  // opens past the stop: high among them, but not the highest.
-  const flights = ends.length >= AIR_MIN_FLIGHTS ? ends.length : 0;
-  const zeroMm = flights
-    ? ends[Math.floor((3 * (ends.length - 1)) / 4)]
-    : at(Float64Array.from(mm).sort(), FAR_SHARE);
+  const air = openInFlight(tMs, mm, channels);
+  const zeroMm = air?.open ?? at(Float64Array.from(mm).sort(), FAR_SHARE);
   for (let i = 0; i < mm.length; i++) mm[i] = Math.max(0, zeroMm - mm[i]);
-  return { tMs, mm, zeroMm, flights };
+  return { tMs, mm, zeroMm, flights: air?.flights ?? 0 };
 }

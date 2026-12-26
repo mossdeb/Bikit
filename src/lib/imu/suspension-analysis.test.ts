@@ -112,6 +112,33 @@ describe("analyseSuspension", () => {
     expect(ok(traceOf(mm, { zeroOffMm: 15 })).zero.state).toBe("invalid");
   });
 
+  // In the air for 300 ms every four seconds.
+  const airborne = (ms: number) => ms % 4000 >= 2000 && ms % 4000 < 2300;
+  const jumps = (ms: number) => (airborne(ms) ? -1 : 0);
+
+  it("reads the zero in the air, not from the furthest opening", () => {
+    // 8 mm past the zero in every jump, 12 for a tenth of a second.
+    const mm = (ms: number) =>
+      ms >= 9000 && ms < 9100 ? 0 : airborne(ms) ? 4 : 40;
+    const r = ok(traceOf(mm, { zeroOffMm: 12 }), jumps);
+    expect(r.zero.flights).toBe(5);
+    expect(r.zero.state).toBe("corrected");
+    expect(r.zero.correctionMm).toBeCloseTo(8, 0);
+    // The same ride without the jumps keeps the old rule.
+    const still = ok(traceOf(mm, { zeroOffMm: 12 })).zero;
+    expect(still.flights).toBeUndefined();
+    expect(still.state).toBe("invalid");
+  });
+
+  it("does not trust jumps that never opened it fully", () => {
+    // Open for a second on the ground, further than in any jump.
+    const mm = (ms: number) =>
+      ms >= 9000 && ms < 10000 ? 0 : airborne(ms) ? 10 : 40;
+    const zero = ok(traceOf(mm, { zeroOffMm: 12 }), jumps).zero;
+    expect(zero.flights).toBeUndefined();
+    expect(zero.correctionMm).toBeCloseTo(12, 0);
+  });
+
   it("does not move the zero for one stray reading", () => {
     const trace = traceOf((t) => 30 + 10 * Math.sin(t / 300));
     trace.medianRaw[5000] = 4000;

@@ -15,7 +15,7 @@ import {
   lowpassSeries,
   suspensionStuckAtEnd,
 } from "./derive";
-import { infraredTravel } from "./infrared-travel";
+import { infraredTravel, openInFlight } from "./infrared-travel";
 import type {
   GpsChannels,
   ImuChannels,
@@ -80,6 +80,9 @@ export interface SuspensionAnalysis {
   zero: {
     state: ZeroState;
     correctionMm: number;
+    /** The jumps a linear sensor's zero was read from; absent when there
+     * were too few, and its furthest opening stands in. */
+    flights?: number;
     /** An infrared sensor's: the distance taken as full extension, and the
      * jumps it was read from (0: too few, the furthest readings instead). */
     infrared?: { distanceMm: number; flights: number };
@@ -276,6 +279,34 @@ function furthestExtension(mm: Float64Array): number {
   return least;
 }
 
+/** More of the readings than this past the flights' zero, and the flights
+ * never opened it fully: nothing on the ground opens it past its stop. */
+const PAST_FLIGHTS_SHARE = 0.01;
+
+/** Full extension as travel from the file's zero, read in the air (by
+ * request, 2026-12-26): a zero taken with the bike on its wheels leaves the
+ * fork a few mm in, and the single furthest reading of a run overstates by
+ * how much (R0227: 11.3 mm for 0.1 s, about 8 in every jump). Null with too
+ * few flights, or when they fell short of the stop. */
+function extensionInFlight(
+  tMs: Float64Array,
+  mm: Float64Array,
+  channels: Parameters<typeof openInFlight>[2],
+): { mm: number; flights: number } | null {
+  const air = openInFlight(
+    tMs,
+    mm.map((v) => -v),
+    channels,
+  );
+  if (!air) return null;
+  const zero = -air.open;
+  let past = 0;
+  for (const v of mm) if (v < zero - ZERO_VALID_MM) past++;
+  return past > mm.length * PAST_FLIGHTS_SHARE
+    ? null
+    : { mm: zero, flights: air.flights };
+}
+
 export function analyseSuspension(input: {
   side: SuspensionSide;
   trace: ImuSuspensionTrace;
@@ -323,7 +354,8 @@ export function analyseSuspension(input: {
     trace.medianRaw,
     (raw) => (raw - cal.zeroRaw) * perCount,
   );
-  const correctionMm = Math.max(0, -furthestExtension(rawMm));
+  const air = extensionInFlight(trace.tMs, rawMm, channels);
+  const correctionMm = Math.max(0, -(air?.mm ?? furthestExtension(rawMm)));
   const state: ZeroState =
     correctionMm <= ZERO_VALID_MM
       ? "valid"
@@ -332,7 +364,11 @@ export function analyseSuspension(input: {
         : "invalid";
   for (let i = 0; i < nRaw; i++)
     rawMm[i] = Math.max(0, rawMm[i] + correctionMm);
-  return analysePosition(input, trace.tMs, rawMm, { state, correctionMm });
+  return analysePosition(input, trace.tMs, rawMm, {
+    state,
+    correctionMm,
+    ...(air && { flights: air.flights }),
+  });
 }
 
 /** The reading of a position, whichever sensor it came from. */

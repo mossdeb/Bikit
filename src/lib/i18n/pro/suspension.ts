@@ -101,6 +101,8 @@ const en = {
       estimated: "zero still to confirm",
       invalid: "calibrate again",
     },
+    /** A linear sensor's zero, corrected by what the jumps showed. */
+    zeroJumps: (flights: number): string => `read from ${flights} jumps`,
     /** An infrared sensor's zero: where it came from. */
     zeroFrom: (flights: number): string =>
       flights > 0
@@ -156,7 +158,7 @@ const en = {
         },
         {
           title: "Calibration",
-          text: `How far the zero is from full extension. Up to ${l.zeroValidMm} mm it is valid; up to ${l.zeroInvalidMm} mm the app corrects it; past that there are no suggestions. The infrared sensor has no zero in the file: it is estimated from the jumps, and its speeds are approximate.`,
+          text: `How far the zero is from full extension, read from the jumps when there are at least three. Up to ${l.zeroValidMm} mm it is valid; up to ${l.zeroInvalidMm} mm the app corrects it; past that there are no suggestions. The infrared sensor has no zero in the file: it is estimated from the jumps, and its speeds are approximate.`,
         },
       ],
     },
@@ -592,6 +594,7 @@ const pt: typeof en = {
       estimated: "falta confirmar o zero",
       invalid: "calibra de novo",
     },
+    zeroJumps: (flights) => `lida em ${flights} saltos`,
     zeroFrom: (flights) =>
       flights > 0
         ? `até ao alvo com a suspensão estendida, lida em ${flights} saltos`
@@ -644,7 +647,7 @@ const pt: typeof en = {
         },
         {
           title: "Calibração",
-          text: `A que distância o zero está da extensão total. Até ${l.zeroValidMm} mm é válida; até ${l.zeroInvalidMm} mm a app corrige-a; acima disso não há sugestões. Com o sensor de infravermelhos, o ficheiro não traz o zero: é estimado pelos saltos, e as velocidades são aproximadas.`,
+          text: `A que distância o zero está da extensão total, lida nos saltos quando há pelo menos três. Até ${l.zeroValidMm} mm é válida; até ${l.zeroInvalidMm} mm a app corrige-a; acima disso não há sugestões. Com o sensor de infravermelhos, o ficheiro não traz o zero: é estimado pelos saltos, e as velocidades são aproximadas.`,
         },
       ],
     },

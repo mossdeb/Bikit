@@ -504,7 +504,9 @@ function Kpis({
               k.ofTravel(`${mm((a.zero.correctionMm * 100) / a.travelMm, 1)}%`),
             a.zero.infrared && a.zero.state === "estimated"
               ? k.zeroFrom(a.zero.infrared.flights)
-              : k.zero[a.zero.state],
+              : a.zero.state === "corrected" && a.zero.flights
+                ? k.zeroJumps(a.zero.flights)
+                : k.zero[a.zero.state],
           ]
             .filter(Boolean)
             .join(" · ")}
