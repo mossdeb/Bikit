@@ -282,6 +282,13 @@ import {
  * them on at render (LabelledSeriesDef) in the reader's language.
  */
 const SERIES_DEFS = [
+  /** The suspension's linear sensors (firmware V19/V20, .BKT blocks 4 and
+   * 5), only when the file carries them — see suspensionSeries for the
+   * unit, which the file decides (mm, or the raw ADC count).
+   * First of the list (by request, 2026-12-26): where they were recorded
+   * they are what the plots open on. */
+  { id: "fork", unit: "mm", color: "#DC2626" },
+  { id: "shock", unit: "mm", color: "#4F46E5" },
   { id: "gforce", unit: "G", color: "#2563EB" },
   { id: "ax", unit: "g", color: "#0D9488" },
   { id: "ay", unit: "g", color: "#16A34A" },
@@ -302,11 +309,6 @@ const SERIES_DEFS = [
   { id: "speed", unit: "km/h", color: "#65A30D" },
   /** GPS-only as well: the receiver's own altitude, resampled. */
   { id: "altitude", unit: "m", color: "#92400E" },
-  /** The suspension's linear sensors (firmware V19/V20, .BKT blocks 4 and
-   * 5), only when the file carries them — see suspensionSeries for the
-   * unit, which the file decides (mm, or the raw ADC count). */
-  { id: "fork", unit: "mm", color: "#DC2626" },
-  { id: "shock", unit: "mm", color: "#4F46E5" },
 ] as const;
 
 type SeriesId = (typeof SERIES_DEFS)[number]["id"];
@@ -1772,14 +1774,26 @@ export function ImuSessionAnalysis({
   // G force before) — where there is one: a recording without GPS has none,
   // and opens on the G force as ever. `null` until the reader picks, so the
   // default can wait for the file to say whether it has a fix.
+  // With readings of the fork or the shock it opens on those instead (by
+  // request, 2026-12-26), and the RAW tab adds them to its own six: the ends
+  // the list's card names, so a sensor that read nothing opens on nothing.
+  const suspensionRead = useMemo<SeriesId[]>(
+    () => (whole ? suspensionSidesRead(whole) : []),
+    [whole],
+  );
   const [seriesChoice, setActiveSeries] = useState<Set<SeriesId> | null>(null);
   const activeSeries: Set<SeriesId> =
-    seriesChoice ?? new Set([data?.gps ? "speed" : "gforce"]);
+    seriesChoice ??
+    new Set<SeriesId>(
+      suspensionRead.length > 0
+        ? suspensionRead
+        : [data?.gps ? "speed" : "gforce"],
+    );
   // The Telemetria tab keeps its own pick (by request, 2026-12-16): its
   // lanes stack, so it opens on six where the overview opens on one.
   const [telSeriesChoice, setTelSeries] = useState<Set<SeriesId> | null>(null);
   const telSeries: Set<SeriesId> =
-    telSeriesChoice ?? new Set<SeriesId>(TEL_PILL_IDS);
+    telSeriesChoice ?? new Set<SeriesId>([...suspensionRead, ...TEL_PILL_IDS]);
   /** The optional panels beside the plot — the dashboard and the map, each
    * behind its own switch on the Telemetria heading row. Per session, like
    * the filters: which panels are up is a way of looking, not a setting. */
@@ -3059,8 +3073,8 @@ export function ImuSessionAnalysis({
     setCursorMs(ms);
     setCursorLocked(false);
     setTab("telemetry");
-    // Two frames: the lanes are drawn by then. That end's lane is the last
-    // of them, and it is the one the rider asked for.
+    // Two frames: the lanes are drawn by then, and that end's is the one the
+    // rider asked for.
     requestAnimationFrame(() =>
       requestAnimationFrame(() =>
         document
@@ -3639,14 +3653,17 @@ export function ImuSessionAnalysis({
           <FilterPills
             className="hidden @3xl:flex"
             moreLabel={t.menus.more}
+            max={TEL_PILL_IDS.length + suspensionRead.length}
             items={[
-              // The six the tab opens on keep the pills, so a pill never
+              // The ones the tab opens on keep the pills, so a pill never
               // moves as another is switched; the rest wait under "⋯".
-              ...TEL_PILL_IDS.flatMap((id) =>
+              ...[...suspensionRead, ...TEL_PILL_IDS].flatMap((id) =>
                 availableSeriesDefs.filter((def) => def.id === id),
               ),
               ...availableSeriesDefs.filter(
-                (def) => !TEL_PILL_IDS.includes(def.id),
+                (def) =>
+                  !TEL_PILL_IDS.includes(def.id) &&
+                  !suspensionRead.includes(def.id),
               ),
             ].map((def) => ({
               key: def.id,
@@ -7228,13 +7245,16 @@ function FilterPills({
   items,
   moreLabel,
   className,
+  max = MAX_PILLS,
 }: {
   items: readonly FilterPill[];
   moreLabel: string;
+  /** How many stand as pills; the rest wait under "⋯". */
+  max?: number;
   className?: string;
 }) {
-  const shown = items.slice(0, MAX_PILLS);
-  const rest = items.slice(MAX_PILLS);
+  const shown = items.slice(0, max);
+  const rest = items.slice(max);
   const restOn = rest.filter((item) => item.on).length;
   return (
     <div className={cn("flex-wrap justify-end gap-2", className)}>

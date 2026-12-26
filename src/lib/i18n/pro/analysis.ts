@@ -445,6 +445,7 @@ const en = {
     zoomIn: "Zoom in",
     zoomOut: "Zoom out",
     frame: "Frame the route",
+    expand: "Open the map large",
     resizeWidth: "Resize the map",
     resizeHeight: "Resize the map's height",
     /** Leaflet's credit line takes HTML — the entity stays. */
@@ -955,6 +956,7 @@ const pt: typeof en = {
     zoomIn: "Aproximar",
     zoomOut: "Afastar",
     frame: "Enquadrar o percurso",
+    expand: "Abrir o mapa em grande",
     resizeWidth: "Redimensionar o mapa",
     resizeHeight: "Redimensionar a altura do mapa",
     namesCredit: "Nomes &copy; OpenStreetMap",

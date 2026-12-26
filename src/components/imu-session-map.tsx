@@ -2,9 +2,22 @@
 
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef, useState } from "react";
-import { Crosshair, LocateFixed, Minus, Plus } from "lucide-react";
+import {
+  Crosshair,
+  LocateFixed,
+  Maximize2,
+  Minus,
+  Plus,
+  X,
+} from "lucide-react";
 import { ImuMapNorthBadge } from "@/components/imu-map-north-badge";
 import { useProDict, useProLocale } from "@/components/pro-locale";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import type {
   CircleMarker,
   LatLngBounds,
@@ -381,7 +394,16 @@ export function ImuSessionMap({
   fadeEnds = false,
   followable = false,
   focus = null,
+  expandable = title != null,
+  inPopup = false,
 }: {
+  /** Offers a button that opens the same map in a large popup (by request,
+   * 2026-12-26): the session page's maps, which are the titled ones — not
+   * the track editor's, already large and with its bar under it. */
+  expandable?: boolean;
+  /** This is the popup's copy: the north badge leaves the corner to the
+   * close button. */
+  inPopup?: boolean;
   /** A stretch to zoom to and centre on: the event picked on the Events
    * tab's distribution (by request, 2026-12-18). A new object each pick,
    * so picking the same event twice frames it again. */
@@ -425,7 +447,9 @@ export function ImuSessionMap({
 }) {
   // The reader's language: the controls' names, the credit line's word,
   // and the language the ground's name is asked for in.
-  const t = useProDict().analysis.map;
+  const dict = useProDict();
+  const t = dict.analysis.map;
+  const [expanded, setExpanded] = useState(false);
   const locale = useProLocale();
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LeafletMap | null>(null);
@@ -1281,6 +1305,18 @@ export function ImuSessionMap({
               <LocateFixed className="size-4" />
             </button>
           )}
+          {expandable && (
+            <button
+              type="button"
+              aria-label={t.expand}
+              title={t.expand}
+              aria-haspopup="dialog"
+              onClick={() => setExpanded(true)}
+              className="flex size-8 cursor-pointer items-center justify-center rounded-full bg-white/90 text-[#1c1c1c] shadow-sm transition-colors hover:bg-white"
+            >
+              <Maximize2 className="size-4" />
+            </button>
+          )}
         </div>
       )}
 
@@ -1293,7 +1329,10 @@ export function ImuSessionMap({
       {/* Which way north went, since the map no longer promises north-up.
           Above Leaflet's panes (z 1100), like the map's other controls. */}
       {northDeg != null && (
-        <ImuMapNorthBadge northDeg={northDeg} className="z-[1100]" />
+        <ImuMapNorthBadge
+          northDeg={northDeg}
+          className={cn("z-[1100]", inPopup && "right-14")}
+        />
       )}
 
       {/* The place name, in the bottom-right corner. It rides just above
@@ -1304,7 +1343,10 @@ export function ImuSessionMap({
         <span
           // Capped and clipped: a place name is written by whoever mapped
           // it and can run long, and the north badge owns the corner above.
-          className="pointer-events-none absolute right-2 z-[1100] flex max-w-64 flex-col items-end px-1.5 text-right font-display text-white"
+          className={cn(
+            "pointer-events-none absolute right-2 z-[1100] flex max-w-64 flex-col items-end px-1.5 text-right font-display text-white",
+            inPopup && "max-w-[calc(100%-1rem)]",
+          )}
           // A shadow and not a plate: the imagery is dark-treated, so the
           // word only needs enough separation to survive a pale patch of
           // ground. Inline because the offset is computed and the shadow is
@@ -1334,6 +1376,47 @@ export function ImuSessionMap({
             </span>
           )}
         </span>
+      )}
+
+      {expandable && (
+        <Dialog open={expanded} onOpenChange={setExpanded}>
+          <DialogContent
+            showClose={false}
+            // The large popups' entrance and margins (the setup's), and
+            // nothing but the map in it.
+            overlayClassName="bg-black/50 data-closed:duration-250"
+            className="block max-w-[calc(100%-1.5rem)] overflow-hidden p-0 duration-400 ease-[cubic-bezier(0.22,1,0.36,1)] data-open:slide-in-from-bottom-[48px] data-open:zoom-in-100! data-closed:duration-250 data-closed:slide-out-to-bottom-[48px] data-closed:zoom-out-100! sm:max-w-[calc(100%-2rem)] lg:max-w-[calc(100%-4rem)]"
+          >
+            <DialogTitle className="sr-only">{title ?? t.title}</DialogTitle>
+            {/* The same map, fed by the same cursor and window: what is
+                picked here is picked on the page behind. Opens on the whole
+                route, whatever the card was zoomed to. */}
+            <ImuSessionMap
+              gps={gps}
+              events={events}
+              windowMs={windowMs}
+              speedOn={speedOn}
+              cursorMs={cursorMs}
+              onSeek={onSeek}
+              onEventPick={onEventPick}
+              title={title}
+              trackName={trackName}
+              lines={lines}
+              endMarkPx={endMarkPx}
+              fadeEnds={fadeEnds}
+              followable={followable}
+              expandable={false}
+              inPopup
+              className="h-[calc(100dvh-2rem)] lg:h-[calc(100dvh-4rem)]"
+            />
+            <DialogClose
+              aria-label={dict.common.close}
+              className="absolute top-2 right-2 z-10 flex size-8 cursor-pointer items-center justify-center rounded-full bg-white/90 text-[#1c1c1c] shadow-sm outline-none transition-colors hover:bg-white focus-visible:ring-3 focus-visible:ring-ring/50"
+            >
+              <X className="size-4" />
+            </DialogClose>
+          </DialogContent>
+        </Dialog>
       )}
     </div>
   );
