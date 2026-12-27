@@ -110,10 +110,11 @@ export function BikeBalanceArt({
           />
         ))}
       {/* A 3 px line on screen whatever the size it is drawn at (by
-          request, 2026-09-11), the event cards' way. The art faces right,
+          request, 2026-09-11), the event cards' way; `--bike-line` on the
+          wrapper draws it finer. The art faces right,
           towards the fork (2026-10-27). */}
       <BikeMark
-        className="absolute left-1/2 h-auto -translate-x-1/2 text-foreground [&_*]:[stroke-width:3px] [&_*]:[vector-effect:non-scaling-stroke]"
+        className="absolute left-1/2 h-auto -translate-x-1/2 text-foreground [&_*]:[stroke-width:var(--bike-line,3px)] [&_*]:[vector-effect:non-scaling-stroke]"
         style={{ width: SAG_ART_W, bottom: SAG_GROUND_PX - 1 }}
       />
       {lines.map((line, i) => {

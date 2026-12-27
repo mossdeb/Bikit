@@ -63,6 +63,32 @@ describe("suspensionBalance", () => {
     expect(at(36, 18)).toBeNull();
   });
 
+  it("reads the head angle where the ends sat and at their SAG", () => {
+    const frame = { wheelbaseMm: 1288, headAngleDeg: 63.9, rearTravelMm: 175 };
+    const at = (forkMm: number, shockMm: number) =>
+      suspensionBalance(
+        { fork: end(180, forkMm, 140), shock: end(65, shockMm, 57) },
+        {
+          fork: { travelMm: 180, sagMm: 31.7 },
+          shock: { travelMm: 65, sagMm: 10.2 },
+          frame,
+        },
+      )!.headAngle!;
+    // 37.8 mm × sin 63.9° = 33.9 in front, 26.65 × 175 / 65 = 71.8 behind:
+    // 37.8 mm over the wheelbase, 1.7° slacker.
+    expect(at(37.8, 26.65).rideDeg).toBeCloseTo(62.2, 1);
+    expect(at(37.8, 26.65).sagDeg).toBeCloseTo(63.9, 1);
+    // The fork deep and the shock not: steeper.
+    expect(at(90, 10.2).rideDeg).toBeGreaterThan(63.9);
+    // No geometry, no angle.
+    expect(
+      suspensionBalance(
+        { fork: end(180, 36, 90), shock: end(60, 30, 54) },
+        setup(36, 18),
+      )!.headAngle,
+    ).toBeNull();
+  });
+
   it("does not judge without both SAGs", () => {
     const b = suspensionBalance(
       { fork: end(180, 36, 90), shock: end(60, 30, 54) },

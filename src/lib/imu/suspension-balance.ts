@@ -11,6 +11,7 @@
  * do not measure them alike.
  */
 import { damperSpring, type ImuSetupValues } from "./setup";
+import { linearSagAttitude } from "./rider-sag";
 import { SAG_RANGE } from "./setup-balance";
 import { LOW_RIDE_PCT, rideHeight } from "./suspension-advice";
 import type {
@@ -44,6 +45,13 @@ export interface BalanceStep {
   sagOff: "low" | "high" | null;
 }
 
+/** The head angle, degrees from the ground (by request, 2026-12-27): with
+ * each end where it usually sat, and with each at its SAG. */
+export interface BalanceHeadAngle {
+  rideDeg: number;
+  sagDeg: number;
+}
+
 export interface SuspensionBalance {
   fork: BalanceEnd;
   shock: BalanceEnd;
@@ -52,6 +60,9 @@ export interface SuspensionBalance {
   gapPct: number;
   /** The same with each end's SAG taken out; null without both SAGs. */
   pastSagPct: number | null;
+  /** Null without the frame's wheelbase, head angle and rear travel, the
+   * shock's stroke and both SAGs. */
+  headAngle: BalanceHeadAngle | null;
   /** The end that rode deeper than the SAGs explain; null without them. */
   deeper: SuspensionSide | "even" | null;
   /** Null while even, or not to be judged. */
@@ -60,6 +71,28 @@ export interface SuspensionBalance {
   unsure: SuspensionSide[];
   /** False when a zero is off by too much to say anything. */
   reliable: boolean;
+}
+
+/** The head angle at these two compressions: the frame's own, less the pitch
+ * they make. As approximate as linearSagAttitude, whose sum it is. */
+function headAngleAt(
+  setup: ImuSetupValues,
+  forkMm: number | null,
+  shockMm: number | null,
+): number | null {
+  const frame = setup.frame;
+  const headAngleDeg = frame?.headAngleDeg ?? null;
+  const attitude = linearSagAttitude({
+    forkSagMm: forkMm,
+    shockSagMm: shockMm,
+    strokeMm: setup.shock?.travelMm ?? null,
+    rearTravelMm: frame?.rearTravelMm ?? null,
+    wheelbaseMm: frame?.wheelbaseMm ?? null,
+    headAngleDeg,
+  });
+  return attitude && headAngleDeg != null
+    ? headAngleDeg - attitude.pitchDeg
+    : null;
 }
 
 /** Null unless both ends were read and both travels are known. */
@@ -89,6 +122,16 @@ export function suspensionBalance(
     fork.sagPct != null && shock.sagPct != null
       ? gapPct - (shock.sagPct - fork.sagPct)
       : null;
+  const rideDeg = headAngleAt(
+    setup,
+    analyses.fork?.medianMm ?? null,
+    analyses.shock?.medianMm ?? null,
+  );
+  const sagDeg = headAngleAt(
+    setup,
+    setup.fork?.sagMm ?? null,
+    setup.shock?.sagMm ?? null,
+  );
   const ends = { fork, shock };
   const reliable = fork.zero !== "invalid" && shock.zero !== "invalid";
   let step: BalanceStep | null = null;
@@ -115,6 +158,7 @@ export function suspensionBalance(
     shock,
     gapPct,
     pastSagPct,
+    headAngle: rideDeg != null && sagDeg != null ? { rideDeg, sagDeg } : null,
     deeper:
       pastSagPct == null
         ? null

@@ -34,6 +34,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { useAdminUi } from "@/components/admin-ui";
 import { BikeBalanceArt, SAG_LINE_COLOUR } from "@/components/bike-balance-art";
 import {
   BIKE_ICON_FALLBACK,
@@ -98,6 +99,7 @@ import {
   type SuspensionSide,
 } from "@/lib/imu/suspension-analysis";
 import {
+  BALANCE_TIE_PCT,
   suspensionBalance,
   type SuspensionBalance,
 } from "@/lib/imu/suspension-balance";
@@ -400,10 +402,14 @@ function Kpi({
 function Bar({
   share,
   attention = false,
+  warn = false,
   className,
 }: {
   share: number;
   attention?: boolean;
+  /** The warnings' orange, where the lime read as "fine" (the balance's end
+   * to look at; by request, 2026-12-27). */
+  warn?: boolean;
   className?: string;
 }) {
   return (
@@ -417,7 +423,11 @@ function Bar({
       <span
         className={cn(
           "block h-full rounded-full",
-          attention ? "bg-primary" : "bg-foreground",
+          warn
+            ? "bg-[#b45309] dark:bg-warning"
+            : attention
+              ? "bg-primary"
+              : "bg-foreground",
         )}
         style={{ width: `${Math.min(100, Math.max(0, share))}%` }}
       />
@@ -2704,11 +2714,82 @@ function SagMark({ pct }: { pct: number }) {
   );
 }
 
+/** The scale's reach either way, points of the travel past the SAGs: more
+ * than this stands at its end. */
+const BALANCE_SCALE_PCT = 40;
+
+/** The two ends on one bar (by request, 2026-12-27): even in the middle, its
+ * band as wide as the tie, and a dot drawn towards the end that rode deeper
+ * — the rear on the left and the front on the right, as the bike above it
+ * stands. What it says is in the answer's words, so it is hidden from
+ * screen readers. */
+function BalanceScale({
+  pastSagPct,
+  warn,
+  label,
+  words,
+}: {
+  /** Positive when the rear rode deeper. */
+  pastSagPct: number;
+  warn: boolean;
+  label: string;
+  words: { shock: string; even: string; fork: string };
+}) {
+  const reach = Math.max(-1, Math.min(1, pastSagPct / BALANCE_SCALE_PCT));
+  // The dot keeps inside the bar's round ends.
+  const at = 50 - reach * 48.5;
+  const colour = warn ? "bg-[#b45309] dark:bg-warning" : "bg-foreground";
+  const tie = (BALANCE_TIE_PCT / BALANCE_SCALE_PCT) * 48.5;
+  // Out of the band, the stretch starts at its edge and leaves it whole.
+  const from = warn ? 50 - Math.sign(reach) * tie : 50;
+  return (
+    <div aria-hidden className="mt-6">
+      <div className="relative h-6">
+        <span
+          className={cn(
+            "absolute bottom-1.5 -translate-x-1/2 text-[15px] leading-none font-semibold tabular-nums",
+            warn && "text-[#b45309] dark:text-warning",
+          )}
+          style={{ left: `clamp(20px, ${at}%, calc(100% - 20px))` }}
+        >
+          {label}
+        </span>
+      </div>
+      <div className="relative h-2 rounded-full bg-[#ececee] dark:bg-emphasis">
+        <span
+          className="absolute inset-y-0 bg-foreground/15"
+          style={{ left: `${50 - tie}%`, right: `${50 - tie}%` }}
+        />
+        <span
+          className={cn("absolute inset-y-0", colour)}
+          style={{
+            left: `${Math.min(from, at)}%`,
+            right: `${100 - Math.max(from, at)}%`,
+          }}
+        />
+        <span className="absolute -inset-y-1 left-1/2 w-0.5 -translate-x-1/2 rounded-full bg-muted-foreground ring-2 ring-card" />
+        <span
+          className={cn(
+            "absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full ring-[3px] ring-card",
+            colour,
+          )}
+          style={{ left: `${at}%` }}
+        />
+      </div>
+      <div className="mt-2.5 grid grid-cols-[1fr_auto_1fr] gap-2 text-xs text-muted-foreground @min-[640px]:text-[13px]">
+        <span>{words.shock}</span>
+        <span>{words.even}</span>
+        <span className="text-right">{words.fork}</span>
+      </div>
+    </div>
+  );
+}
+
 /** "Equilíbrio" (by request, 2026-12-25): over the fork/shock pill, since it
  * speaks of both. Redrawn the day after, when it read as cluttered: the
  * answer first with the comparison of setups' bike beside it (its line down
- * at the end that rode deeper), a bar per end, one thing to do, and the
- * figures behind "Ver detalhes". */
+ * at the end that rode deeper), one bar for the two (2026-12-27; it was one
+ * per end), what a missing reading waits for, and each end's figures behind "Ver detalhes". */
 function Balance({
   b,
   setup,
@@ -2721,6 +2802,7 @@ function Balance({
   locale: Locale;
 }) {
   const w = t.balance;
+  const adminUi = useAdminUi();
   const [open, setOpen] = useState(false);
   const detailsId = useId();
   const points = (n: number) => proNumber(Math.abs(n), locale, 0);
@@ -2728,8 +2810,20 @@ function Balance({
     b[s].sagPct == null ? null : b[s].usualPct - b[s].sagPct;
   const badZero = SIDES.find((s) => b[s].zero === "invalid");
   const { step } = b;
+  // To the tenth shown, so the three figures add up on screen.
+  const tenth = (n: number) => Math.round(n * 10) / 10;
+  const deg = (n: number) => `${proNumber(n, locale, 1)}°`;
+  const angle = b.headAngle && {
+    ride: tenth(b.headAngle.rideDeg),
+    sag: tenth(b.headAngle.sagDeg),
+    by: tenth(tenth(b.headAngle.sagDeg) - tenth(b.headAngle.rideDeg)),
+  };
   const judged = b.reliable && b.pastSagPct != null;
-  const answer = !b.reliable
+  const [before, figure, after] =
+    b.deeper === "fork" || b.deeper === "shock"
+      ? w.deeper(b.deeper, points(b.pastSagPct!))
+      : [];
+  const answer: { title: string; text: ReactNode } = !b.reliable
     ? { title: w.unreliable, text: w.unreliableText }
     : b.deeper == null || b.pastSagPct == null
       ? {
@@ -2740,13 +2834,26 @@ function Balance({
         ? { title: w.even, text: w.evenText }
         : {
             title: w.answer[step.side][step.firmer ? "low" : "high"],
-            text: `${w.deeper(b.deeper, points(b.pastSagPct))} ${w.feel[b.deeper]}`,
+            text: (
+              <>
+                {before}
+                {/* The figure the answer stands on (by request,
+                    2026-12-27). */}
+                <strong className="text-[17px] font-semibold text-foreground">
+                  {figure}
+                </strong>
+                {after} {w.feel[b.deeper]}
+              </>
+            ),
           };
+  // What a reading waits for is for everyone; the SAG to measure again only
+  // for the Admin view (by request, 2026-12-27) — the details still say "if
+  // the SAG holds" to all.
   const todo = badZero
     ? { title: w.calibrate(badZero), text: w.calibrateText }
     : !judged
       ? { title: w.fillSag, text: w.fillSagText }
-      : step
+      : step && adminUi
         ? {
             title: w.measure(step.side),
             text: w.measureWhy(step.sagOff, pct(step.sagPct, locale)),
@@ -2780,7 +2887,8 @@ function Balance({
       <div
         className={cn(
           "mt-3 grid items-center gap-x-10",
-          judged && "@min-[640px]:grid-cols-[minmax(0,1fr)_300px]",
+          judged &&
+            "@min-[640px]:grid-cols-[minmax(0,1fr)_300px] @min-[760px]:grid-cols-[minmax(0,1fr)_390px]",
         )}
       >
         <div>
@@ -2790,55 +2898,56 @@ function Balance({
           <p className="mt-1.5 max-w-prose text-[15px] text-muted-foreground">
             {answer.text}
           </p>
+          {/* As wide as this column (by request, 2026-12-27). */}
+          {judged && (
+            <BalanceScale
+              pastSagPct={b.pastSagPct!}
+              warn={step != null}
+              label={pct(Math.abs(b.pastSagPct!), locale)}
+              words={{ ...w.scale, even: w.even }}
+            />
+          )}
         </div>
         {judged && (
-          <BikeBalanceArt
-            className="mx-auto max-w-[300px] @min-[640px]:-mt-6"
-            BikeMark={BikeMark}
-            lines={[
-              {
-                key: "balance",
-                pitchDeg: b.pastSagPct! * BALANCE_DEG_PER_POINT,
-                colour: SAG_LINE_COLOUR,
-                label: w.points(points(b.pastSagPct!)),
-              },
-            ]}
-          />
+          <div className="mx-auto w-full max-w-[300px] @min-[640px]:-mt-6 @min-[760px]:max-w-[390px]">
+            {/* The head angle on the pill (by request, 2026-12-27: a share
+                of the travel said nothing), and what it means under it.
+                Without the frame's geometry, the share it had. */}
+            <BikeBalanceArt
+              // Drawn in fixed pixels, so it grows whole (by request,
+              // 2026-12-27) where the card has the room.
+              className="[--bike-line:2.2px] @min-[760px]:[zoom:1.3]"
+              BikeMark={BikeMark}
+              lines={[
+                {
+                  key: "balance",
+                  pitchDeg: b.pastSagPct! * BALANCE_DEG_PER_POINT,
+                  colour: SAG_LINE_COLOUR,
+                  label: angle
+                    ? deg(angle.ride)
+                    : w.points(points(b.pastSagPct!)),
+                },
+              ]}
+            />
+            <p className="text-center text-[13px] text-muted-foreground @min-[760px]:text-[15px]">
+              {angle ? (
+                <>
+                  <span className="block font-medium text-foreground">
+                    {w.headAngle}: {deg(angle.ride)}
+                  </span>
+                  {w.headAngleText(
+                    angle.by === 0 ? null : deg(Math.abs(angle.by)),
+                    angle.by > 0,
+                    deg(angle.sag),
+                  )}
+                </>
+              ) : (
+                w.noHeadAngle
+              )}
+            </p>
+          </div>
         )}
       </div>
-
-      {b.reliable && (
-        <dl className="mt-4 space-y-4">
-          {SIDES.map((s) => {
-            const off = past(s);
-            const out = step?.side === s;
-            return (
-              <div
-                key={s}
-                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-2 @min-[640px]:grid-cols-[90px_minmax(0,1fr)_110px]"
-              >
-                <dt className="text-[15px] font-medium">{w.ends[s]}</dt>
-                <dd
-                  className={cn(
-                    "text-right text-sm tabular-nums @min-[640px]:order-last",
-                    out ? "font-semibold" : "text-muted-foreground",
-                  )}
-                >
-                  {off == null
-                    ? pct(b[s].usualPct, locale)
-                    : Math.abs(off) < NEAR_SAG_PCT
-                      ? w.nearSag
-                      : w.offSag(off > 0, points(off))}
-                </dd>
-                <div className="relative col-span-2 @min-[640px]:col-span-1">
-                  <Bar share={b[s].usualPct} attention={out} />
-                  {b[s].sagPct != null && <SagMark pct={b[s].sagPct} />}
-                </div>
-              </div>
-            );
-          })}
-        </dl>
-      )}
 
       {todo && (
         <div className="mt-6 flex items-start gap-3 rounded-[14px] bg-muted px-4 py-3.5 text-[15px]">
@@ -2868,19 +2977,25 @@ function Balance({
       </button>
       <Collapsible show={open}>
         <div id={detailsId} className="pt-3 text-sm">
-          {/* Bars and not a table (by request, 2026-12-26). */}
-          <div className="grid gap-x-12 gap-y-6 @min-[640px]:grid-cols-2">
+          {/* Bars and not a table (by request, 2026-12-26), a card each
+              (2026-12-27). */}
+          <div className="grid gap-3 @min-[640px]:grid-cols-2">
             {(
               [
                 ["usualPct", w.usual],
                 ["usedPct", w.used],
               ] as const
             ).map(([key, label]) => (
-              <div key={key} className="min-w-0">
+              <div
+                key={key}
+                className="min-w-0 rounded-[14px] border border-border p-4 @min-[640px]:p-5"
+              >
                 <h3 className="font-medium text-muted-foreground">{label}</h3>
                 <dl className="mt-3 space-y-4">
                   {SIDES.map((s) => {
                     const sag = key === "usualPct" ? b[s].sagPct : null;
+                    const off = sag == null ? null : past(s);
+                    const out = off != null && step?.side === s;
                     return (
                       <div key={s}>
                         <div className="flex items-baseline justify-between gap-3">
@@ -2909,9 +3024,21 @@ function Balance({
                           </dd>
                         </div>
                         <div className="relative mt-1.5">
-                          <Bar share={b[s][key]} />
+                          <Bar share={b[s][key]} warn={out} />
                           {sag != null && <SagMark pct={sag} />}
                         </div>
+                        {off != null && b.reliable && (
+                          <p
+                            className={cn(
+                              "mt-2 text-[13px] tabular-nums",
+                              out ? "font-semibold" : "text-muted-foreground",
+                            )}
+                          >
+                            {Math.abs(off) < NEAR_SAG_PCT
+                              ? w.nearSag
+                              : w.offSag(off > 0, points(off))}
+                          </p>
+                        )}
                       </div>
                     );
                   })}

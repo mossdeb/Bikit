@@ -67,31 +67,45 @@ const en = {
     },
     even: "Balanced",
     evenText: "The front and the rear sat alike, against each one's SAG.",
-    deeper: (s: SuspensionSide, points: string): string =>
+    /** In three parts: the middle one is set apart. */
+    deeper: (s: SuspensionSide, points: string): [string, string, string] =>
       s === "shock"
-        ? `The rear rode ${points} points deeper than the front.`
-        : `The front rode ${points} points deeper than the rear.`,
+        ? ["The rear rode ", `${points}% of travel deeper`, " than the front."]
+        : ["The front rode ", `${points}% of travel deeper`, " than the rear."],
     feel: {
       shock: "It usually feels like a light front in the turns.",
       fork: "It usually feels like nervous steering and a loose rear under braking.",
     },
     noSag: "SAG missing",
     noSagText: (s: SuspensionSide, points: string): string =>
-      `The ${s} sat ${points} points deeper, but without both SAGs there is no telling whether that is expected.`,
+      `The ${s} sat ${points}% of travel deeper, but without both SAGs there is no telling whether that is expected.`,
     unreliable: "No reliable reading",
     unreliableText: "The balance cannot be judged in this session.",
-    points: (n: string): string => `${n} ${n === "1" ? "point" : "points"}`,
-    ends: { fork: "Front", shock: "Rear" },
-    nearSag: "near its SAG",
+    points: (n: string): string => `${n}% of travel`,
+    headAngle: "Head angle while riding",
+    /** `by` null when it is the SAG's own. */
+    headAngleText: (
+      by: string | null,
+      slacker: boolean,
+      sag: string,
+    ): string =>
+      by == null
+        ? `The same as at SAG (${sag}).`
+        : `${by} ${slacker ? "slacker" : "steeper"} than at SAG (${sag}).`,
+    noHeadAngle:
+      "Fill in the frame's geometry in the Bike setup to see the head angle.",
+    scale: { fork: "Front deeper", shock: "Rear deeper" },
+    nearSag: "Near its SAG",
     offSag: (deeper: boolean, points: string): string =>
-      `${deeper ? "+" : "−"}${points} points`,
-    /** The one thing to do: measure before changing, since a wrong SAG makes
-     * up a difference by itself. */
+      `${deeper ? "+" : "−"}${points}% of travel from its SAG`,
+    /** Measure before changing, since a wrong SAG makes up a difference by
+     * itself. Admin view only. */
     measure: (s: SuspensionSide): string => `Measure the ${s}'s SAG again.`,
     measureWhy: (off: BalanceStep["sagOff"], sag: string): string =>
       off
         ? `${sag} is ${off} and may be making up the difference.`
         : `Confirm the ${sag} before changing the setup.`,
+    /** What a reading waits for. */
     fillSag: "Fill in both SAGs.",
     fillSagText: "They are in the Bike setup.",
     calibrate: (s: SuspensionSide): string => `Calibrate the ${s}.`,
@@ -100,8 +114,7 @@ const en = {
     hideDetails: "Hide details",
     usual: "Usual position",
     used: "Travel used",
-    howTo:
-      "Shares of each one's travel. The points are how far each end rode from its own SAG, the mark on its bar.",
+    howTo: "Shares of each one's travel. The mark on each bar is its SAG.",
     then: (s: BalanceStep, sag: string): string =>
       `If the ${sag} SAG holds, try ${
         s.coil
@@ -226,7 +239,7 @@ const en = {
       entries: (s: SuspensionSide, l: SuspensionDocLimits) => [
         {
           title: "Balance",
-          text: `Each end's usual position and deepest point, as a share of its travel. A shock usually runs deeper than a fork, so each is read against its own SAG. Less than ${l.lowRidePct} points apart, they rode alike. It needs both zeros to be right.`,
+          text: `Each end's usual position and deepest point, as a share of its travel. A shock usually runs deeper than a fork, so each is read against its own SAG. Less than ${l.lowRidePct}% of travel apart, they rode alike. It needs both zeros to be right.`,
         },
         {
           title: "Travel zones",
@@ -608,21 +621,37 @@ const pt: typeof en = {
     evenText: "A frente e a traseira andaram iguais, face ao SAG de cada uma.",
     deeper: (s, points) =>
       s === "shock"
-        ? `A traseira andou ${points} pontos mais funda do que a frente.`
-        : `A frente andou ${points} pontos mais funda do que a traseira.`,
+        ? [
+            "A traseira andou ",
+            `${points}% do curso mais funda`,
+            " do que a frente.",
+          ]
+        : [
+            "A frente andou ",
+            `${points}% do curso mais funda`,
+            " do que a traseira.",
+          ],
     feel: {
       shock: "Costuma sentir-se como uma frente leve nas curvas.",
       fork: "Costuma sentir-se como uma direção nervosa e uma traseira solta nas travagens.",
     },
     noSag: "Falta o SAG",
     noSagText: (s, points) =>
-      `O ${s === "fork" ? "garfo" : "amortecedor"} andou ${points} pontos mais fundo, mas sem os dois SAG não dá para saber se é o esperado.`,
+      `O ${s === "fork" ? "garfo" : "amortecedor"} andou ${points}% do curso mais fundo, mas sem os dois SAG não dá para saber se é o esperado.`,
     unreliable: "Sem leitura fiável",
     unreliableText: "Nesta sessão não dá para avaliar o equilíbrio.",
-    points: (n) => `${n} ${n === "1" ? "ponto" : "pontos"}`,
-    ends: { fork: "Frente", shock: "Traseira" },
-    nearSag: "perto do SAG",
-    offSag: (deeper, points) => `${deeper ? "+" : "−"}${points} pontos`,
+    points: (n) => `${n}% do curso`,
+    headAngle: "Ângulo de direção a andar",
+    headAngleText: (by, slacker, sag) =>
+      by == null
+        ? `Igual ao do SAG (${sag}).`
+        : `${by} mais ${slacker ? "aberto" : "fechado"} do que no SAG (${sag}).`,
+    noHeadAngle:
+      "Preenche a geometria do quadro no Bike setup para ver o ângulo de direção.",
+    scale: { fork: "Frente mais funda", shock: "Traseira mais funda" },
+    nearSag: "Perto do SAG",
+    offSag: (deeper, points) =>
+      `${deeper ? "+" : "−"}${points}% do curso face ao SAG`,
     measure: (s) =>
       `Mede de novo o SAG do ${s === "fork" ? "garfo" : "amortecedor"}.`,
     measureWhy: (off, sag) =>
@@ -637,8 +666,7 @@ const pt: typeof en = {
     hideDetails: "Esconder detalhes",
     usual: "Posição habitual",
     used: "Curso utilizado",
-    howTo:
-      "Percentagens do curso de cada um. Os pontos dizem a que distância cada lado andou do seu SAG, que é a marca na barra.",
+    howTo: "Percentagens do curso de cada um. A marca em cada barra é o SAG.",
     then: (s, sag) =>
       `Se o SAG de ${sag} se confirmar, experimenta ${
         s.coil
@@ -759,7 +787,7 @@ const pt: typeof en = {
       entries: (s, l) => [
         {
           title: "Equilíbrio",
-          text: `A posição habitual e o ponto mais fundo de cada lado, em percentagem do curso. O amortecedor costuma andar mais fundo do que o garfo, por isso cada um é comparado com o seu SAG. Com menos de ${l.lowRidePct} pontos de diferença, andaram equilibrados. Só é fiável com os dois zeros certos.`,
+          text: `A posição habitual e o ponto mais fundo de cada lado, em percentagem do curso. O amortecedor costuma andar mais fundo do que o garfo, por isso cada um é comparado com o seu SAG. Com menos de ${l.lowRidePct}% do curso de diferença, andaram equilibrados. Só é fiável com os dois zeros certos.`,
         },
         {
           title: "Zonas do curso",
