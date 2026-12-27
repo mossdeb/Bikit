@@ -3343,6 +3343,10 @@ export function ImuSessionAnalysis({
       unit: "m",
       label: t.resume.trackDrop,
     });
+  // The track editor on this run, where the account has it.
+  const trackHref = perfectRun
+    ? `/pro/sessoes/${sessionId}/pista${ownTrack ? `?pista=${ownTrack.track.id}` : ""}`
+    : undefined;
   const trackCard = hasGps && (
     <TrackHighlightCard
       label={t.resume.track}
@@ -3350,11 +3354,7 @@ export function ImuSessionAnalysis({
       name={ownTrack ? ownTrack.track.name : t.resume.noTrack}
       none={!ownTrack}
       editLabel={t.resume.editTrack}
-      href={
-        perfectRun
-          ? `/pro/sessoes/${sessionId}/pista${ownTrack ? `?pista=${ownTrack.track.id}` : ""}`
-          : undefined
-      }
+      href={trackHref}
     />
   );
   // The overview's highlights, the numbers the recording boils down to.
@@ -4292,6 +4292,8 @@ export function ImuSessionAnalysis({
             active={tab}
             onChange={setTab}
             sectorsReady={sectorsView != null}
+            hasTrack={ownTrack != null}
+            trackHref={hasGps ? trackHref : undefined}
             suspension={data.suspension != null}
             motorbike={engineFilter}
             trailing={
@@ -7500,6 +7502,8 @@ function SessionTabs({
   active,
   onChange,
   sectorsReady,
+  hasTrack,
+  trackHref,
   suspension,
   motorbike,
   trailing,
@@ -7512,6 +7516,11 @@ function SessionTabs({
   onChange: (tab: SessionTabId) => void;
   /** Whether this recording has sectors to show: a track with lines. */
   sectorsReady: boolean;
+  /** Whether the run is on a track at all: without sectors, the hint asks
+   * for a track, or for lines on the one it has. */
+  hasTrack: boolean;
+  /** The track editor, for the hint's link; absent without GPS or access. */
+  trackHref?: string;
   /** A motorbike's recording: its sectors are laps' too, and the tab says
    * so (by request, 2026-12-16 — motorbikes only). */
   motorbike: boolean;
@@ -7563,24 +7572,58 @@ function SessionTabs({
         >
           {tabs.map(({ id, label, Icon, ready }) => {
             const on = id === active;
+            const className = cn(
+              "flex h-[42px] items-center gap-2 rounded-full px-5 text-base font-medium whitespace-nowrap transition-colors",
+              on
+                ? "bg-foreground text-background"
+                : ready
+                  ? "cursor-pointer text-muted-foreground hover:text-foreground"
+                  : "cursor-help text-muted-foreground/60",
+            );
+            // Not ready: the tab says what is missing and links to it (by
+            // request, 2026-12-27). A popover and not a tooltip: it opens on
+            // hover, but also on a tap, and its link can be reached.
+            if (!ready)
+              return (
+                <Popover key={id}>
+                  <PopoverTrigger
+                    openOnHover
+                    delay={150}
+                    closeDelay={150}
+                    role="tab"
+                    aria-selected={false}
+                    aria-disabled
+                    aria-label={label}
+                    className={className}
+                  >
+                    <Icon className="size-4 shrink-0" />
+                    {label}
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="center"
+                    className="flex w-max max-w-[calc(100vw-30px)] flex-wrap items-center gap-x-2 px-3.5 py-2.5 text-sm"
+                  >
+                    <span>{hasTrack ? t.tabs.needsLines : t.tabs.needsTrack}</span>
+                    {trackHref && (
+                      <Link
+                        href={trackHref}
+                        className="font-semibold underline underline-offset-4"
+                      >
+                        {hasTrack ? t.tabs.editTrack : t.tabs.assignTrack}
+                      </Link>
+                    )}
+                  </PopoverContent>
+                </Popover>
+              );
             return (
               <button
                 key={id}
                 type="button"
                 role="tab"
                 aria-selected={on}
-                aria-disabled={!ready}
                 aria-label={label}
-                title={ready ? undefined : t.tabs.noSectors}
-                onClick={() => ready && onChange(id)}
-                className={cn(
-                  "flex h-[42px] items-center gap-2 rounded-full px-5 text-base font-medium whitespace-nowrap transition-colors",
-                  on
-                    ? "bg-foreground text-background"
-                    : ready
-                      ? "cursor-pointer text-muted-foreground hover:text-foreground"
-                      : "cursor-not-allowed text-muted-foreground/60",
-                )}
+                onClick={() => onChange(id)}
+                className={className}
               >
                 <Icon className="size-4 shrink-0" />
                 {label}
