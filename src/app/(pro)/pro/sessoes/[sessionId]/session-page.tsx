@@ -468,30 +468,34 @@ export async function SessionPage({
                   sagHistory={sagHistory}
                   presets={setupPresets}
                 />
-                <Link
-                  href={`/pro/sessoes/${session.id}/afinacoes`}
-                  className={cn(
-                    "inline-flex shrink-0 items-center gap-2.5 rounded-[14px] border border-border bg-card px-5 py-3 font-semibold",
-                    CLICKABLE_CARD_HOVER,
-                  )}
-                >
-                  <ArrowLeftRight
-                    className="size-[18px] text-foreground"
-                    strokeWidth={2.1}
-                    aria-hidden
-                  />
-                  {t.report.compareSetups}
-                </Link>
-                <Link
-                  href={`/pro/sessoes/${session.id}/relatorio`}
-                  className={cn(
-                    "inline-flex shrink-0 items-center gap-2.5 rounded-[14px] border border-border bg-card px-5 py-3 font-semibold",
-                    CLICKABLE_CARD_HOVER,
-                  )}
-                >
-                  <ImuDocGlyph className="h-auto w-[18px] text-foreground [&_path]:[stroke-width:2.1]" />
-                  {t.sessions.page.report}
-                </Link>
+                {/* The comparison and the report: the Admin view only, for now
+                    (by request, 2026-12-27). Their pages are gated too. */}
+                <AdminOnly>
+                  <Link
+                    href={`/pro/sessoes/${session.id}/afinacoes`}
+                    className={cn(
+                      "inline-flex shrink-0 items-center gap-2.5 rounded-[14px] border border-border bg-card px-5 py-3 font-semibold",
+                      CLICKABLE_CARD_HOVER,
+                    )}
+                  >
+                    <ArrowLeftRight
+                      className="size-[18px] text-foreground"
+                      strokeWidth={2.1}
+                      aria-hidden
+                    />
+                    {t.report.compareSetups}
+                  </Link>
+                  <Link
+                    href={`/pro/sessoes/${session.id}/relatorio`}
+                    className={cn(
+                      "inline-flex shrink-0 items-center gap-2.5 rounded-[14px] border border-border bg-card px-5 py-3 font-semibold",
+                      CLICKABLE_CARD_HOVER,
+                    )}
+                  >
+                    <ImuDocGlyph className="h-auto w-[18px] text-foreground [&_path]:[stroke-width:2.1]" />
+                    {t.sessions.page.report}
+                  </Link>
+                </AdminOnly>
                 {/* The session's settings — name, rider, bike, group,
                     the file and deleting — beside the report. */}
                 <ImuSessionSettings

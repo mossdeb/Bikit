@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { hasLabAccess } from "@/lib/lab-access";
+import { isAdmin } from "@/lib/lab-access";
 import { localeFromMetadata } from "@/lib/i18n";
 import { ImuSetupCompareView } from "@/components/imu-setup-compare-view";
 import type { ImuSnapshotCandidate } from "@/components/imu-snapshot-view";
@@ -20,7 +20,7 @@ import { isTrackIndex, trackIndexCoverage } from "@/lib/imu/snapshot";
  * a session's report; that session is the reference, and the lines are
  * every other run of the same bike by the same rider on the same trail —
  * the earlier track covering this one's outline, the report's own rule.
- * Same gate as the rest of the lab. The page serves the runs; their files
+ * The owner only, for now. The page serves the runs; their files
  * are read in the browser, one at a time as they arrive.
  */
 export default async function ImuSetupComparePage({
@@ -34,7 +34,8 @@ export default async function ImuSetupComparePage({
   const email = userData?.claims?.email as string | undefined;
   const userId = userData?.claims?.sub as string | undefined;
   const locale = localeFromMetadata(userData?.claims?.user_metadata);
-  if (!userId || !hasLabAccess(email)) notFound();
+  // The owner only, for now (by request, 2026-12-27).
+  if (!userId || !isAdmin(email)) notFound();
 
   const sessionColumns =
     "id, name, rider_name, bike_id, group_id, mount_orientation, setup_id, created_at, storage_path, track_index, trim_start_ms, trim_end_ms, rider_sag, engine_filter";

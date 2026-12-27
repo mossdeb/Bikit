@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { hasLabAccess } from "@/lib/lab-access";
+import { isAdmin } from "@/lib/lab-access";
 import { localeFromMetadata } from "@/lib/i18n";
 import { getProDictionary, proNumber } from "@/lib/i18n/pro";
 import { formatDate } from "@/lib/format";
@@ -27,8 +27,8 @@ import {
 
 /**
  * Lab: one IMU session's report — the recording read as bike, rider and
- * trail, and under them the Snapshots it passes through. Same gate and the
- * same row as the analysis page; the file itself is downloaded by the
+ * trail, and under them the Snapshots it passes through. The owner only,
+ * for now, and the same row as the analysis page; the file itself is downloaded by the
  * client component from Storage, where RLS guards it a second time. The
  * back chevron in the app header returns to the analysis (HeaderBackButton
  * has this route).
@@ -50,7 +50,8 @@ export default async function ImuSessionReportPage({
   const { data: userData } = await supabase.auth.getClaims();
   const email = userData?.claims?.email as string | undefined;
   const userId = userData?.claims?.sub as string | undefined;
-  if (!userId || !hasLabAccess(email)) notFound();
+  // The owner only, for now (by request, 2026-12-27).
+  if (!userId || !isAdmin(email)) notFound();
   const locale = localeFromMetadata(userData?.claims?.user_metadata);
   const t = getProDictionary(locale);
 

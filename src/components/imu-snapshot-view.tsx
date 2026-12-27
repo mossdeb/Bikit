@@ -84,7 +84,7 @@ import {
   setupSummary,
   type ImuSetupValues,
 } from "@/lib/imu/setup";
-import { AdminOnly } from "@/components/admin-ui";
+import { AdminOnly, useAdminUi } from "@/components/admin-ui";
 
 /**
  * A Snapshot's page: the reference pass pinned at the top, and under it
@@ -436,6 +436,7 @@ export function ImuSnapshotView({
   savedName?: string | null;
 }) {
   const t = useProDict();
+  const adminUi = useAdminUi();
   const locale = useProLocale();
   // Without a loader of its own (the analysis page lends its cache), the
   // view downloads each session itself, with the errors in the reader's
@@ -833,7 +834,8 @@ export function ImuSnapshotView({
     <SnapshotSettings
       id={snapshot.id}
       name={snapshot.name}
-      afterDeleteHref={`/pro/sessoes/${fromSessionId}/relatorio`}
+      // The report is the Admin view's for now (2026-12-27).
+      afterDeleteHref={`/pro/sessoes/${fromSessionId}${adminUi ? "/relatorio" : ""}`}
     />
   );
 

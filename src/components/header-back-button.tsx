@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, type MouseEvent } from "react";
 import { ChevronLeft, Pencil } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useAdminUi } from "@/components/admin-ui";
 
 /** Matches a bike's detail page or one of its components' detail pages
  * (not /bikes, /bikes/new, or nested edit/new/interventions routes) —
@@ -27,7 +28,7 @@ export function useIsBikeDetailPage() {
  * plus the legal documents reached from Settings. */
 const MOBILE_BACK_ROUTES: {
   re: RegExp;
-  backHref: (m: RegExpMatchArray) => string;
+  backHref: (m: RegExpMatchArray, adminUi: boolean) => string;
   /** Keep the chevron on desktop too. For the routes without it that is not
    * an omission — their page carries a breadcrumb of its own — but the IMU
    * session has neither, so on a wide screen it left no way back but the
@@ -72,10 +73,13 @@ const MOBILE_BACK_ROUTES: {
     fromHistory: true,
   },
   // A Snapshot lives under the session it was made from, and back is that
-  // session's report — where the Snapshot is listed (by request).
+  // session's report — where the Snapshot is listed (by request). The
+  // report is the Admin view's for now (2026-12-27); the rest go back to
+  // the session.
   {
     re: /^\/pro\/sessoes\/([^/]+)\/snapshots\/[^/]+$/,
-    backHref: (m) => `/pro/sessoes/${m[1]}/relatorio`,
+    backHref: (m, adminUi) =>
+      `/pro/sessoes/${m[1]}${adminUi ? "/relatorio" : ""}`,
     alsoDesktop: true,
     fromHistory: true,
   },
@@ -175,6 +179,7 @@ function useTrail(pathname: string) {
 export function HeaderBackButton({ className }: { className?: string }) {
   const pathname = usePathname();
   const router = useRouter();
+  const adminUi = useAdminUi();
   useTrail(pathname);
 
   // Back to the page before, when this tab walked here from one and the
@@ -212,7 +217,7 @@ export function HeaderBackButton({ className }: { className?: string }) {
     if (!match) continue;
     return (
       <Link
-        href={route.backHref(match)}
+        href={route.backHref(match, adminUi)}
         aria-label="Back"
         onClick={route.fromHistory ? backThroughHistory : undefined}
         className={cn(
