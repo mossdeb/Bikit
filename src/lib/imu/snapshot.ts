@@ -92,8 +92,12 @@ const MIN_HEADING_BASE_M = 1;
  * direction (cos 0.3) — a line crossed sideways is a trail that meets this
  * one, not a pass along it. */
 const MIN_ALIGNMENT = 0.3;
-/** A segment shorter than this, m, is a stopped bike's jitter, not travel. */
+/** A segment shorter than this, m, may be a stopped bike's jitter: alone it
+ * proves no travel, and the fixes around it are asked (slowCrossing). */
 const MIN_SEGMENT_M = 0.5;
+/** …for this long at most, ms, from behind the line to past it: a bike
+ * rolling to its stop, not one standing on the line. */
+const SLOW_CROSSING_MS = 5000;
 /** A pass may take this multiple of the reference's time, or the reference
  * plus the slack, whichever is longer: room for a stop — R0045 stood still
  * for up to 12 s inside three of R0050's corners — without pairing an entry
@@ -434,6 +438,38 @@ export function prepareSnapshotSession(
   };
 }
 
+/**
+ * Whether the bike rolled through a gate too slowly for one segment to show
+ * it (2026-12-27: R0246 braked across Cabeço's finish at 4.5 km/h, 0.25 m
+ * between fixes 200 ms apart, and read as never having finished). The fixes
+ * either side of segment `k` must reach MIN_SEGMENT_M behind the line and as
+ * far past it, heading its way, within SLOW_CROSSING_MS, with no hole and no
+ * later crossing on the way: jitter on the line does neither.
+ */
+function slowCrossing(
+  track: SnapshotTrack,
+  k: number,
+  /** A fix along the gate's direction and across it, m from its centre. */
+  at: (k: number) => [number, number],
+): boolean {
+  const t = track.tMs;
+  let from = k;
+  while (at(from)[0] > -MIN_SEGMENT_M) {
+    if (from === 0 || t[from] - t[from - 1] > MAX_FIX_GAP_MS) return false;
+    from--;
+  }
+  let to = k + 1;
+  while (at(to)[0] < MIN_SEGMENT_M) {
+    if (at(to)[0] < 0) return false;
+    if (to + 1 >= t.length || t[to + 1] - t[to] > MAX_FIX_GAP_MS) return false;
+    to++;
+  }
+  if (t[to] - t[from] > SLOW_CROSSING_MS) return false;
+  const [a0, c0] = at(from);
+  const [a1, c1] = at(to);
+  return (a1 - a0) / Math.hypot(a1 - a0, c1 - c0) >= MIN_ALIGNMENT;
+}
+
 /** The times a track crosses a gate forwards, ms. */
 function crossings(track: SnapshotTrack, gate: SnapshotGate): number[] {
   const hx = Math.sin(gate.headingDeg * RAD);
@@ -442,6 +478,10 @@ function crossings(track: SnapshotTrack, gate: SnapshotGate): number[] {
   const x = (k: number) =>
     (track.lonDeg[k] - gate.lonDeg) * RAD * EARTH_R * cosLat;
   const y = (k: number) => (track.latDeg[k] - gate.latDeg) * RAD * EARTH_R;
+  const along = (k: number): [number, number] => [
+    x(k) * hx + y(k) * hy,
+    y(k) * hx - x(k) * hy,
+  ];
   const out: number[] = [];
   for (let k = 0; k + 1 < track.tMs.length; k++) {
     const t0 = track.tMs[k];
@@ -457,8 +497,10 @@ function crossings(track: SnapshotTrack, gate: SnapshotGate): number[] {
     const sB = bx * hx + by * hy;
     if (!(sA < 0 && sB >= 0)) continue;
     const segM = Math.hypot(bx - ax, by - ay);
-    if (segM < MIN_SEGMENT_M) continue;
-    if (((bx - ax) * hx + (by - ay) * hy) / segM < MIN_ALIGNMENT) continue;
+    if (segM < MIN_SEGMENT_M) {
+      if (!slowCrossing(track, k, along)) continue;
+    } else if (((bx - ax) * hx + (by - ay) * hy) / segM < MIN_ALIGNMENT)
+      continue;
     const f = -sA / (sB - sA);
     const cx = ax + f * (bx - ax);
     const cy = ay + f * (by - ay);

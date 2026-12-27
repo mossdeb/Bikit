@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { GpsChannels, ImuSessionData } from "./format";
 import {
   findSnapshotPasses,
+  lineCrossings,
   passWithinGates,
   prepareSnapshotSession,
 } from "./snapshot";
@@ -537,5 +538,73 @@ describe("findSameTrack", () => {
     };
     expect(findSameTrack(reversed, [casaVelha])).toBeNull();
     expect(findSameTrack({ ...casaDh, laps: true }, [casaVelha])).toBeNull();
+  });
+});
+
+describe("a line crossed slowly", () => {
+  const M = (Math.PI / 180) * R;
+  const line = (northM: number) => ({
+    latDeg: LAT0 + northM / M,
+    lonDeg: LON0,
+    headingDeg: 0,
+    halfWidthM: 12,
+  });
+  const definition = {
+    entry: line(10),
+    exit: line(100),
+    referenceDurationMs: 20_000,
+  };
+  /** Fixes 200 ms apart at these metres north. */
+  const along = (north: number[]) =>
+    ({
+      track: {
+        tMs: north.map((_, k) => k * 200),
+        latDeg: north.map((m) => LAT0 + m / M),
+        lonDeg: north.map(() => LON0),
+        distM: north,
+      },
+    }) as never;
+  /** Down to 95 m at 5 m/s, a metre a fix. */
+  const down = Array.from({ length: 96 }, (_, k) => k);
+
+  it("counts a bike braking to a stop just past the finish", () => {
+    const ride = [
+      ...down,
+      97,
+      98.5,
+      99.2,
+      99.45,
+      99.7,
+      99.9,
+      100.15,
+      100.4,
+      100.6,
+    ];
+    const runs = findTimedRuns(along(ride), definition);
+    expect(runs).toHaveLength(1);
+    // 99.9 → 100.15 m, fixes 101 and 102: 0.4 of the way.
+    expect(runs[0].exitMs).toBeCloseTo(101.4 * 200, 0);
+  });
+
+  it("does not count a bike trembling on the line", () => {
+    const jitter = Array.from({ length: 60 }, (_, k) => (k % 2 ? 100.2 : 99.8));
+    expect(
+      findTimedRuns(along([...down, 97, 98.5, 99.2, ...jitter]), definition),
+    ).toHaveLength(0);
+  });
+
+  it("does not count a bike that stood on the line before moving on", () => {
+    const stood = Array.from({ length: 40 }, () => 99.8);
+    expect(
+      findTimedRuns(
+        along([...down, 97, 98.5, 99.2, ...stood, 100.1, 100.3, 100.6]),
+        definition,
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("does not count a slow roll backwards over it", () => {
+    const back = Array.from({ length: 12 }, (_, k) => 101 - k * 0.2);
+    expect(lineCrossings(along(back), definition.exit)).toHaveLength(0);
   });
 });
