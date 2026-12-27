@@ -2738,7 +2738,9 @@ function BalanceScale({
   const reach = Math.max(-1, Math.min(1, pastSagPct / BALANCE_SCALE_PCT));
   // The dot keeps inside the bar's round ends.
   const at = 50 - reach * 48.5;
-  const colour = warn ? "bg-[#b45309] dark:bg-warning" : "bg-foreground";
+  // Lime only when even, the band with it (by request, 2026-12-27); out of
+  // it, the band is grey and the dot the warnings' orange.
+  const colour = warn ? "bg-[#b45309] dark:bg-warning" : "bg-primary";
   const tie = (BALANCE_TIE_PCT / BALANCE_SCALE_PCT) * 48.5;
   // Out of the band, the stretch starts at its edge and leaves it whole.
   const from = warn ? 50 - Math.sign(reach) * tie : 50;
@@ -2757,9 +2759,27 @@ function BalanceScale({
       </div>
       <div className="relative h-2 rounded-full bg-[#ececee] dark:bg-emphasis">
         <span
-          className="absolute inset-y-0 bg-foreground/15"
-          style={{ left: `${50 - tie}%`, right: `${50 - tie}%` }}
+          className={cn(
+            "absolute inset-y-0",
+            warn ? "bg-foreground/15" : "bg-primary/35",
+          )}
+          // Off the band, its half on the dot's side is the pale orange's.
+          style={{
+            left: `${warn && reach > 0 ? 50 : 50 - tie}%`,
+            right: `${warn && reach < 0 ? 50 : 50 - tie}%`,
+          }}
         />
+        {/* The band's half on the dot's side, in a pale orange up to the middle
+            (by request, 2026-12-27). */}
+        {warn && (
+          <span
+            className="absolute inset-y-0 bg-[#b45309]/25 dark:bg-warning/45"
+            style={{
+              left: `${Math.min(from, 50)}%`,
+              right: `${100 - Math.max(from, 50)}%`,
+            }}
+          />
+        )}
         <span
           className={cn("absolute inset-y-0", colour)}
           style={{
