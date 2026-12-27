@@ -83,8 +83,10 @@ function FolderIcon({ className }: { className?: string }) {
   );
 }
 
-/** The pencil beside a group's line, and the dialog it opens: the name and
- * nothing else (by request, 2026-12-24). */
+/** The pencil beside a group's date, and the dialog it opens: the name and
+ * nothing else (by request, 2026-12-24). It shows with the pointer on the
+ * line (by request, 2026-12-27) or the keyboard on it; a touch screen, which
+ * has no hover, always shows it. */
 function RenameGroup({ id, name }: { id: string; name: string }) {
   const router = useRouter();
   const t = useProDict();
@@ -121,7 +123,7 @@ function RenameGroup({ id, name }: { id: string; name: string }) {
     >
       <DialogTrigger
         aria-label={t.sessions.group.renameAria(name)}
-        className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/head:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
       >
         <Pencil className="size-4" aria-hidden />
       </DialogTrigger>
@@ -210,13 +212,13 @@ export function ImuSessionGroupSection({
 
   return (
     <section>
-      <div className="flex items-center justify-between gap-3">
+      <div className="group/head flex items-center">
         <button
           type="button"
           onClick={() => writeOpen(key, !open)}
           aria-expanded={open}
           disabled={count === 0}
-          className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 py-2 text-left disabled:cursor-default"
+          className="flex min-w-0 cursor-pointer items-center py-2 text-left disabled:cursor-default"
         >
           <span className="flex min-w-0 items-center gap-2.5">
             {/* A real group's mark, in place of the word "Group" (by
@@ -227,6 +229,24 @@ export function ImuSessionGroupSection({
               {day && <span className="font-normal"> · {day}</span>}
             </span>
           </span>
+          {count > 0 && <span className="sr-only"> ({count})</span>}
+        </button>
+        {group && (
+          <span className="ml-1 flex shrink-0">
+            <RenameGroup id={group.id} name={group.name} />
+          </span>
+        )}
+        {/* The rest of the line folds the group too: the pencil stands
+            between the two halves, and a button cannot hold another. The
+            first half is the one the keyboard and screen readers get. */}
+        <button
+          type="button"
+          onClick={() => writeOpen(key, !open)}
+          disabled={count === 0}
+          tabIndex={-1}
+          aria-hidden
+          className="flex min-w-3 flex-1 cursor-pointer items-center justify-end self-stretch py-2 pl-3 disabled:cursor-default"
+        >
           {count > 0 && (
             <span className="flex shrink-0 items-center gap-3">
               {/* How many are folded under this line — the one fact a
@@ -246,15 +266,16 @@ export function ImuSessionGroupSection({
           )}
         </button>
         {group && count > 0 && (
-          <SessionsDownloadButton
-            sessionIds={sessionIds}
-            zipName={day ? `${title} ${day}` : title}
-            iconOnly
-            label={t.sessions.download.group(title)}
-            onError={setError}
-          />
+          <span className="ml-3 flex shrink-0 empty:hidden">
+            <SessionsDownloadButton
+              sessionIds={sessionIds}
+              zipName={day ? `${title} ${day}` : title}
+              iconOnly
+              label={t.sessions.download.group(title)}
+              onError={setError}
+            />
+          </span>
         )}
-        {group && <RenameGroup id={group.id} name={group.name} />}
         {group && count === 0 && (
           <ConfirmActionButton
             title={t.sessions.group.deleteTitle}
